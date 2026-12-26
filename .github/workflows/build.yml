@@ -47,27 +47,25 @@ jobs:
           $runtime = Join-Path $package "runtime"
           New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
-          $msiLog = Join-Path $env:RUNNER_TEMP "firefox-msi-install.log"
+          # Mozilla documents EXTRACT_DIR as a way to extract Firefox application
+          # files from the MSI without installing Firefox on the build machine.
+          $msiLog = Join-Path $env:RUNNER_TEMP "firefox-msi-extract.log"
           $arguments = @(
             "/i",
             $env:FIREFOX_MSI,
-            "INSTALL_DIRECTORY_PATH=$runtime",
-            "TASKBAR_SHORTCUT=false",
-            "DESKTOP_SHORTCUT=false",
-            "START_MENU_SHORTCUT=false",
-            "INSTALL_MAINTENANCE_SERVICE=false",
+            "EXTRACT_DIR=$runtime",
             "/qn",
             "/norestart",
             "/L*v",
             $msiLog
           )
-          $installer = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru
-          $installExitCode = $installer.ExitCode
-          if ($installExitCode -ne 0 -and $installExitCode -ne 3010) {
+          $extractor = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru
+          $extractExitCode = $extractor.ExitCode
+          if ($extractExitCode -ne 0 -and $extractExitCode -ne 3010) {
             if (Test-Path $msiLog) {
               Get-Content $msiLog -Tail 100
             }
-            throw "Firefox MSI installation failed with exit code $installExitCode."
+            throw "Firefox MSI extraction failed with exit code $extractExitCode."
           }
 
           $firefoxExe = Join-Path $runtime "firefox.exe"
@@ -75,7 +73,7 @@ jobs:
             if (Test-Path $msiLog) {
               Get-Content $msiLog -Tail 100
             }
-            throw "Firefox MSI completed but runtime/firefox.exe was not found."
+            throw "Firefox MSI extraction completed but runtime/firefox.exe was not found."
           }
 
           Copy-Item "target/x86_64-pc-windows-msvc/release/rustv-browser.exe" (Join-Path $package "RustV-Browser.exe") -Force
