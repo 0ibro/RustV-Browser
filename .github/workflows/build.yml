@@ -31,8 +31,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v6
+      - name: Install uv
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade uv
+          if ($LASTEXITCODE -ne 0) { throw "Could not install uv." }
 
       - name: Install Servo Rust toolchain
         uses: dtolnay/rust-toolchain@master
