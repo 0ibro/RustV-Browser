@@ -110,6 +110,14 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
         raise SystemExit("Could not locate Servo toolbar and tab-strip blocks.")
     toolbar_block = text[toolbar_start:tabs_start]
     tabs_block = text[tabs_start:toolbar_height]
+    tabs_panel = '                let outer = Panel::top("tabs").show_inside(ctx, |ui| {'
+    if tabs_block.count(tabs_panel) != 1:
+        raise SystemExit("Could not identify the unique tab-strip panel.")
+    tabs_block = tabs_block.replace(
+        tabs_panel,
+        '                Panel::top("tabs").show_inside(ctx, |ui| {',
+        1,
+    )
 
     toolbar_panel = '                Panel::top("toolbar").frame(frame).show_inside(ctx, |ui| {'
     if toolbar_block.count(toolbar_panel) != 1:
@@ -124,6 +132,11 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
     text = text.replace(
         "*toolbar_height = Length::new(outer.response.rect.max.y);",
         "*toolbar_height = Length::new(toolbar_outer.response.rect.max.y);",
+        1,
+    )
+    text = text.replace(
+        "        state: &RunningAppState,",
+        "        _state: &RunningAppState,",
         1,
     )
 
