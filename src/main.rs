@@ -14,7 +14,8 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
 
     match args.first().map(String::as_str) {
-        None | Some("help") | Some("--help") | Some("-h") => {
+        None => firefox::launch(),
+        Some("help") | Some("--help") | Some("-h") => {
             print_help();
             Ok(())
         }
@@ -67,6 +68,7 @@ fn print_help() {
     println!("A Rust launcher and profile manager for Mozilla Firefox.");
     println!();
     println!("USAGE:");
+    println!("  rustv-browser                 Open Firefox");
     println!("  rustv-browser <COMMAND>");
     println!();
     println!("COMMANDS:");

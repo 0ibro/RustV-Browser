@@ -6,25 +6,26 @@ The first milestone keeps Firefox's original Gecko engine, browser window, logo,
 
 ## Current milestone
 
+- Double-clicking `rustv-browser.exe` opens Firefox in a new window.
 - Discover an installed Firefox on Windows.
 - Locate the user's default Firefox profile.
 - Inspect the RustV-managed process preference.
-- Optionally write a small, clearly marked preference block to the profile's `user.js`, preserving other settings and making a one-time backup.
-- Launch Firefox in a new window.
+- Optionally write a clearly marked preference block to the profile's `user.js`, preserving other settings and making a one-time backup.
 - Build and test the Rust code in GitHub Actions.
 
-The initial memory profile is deliberately conservative: it can set Firefox's content process count to 4. Fewer content processes can reduce memory use, but may reduce isolation and responsiveness when many tabs are busy. This setting is opt-in; the launcher does not silently alter the user's profile.
+The initial memory profile can set Firefox's shared web content process limit to 4. This only changes that content-process preference; Firefox may still run additional parent, GPU, extension, isolated-site, and other processes. Fewer shared content processes can reduce memory use, but may reduce isolation and responsiveness when many tabs are busy. This setting is opt-in; the launcher does not silently alter the user's profile.
 
 ## Commands
 
 ```text
-rustv-browser status
-rustv-browser tune --processes 4
-rustv-browser launch
-rustv-browser --help
+rustv-browser.exe
+rustv-browser.exe status
+rustv-browser.exe tune --processes 4
+rustv-browser.exe launch
+rustv-browser.exe --help
 ```
 
-Run `tune` only when you want RustV to write the managed setting. The first edit makes a one-time backup of an existing `user.js` as `user.js.rustv-backup`. Settings outside the RustV marker block are preserved.
+Run `tune` only when you want RustV to write the managed setting. The first edit makes a one-time backup of an existing `user.js` as `user.js.rustv-backup`. Settings outside the RustV marker block are preserved. Restart Firefox for the preference to take effect.
 
 ## Requirements
 
