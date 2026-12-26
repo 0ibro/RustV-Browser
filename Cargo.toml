@@ -1,0 +1,12 @@
+[package]
+name = "rustv-browser"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "A Rust launcher and profile manager for Mozilla Firefox on Windows"
+license = "MIT"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

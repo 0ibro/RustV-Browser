@@ -1,0 +1,63 @@
+name: RustV Browser CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    name: Windows x64 build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests
+        run: cargo test --locked --all-targets
+
+      - name: Build Windows executable
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-Windows-x64
+          path: target/x86_64-pc-windows-msvc/release/rustv-browser.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Package source and standalone workflow
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "RustV-Browser-source"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item Cargo.toml, Cargo.lock, README.md, .gitignore -Destination $stage
+          Copy-Item src -Destination $stage -Recurse
+          $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-source.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $sourceZip -Force
+          Copy-Item .github/workflows/build.yml (Join-Path $env:RUNNER_TEMP "RustV-Browser.yml") -Force
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-source
+          path: ${{ runner.temp }}/RustV-Browser-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standalone workflow YAML
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-workflow-yml
+          path: ${{ runner.temp }}/RustV-Browser.yml
+          if-no-files-found: error
+          retention-days: 14
