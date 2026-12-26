@@ -6,7 +6,7 @@ The first milestone keeps Firefox's original Gecko engine, browser window, logo,
 
 ## Current milestone
 
-- Double-clicking `rustv-browser.exe` opens Firefox in a new window.
+- Double-clicking `rustv-browser.exe` opens one Firefox window, or a new tab in an already-running Firefox window.
 - Discover an installed Firefox on Windows.
 - Locate the user's default Firefox profile.
 - Inspect the RustV-managed process preference.

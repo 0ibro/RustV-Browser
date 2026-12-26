@@ -78,8 +78,11 @@ pub fn launch() -> Result<(), String> {
         "Firefox was not found. Install Mozilla Firefox or add firefox.exe to PATH.".to_string()
     })?;
 
+    // Reuse an existing Firefox window instead of always creating another one.
+    // When Firefox is closed, this starts a single normal browser window.
     Command::new(&executable)
-        .arg("--new-window")
+        .arg("--new-tab")
+        .arg("about:blank")
         .spawn()
         .map_err(|error| format!("Could not start Firefox: {error}"))?;
 
