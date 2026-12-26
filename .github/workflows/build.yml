@@ -1,4 +1,4 @@
-name: RustV Browser CI
+name: RustV Browser Portable Build
 
 on:
   push:
@@ -6,13 +6,15 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   windows-build:
-    name: Windows x64 build
+    name: Windows x64 portable browser
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -21,17 +23,61 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run tests
+      - name: Run Rust tests
         run: cargo test --locked --all-targets
 
-      - name: Build Windows executable
+      - name: Build RustV launcher
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
-      - name: Upload Windows executable
+      - name: Download current official Firefox MSI
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP "Firefox-latest-win64-en-US.msi"
+          $url = "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=en-US"
+          Invoke-WebRequest -Uri $url -OutFile $msi
+          if (-not (Test-Path $msi) -or (Get-Item $msi).Length -lt 10000000) {
+            throw "Mozilla's Firefox MSI download is missing or unexpectedly small."
+          }
+          "FIREFOX_MSI=$msi" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Assemble standalone RustV Browser package
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "RustV-Browser"
+          $runtime = Join-Path $package "runtime"
+          New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+
+          & msiexec.exe /i $env:FIREFOX_MSI "INSTALL_DIRECTORY_PATH=$runtime" "TASKBAR_SHORTCUT=false" "DESKTOP_SHORTCUT=false" "START_MENU_SHORTCUT=false" "INSTALL_MAINTENANCE_SERVICE=false" /quiet /norestart
+          $installExitCode = $LASTEXITCODE
+          if ($installExitCode -ne 0 -and $installExitCode -ne 3010) {
+            throw "Firefox MSI installation failed with exit code $installExitCode."
+          }
+
+          $firefoxExe = Join-Path $runtime "firefox.exe"
+          if (-not (Test-Path $firefoxExe)) {
+            throw "Firefox MSI completed but runtime/firefox.exe was not found."
+          }
+
+          Copy-Item "target/x86_64-pc-windows-msvc/release/rustv-browser.exe" (Join-Path $package "RustV-Browser.exe") -Force
+          Copy-Item "README.md" (Join-Path $package "README.txt") -Force
+          $version = (Get-Item $firefoxExe).VersionInfo.ProductVersion
+          @"
+          RustV Browser portable package
+          Bundled Mozilla Firefox version: $version
+
+          The Firefox runtime in this package is an unmodified official Mozilla Windows x64 distribution.
+          RustV Browser is an independent project and is not affiliated with Mozilla.
+          "@ | Set-Content -Path (Join-Path $package "FIREFOX-NOTICE.txt") -Encoding utf8
+
+          $portableZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-Windows-x64.zip"
+          Compress-Archive -Path (Join-Path $package "*") -DestinationPath $portableZip -CompressionLevel Optimal -Force
+          "RUSTV_PORTABLE_ZIP=$portableZip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload complete standalone browser
         uses: actions/upload-artifact@v4
         with:
-          name: RustV-Browser-Windows-x64
-          path: target/x86_64-pc-windows-msvc/release/rustv-browser.exe
+          name: RustV-Browser-Windows-x64-Portable
+          path: ${{ runner.temp }}/RustV-Browser-Windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 

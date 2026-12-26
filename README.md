@@ -1,54 +1,41 @@
 # RustV Browser
 
-RustV Browser is a Windows-first Rust project built around Mozilla Firefox.
+RustV Browser is a standalone Windows browser package built around the official Mozilla Firefox distribution, with a native Rust desktop launcher.
 
-The first milestone keeps Firefox's original Gecko engine, browser window, logo, and interface. RustV adds a small native Rust launcher and profile-tuning layer instead of embedding a second browser engine. This keeps website compatibility and avoids pretending that a launcher is already a rewritten browser.
+## What makes this different from the first prototype?
 
-## Current milestone
+The portable package contains its **own Firefox runtime** in the `runtime` folder. RustV does not search for, launch, or modify the Firefox installation in Program Files. It also uses a separate browser profile:
 
-- Double-clicking `rustv-browser.exe` opens one Firefox window, or a new tab in an already-running Firefox window.
-- Discover an installed Firefox on Windows.
-- Locate the user's default Firefox profile.
-- Inspect the RustV-managed process preference.
-- Optionally write a clearly marked preference block to the profile's `user.js`, preserving other settings and making a one-time backup.
-- Build and test the Rust code in GitHub Actions.
+`%LOCALAPPDATA%\\RustV-Browser\\Profiles\\Default`
 
-The initial memory profile can set Firefox's shared web content process limit to 4. This only changes that content-process preference; Firefox may still run additional parent, GPU, extension, isolated-site, and other processes. Fewer shared content processes can reduce memory use, but may reduce isolation and responsiveness when many tabs are busy. This setting is opt-in; the launcher does not silently alter the user's profile.
+This keeps bookmarks, settings, extensions, cookies, and browsing data separate from the user's regular Firefox profile. The original Firefox browser interface, web engine, and Firefox application assets are retained.
 
-## Commands
+## Run
 
-```text
-rustv-browser.exe
-rustv-browser.exe status
-rustv-browser.exe tune --processes 4
-rustv-browser.exe launch
-rustv-browser.exe --help
-```
+1. Extract the complete `RustV-Browser-Windows-x64.zip` folder.
+2. Keep `RustV-Browser.exe` and the `runtime` folder together.
+3. Double-click `RustV-Browser.exe`.
 
-Run `tune` only when you want RustV to write the managed setting. The first edit makes a one-time backup of an existing `user.js` as `user.js.rustv-backup`. Settings outside the RustV marker block are preserved. Restart Firefox for the preference to take effect.
+Do not copy only the Rust launcher executable. It needs the bundled `runtime\\firefox.exe` and the rest of the runtime files.
 
-## Requirements
-
-- Windows 10 or Windows 11
-- Mozilla Firefox installed
-- Rust stable toolchain to build from source
+The browser profile is stored under Local AppData and is independent of the folder where the portable package is extracted. A second launcher click while RustV is already open will not start a competing process against the same profile.
 
 ## Build
 
-```powershell
-cargo test --locked
-cargo build --release --locked
-```
+The GitHub Actions workflow:
 
-## Roadmap
+- Tests and compiles the Rust launcher for Windows x64.
+- Downloads the current official Firefox Windows x64 MSI from Mozilla.
+- Installs Firefox into a temporary package directory with desktop and Start menu shortcuts disabled.
+- Bundles the untouched Firefox runtime beside the Rust launcher.
+- Publishes a portable ZIP, a source ZIP, and the standalone workflow YAML as separate artifacts.
 
-1. Establish a reliable Rust launcher/profile layer and automated Windows builds.
-2. Add measurement-based diagnostics so memory changes can be compared instead of guessed.
-3. Identify isolated Firefox components and interfaces that can realistically be implemented or improved in Rust.
-4. Maintain compatibility with upstream Firefox and its security updates.
+## Technology and roadmap
 
-A Rust wrapper does not make Gecko itself Rust. The long-term goal is incremental Rust integration while retaining Firefox's proven web platform and UI.
+The launcher and profile management are written in Rust. The bundled browser engine and the existing Firefox interface remain Mozilla's Gecko and Firefox UI. Firefox contains Rust components such as Stylo and WebRender, but the complete Gecko platform is not rewritten in Rust by this project yet.
 
-## Project status
+The next engineering phase is to profile the standalone build, identify individual Gecko services that can be replaced through Mozilla's Rust/XPCOM interfaces, and validate each change against browser security and web compatibility. A Rust launcher by itself does not make the rendering engine Rust or guarantee lower RAM usage.
 
-Early development. Not an official Mozilla product and not affiliated with Mozilla.
+## Mozilla notice
+
+This project is independent and is not affiliated with or endorsed by Mozilla. The bundled Firefox application files are downloaded from Mozilla's official Windows x64 MSI distribution and are included unmodified. Firefox and the Firefox logo are trademarks of the Mozilla Foundation. Mozilla source code and licensing information: https://www.mozilla.org/en-US/MPL/2.0/ and https://github.com/mozilla-firefox/firefox
