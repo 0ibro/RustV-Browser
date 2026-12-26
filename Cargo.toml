@@ -1,9 +1,9 @@
 [package]
 name = "rustv-browser"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.74"
-description = "A Rust launcher and profile manager for Mozilla Firefox on Windows"
+description = "Rust launcher for the Servo-powered RustV web browser"
 license = "MIT"
 
 [profile.release]
