@@ -47,14 +47,34 @@ jobs:
           $runtime = Join-Path $package "runtime"
           New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
-          & msiexec.exe /i $env:FIREFOX_MSI "INSTALL_DIRECTORY_PATH=$runtime" "TASKBAR_SHORTCUT=false" "DESKTOP_SHORTCUT=false" "START_MENU_SHORTCUT=false" "INSTALL_MAINTENANCE_SERVICE=false" /quiet /norestart
-          $installExitCode = $LASTEXITCODE
+          $msiLog = Join-Path $env:RUNNER_TEMP "firefox-msi-install.log"
+          $arguments = @(
+            "/i",
+            $env:FIREFOX_MSI,
+            "INSTALL_DIRECTORY_PATH=$runtime",
+            "TASKBAR_SHORTCUT=false",
+            "DESKTOP_SHORTCUT=false",
+            "START_MENU_SHORTCUT=false",
+            "INSTALL_MAINTENANCE_SERVICE=false",
+            "/qn",
+            "/norestart",
+            "/L*v",
+            $msiLog
+          )
+          $installer = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru
+          $installExitCode = $installer.ExitCode
           if ($installExitCode -ne 0 -and $installExitCode -ne 3010) {
+            if (Test-Path $msiLog) {
+              Get-Content $msiLog -Tail 100
+            }
             throw "Firefox MSI installation failed with exit code $installExitCode."
           }
 
           $firefoxExe = Join-Path $runtime "firefox.exe"
           if (-not (Test-Path $firefoxExe)) {
+            if (Test-Path $msiLog) {
+              Get-Content $msiLog -Tail 100
+            }
             throw "Firefox MSI completed but runtime/firefox.exe was not found."
           }
 
@@ -71,7 +91,6 @@ jobs:
 
           $portableZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-Windows-x64.zip"
           Compress-Archive -Path (Join-Path $package "*") -DestinationPath $portableZip -CompressionLevel Optimal -Force
-          "RUSTV_PORTABLE_ZIP=$portableZip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Upload complete standalone browser
         uses: actions/upload-artifact@v4
