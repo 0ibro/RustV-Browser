@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod firefox;
+mod engine;
 mod profile;
 
 #[cfg(windows)]
@@ -8,11 +8,7 @@ fn main() {
     let _instance = match single_instance() {
         Ok(Some(guard)) => guard,
         Ok(None) => {
-            show_message(
-                "RustV Browser is already running.",
-                "RustV Browser",
-                0x40,
-            );
+            show_message("RustV Browser уже запущен.", "RustV Browser", 0x40);
             return;
         }
         Err(error) => {
@@ -21,14 +17,14 @@ fn main() {
         }
     };
 
-    if let Err(error) = firefox::launch() {
-        show_message(&error, "RustV Browser — startup error", 0x10);
+    if let Err(error) = engine::launch() {
+        show_message(&error, "RustV Browser — ошибка запуска", 0x10);
     }
 }
 
 #[cfg(not(windows))]
 fn main() {
-    if let Err(error) = firefox::launch() {
+    if let Err(error) = engine::launch() {
         eprintln!("RustV Browser: {error}");
         std::process::exit(1);
     }
@@ -58,7 +54,7 @@ fn single_instance() -> Result<Option<InstanceGuard>, String> {
 
     let handle = unsafe { CreateMutexW(null_mut(), 1, name.as_ptr()) };
     if handle.is_null() {
-        return Err("Windows could not create the RustV Browser instance lock.".to_string());
+        return Err("Windows не смог создать блокировку экземпляра RustV Browser.".to_string());
     }
 
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
