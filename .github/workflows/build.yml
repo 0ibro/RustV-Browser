@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Avoid queuing several identical full Servo builds when multiple commits land quickly.
+concurrency:
+  group: rustv-browser-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-installer:
     name: Build RustV Browser with Servo
@@ -54,6 +59,17 @@ jobs:
         run: |
           $llvmBin = Join-Path $env:LLVM_PATH "bin"
           "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Restore Servo Cargo build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            servo/target
+            target
+          key: ${{ runner.os }}-rustv-servo-${{ hashFiles('servo/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rustv-servo-
+          save-always: true
 
       - name: Install Servo dependencies
         shell: pwsh

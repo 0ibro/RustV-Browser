@@ -89,8 +89,7 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
     text = text.replace(experiment_toggle, "", 1)
 
     home_marker = "                            ui.add_space(2.0);\n\n                            ui.allocate_ui_with_layout("
-    home_button = """                            let home_button = ui.add(Gui::toolbar_button("⌂"));
-                            home_button.on_hover_text("Home");
+    home_button = """                            let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");
                             if home_button.clicked() {
                                 *location_dirty = false;
                                 window.queue_user_interface_command(UserInterfaceCommand::Go(
@@ -144,6 +143,21 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
         "        _state: &RunningAppState,",
         1,
     )
+
+    # Fail before invoking Cargo if any key Firefox-style UI patch is missing.
+    expected_fragments = (
+        'let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");',
+        'if home_button.clicked()',
+        'visuals.selection.bg_fill = egui::Color32::from_rgb(112, 92, 180);',
+        'Panel::top("tabs").show_inside(ctx',
+        'Panel::top("toolbar").frame(frame).show_inside(ctx',
+        '*toolbar_height = Length::new(toolbar_outer.response.rect.max.y);',
+    )
+    for fragment in expected_fragments:
+        if fragment not in text:
+            raise SystemExit(f"RustV GUI preflight failed: missing patched code: {fragment}")
+    if 'home_button.on_hover_text("Home");' in text:
+        raise SystemExit("RustV GUI preflight failed: Home button Response is consumed before click handling.")
 
     gui_path.write_text(text, encoding="utf-8", newline="\n")
 
