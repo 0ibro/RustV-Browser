@@ -85,8 +85,12 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pillow
           if ($LASTEXITCODE -ne 0) { throw "Could not install Pillow for app icon generation." }
+          python -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/brand_servo.py').read_text(encoding='utf-8'))"
+          if ($LASTEXITCODE -ne 0) { throw "RustV branding script has a Python syntax error." }
           python scripts/brand_servo.py --servo-root servo
           if ($LASTEXITCODE -ne 0) { throw "Could not apply RustV branding to Servo source." }
+          rustfmt --edition 2021 --emit stdout servo\ports\servoshell\desktop\gui.rs > $null
+          if ($LASTEXITCODE -ne 0) { throw "Patched Servo GUI has a Rust syntax/parse error." }
 
       - name: Test Rust launcher
         shell: pwsh

@@ -350,7 +350,7 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
         'search_engine: load_search_engine(),',
         'save_search_engine(*search_engine);',
         'UserInterfaceCommand::Go(destination)',
-        'Search engine по умолчанию',
+        'Поисковая система по умолчанию',
         'egui::Button::new("×").fill(egui::Color32::TRANSPARENT).min_size(Vec2 { x: 26.0, y: 26.0 })',
     )
     for fragment in expected_fragments:
