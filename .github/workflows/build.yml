@@ -1,4 +1,4 @@
-name: RustV Browser Windows Installer
+name: RustV Browser — Servo Windows Installer
 
 on:
   push:
@@ -6,92 +6,144 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
-  schedule:
-    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   windows-installer:
-    name: Build RustV Browser Setup.exe
-    runs-on: windows-latest
+    name: Build RustV Browser with Servo
+    runs-on: windows-2022
     steps:
-      - name: Checkout source
+      - name: Checkout RustV source
         uses: actions/checkout@v4
 
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Checkout Servo 0.9.0
+        uses: actions/checkout@v4
+        with:
+          repository: servo/servo
+          ref: v0.9.0
+          path: servo
+          lfs: true
 
-      - name: Run Rust tests
-        run: cargo test --locked --all-targets
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Servo Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy, llvm-tools, rustc-dev, rustfmt, rust-src
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "20.1"
+          directory: ${{ runner.temp }}/llvm
+
+      - name: Set LIBCLANG_PATH
+        shell: pwsh
+        run: |
+          $llvmBin = Join-Path $env:LLVM_PATH "bin"
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install Servo dependencies
+        shell: pwsh
+        working-directory: servo
+        run: |
+          .\mach fetch
+          if ($LASTEXITCODE -ne 0) { throw "Servo dependency fetch failed." }
+          .\mach bootstrap-gstreamer
+          if ($LASTEXITCODE -ne 0) { throw "Servo GStreamer bootstrap failed." }
+
+      - name: Apply RustV branding to Servo
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { throw "Could not install Pillow for app icon generation." }
+          python scripts/brand_servo.py --servo-root servo
+          if ($LASTEXITCODE -ne 0) { throw "Could not apply RustV branding to Servo source." }
+
+      - name: Test Rust launcher
+        shell: pwsh
+        run: |
+          cargo test --locked --all-targets
+          if ($LASTEXITCODE -ne 0) { throw "RustV launcher tests failed." }
+
+      - name: Build optimized Servo engine
+        shell: pwsh
+        working-directory: servo
+        run: |
+          .\mach build --locked --profile release
+          if ($LASTEXITCODE -ne 0) { throw "Servo release build failed." }
+          .\mach smoketest --profile release
+          if ($LASTEXITCODE -ne 0) { throw "Servo smoke tests failed." }
 
       - name: Build RustV launcher
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc
-
-      - name: Download current official Firefox MSI
         shell: pwsh
         run: |
-          $msi = Join-Path $env:RUNNER_TEMP "Firefox-latest-win64-en-US.msi"
-          $url = "https://download.mozilla.org/?product=firefox-msi-latest-ssl&os=win64&lang=en-US"
-          Invoke-WebRequest -Uri $url -OutFile $msi
-          if (-not (Test-Path $msi) -or (Get-Item $msi).Length -lt 10000000) {
-            throw "Mozilla's Firefox MSI download is missing or unexpectedly small."
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the Windows x64 Rust target." }
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "RustV launcher build failed." }
+
+      - name: Assemble Servo runtime and installer payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $servoRoot = Join-Path $env:GITHUB_WORKSPACE "servo"
+          $releaseDir = Join-Path $servoRoot "target\release"
+          $engineSource = Join-Path $releaseDir "servoshell.exe"
+          if (-not (Test-Path $engineSource)) {
+            throw "Servo build did not produce target/release/servoshell.exe."
           }
-          "FIREFOX_MSI=$msi" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Prepare installer payload with its own Firefox runtime
-        shell: pwsh
-        run: |
           $stage = Join-Path $env:RUNNER_TEMP "RustV-Browser-Installer"
           $payload = Join-Path $stage "payload"
           $runtime = Join-Path $payload "runtime"
-          New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+          $output = Join-Path $stage "output"
+          New-Item -ItemType Directory -Path $runtime, $output -Force | Out-Null
 
-          $msiLog = Join-Path $env:RUNNER_TEMP "firefox-msi-install.log"
-          $arguments = @(
-            "/i",
-            $env:FIREFOX_MSI,
-            "INSTALL_DIRECTORY_PATH=$runtime",
-            "TASKBAR_SHORTCUT=false",
-            "DESKTOP_SHORTCUT=false",
-            "START_MENU_SHORTCUT=false",
-            "INSTALL_MAINTENANCE_SERVICE=false",
-            "/qn",
-            "/norestart",
-            "/L*v",
-            $msiLog
-          )
-          $installer = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $arguments -Wait -PassThru
-          $installExitCode = $installer.ExitCode
-          if ($installExitCode -ne 0 -and $installExitCode -ne 3010) {
-            if (Test-Path $msiLog) {
-              Get-Content $msiLog -Tail 100
-            }
-            throw "Firefox MSI installation failed with exit code $installExitCode."
+          Copy-Item $engineSource (Join-Path $runtime "RustVEngine.exe") -Force
+
+          # Copy the DLL dependencies collected by Servo's own Windows packaging step.
+          Get-ChildItem -Path $releaseDir -Filter "*.dll" -File | ForEach-Object {
+            Copy-Item $_.FullName $runtime -Force
           }
 
-          $firefoxExe = Join-Path $runtime "firefox.exe"
-          if (-not (Test-Path $firefoxExe)) {
-            if (Test-Path $msiLog) {
-              Get-Content $msiLog -Tail 100
-            }
-            throw "Firefox MSI completed but runtime/firefox.exe was not found."
+          # Servo's resource protocol expects the resources tree beside the executable.
+          Copy-Item (Join-Path $servoRoot "resources") (Join-Path $runtime "resources") -Recurse -Force
+          $namedResources = Join-Path $runtime "resources\named_resources"
+          New-Item -ItemType Directory -Path $namedResources -Force | Out-Null
+          Copy-Item (Join-Path $servoRoot "components\default-resources\resources\*") $namedResources -Recurse -Force
+
+          # Match Servo's own packaging convention for its large license resource.
+          $licenseHtml = Join-Path $runtime "resources\resource_protocol\license.html"
+          if (Test-Path $licenseHtml) {
+            $env:RUSTV_LICENSE_PATH = $licenseHtml
+            python -c "import gzip, os, pathlib, shutil; p=pathlib.Path(os.environ['RUSTV_LICENSE_PATH']); f=p.open('rb'); g=gzip.open(str(p)+'.gz','wb',compresslevel=9); shutil.copyfileobj(f,g); g.close(); f.close(); p.unlink()"
+            if ($LASTEXITCODE -ne 0) { throw "Could not package Servo's license resource." }
           }
 
-          Copy-Item "target/x86_64-pc-windows-msvc/release/rustv-browser.exe" (Join-Path $payload "RustV-Browser.exe") -Force
+          Copy-Item "target\x86_64-pc-windows-msvc\release\rustv-browser.exe" (Join-Path $payload "RustV-Browser.exe") -Force
           Copy-Item "README.md" (Join-Path $payload "README.txt") -Force
-          $version = (Get-Item $firefoxExe).VersionInfo.ProductVersion
+          Copy-Item (Join-Path $servoRoot "LICENSE") (Join-Path $payload "SERVO-LICENSE.txt") -Force
+
           @"
-          RustV Browser installer payload
-          Bundled Mozilla Firefox version: $version
+          RustV Browser 0.2.0
+          Browser engine: Servo 0.9.0 (Rust)
+          This is an independently branded build of the Servo browser shell.
+          RustV Browser does not include or launch Firefox or Gecko.
+          "@ | Set-Content -Path (Join-Path $payload "SERVO-NOTICE.txt") -Encoding utf8
 
-          The Firefox runtime in this installer is an unmodified official Mozilla Windows x64 distribution.
-          RustV Browser is an independent project and is not affiliated with Mozilla.
-          "@ | Set-Content -Path (Join-Path $payload "FIREFOX-NOTICE.txt") -Encoding utf8
-
-          Copy-Item "installer/RustV-Browser.iss" (Join-Path $stage "RustV-Browser.iss") -Force
+          Copy-Item "installer\RustV-Browser.iss" (Join-Path $stage "RustV-Browser.iss") -Force
           "RUSTV_INSTALLER_STAGE=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Prepared RustV payload. Runtime files: $((Get-ChildItem $runtime -Recurse -File | Measure-Object).Count)"
 
       - name: Locate Inno Setup compiler
         shell: pwsh
@@ -104,52 +156,30 @@ jobs:
             (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
           )
           $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-
           if (-not $iscc) {
             choco install innosetup -y --no-progress
-            if ($LASTEXITCODE -ne 0) {
-              throw "Could not install Inno Setup."
-            }
+            if ($LASTEXITCODE -ne 0) { throw "Could not install Inno Setup." }
             $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-
-          if (-not $iscc) {
-            $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-            if ($command) {
-              $iscc = $command.Source
-            }
-          }
-
-          if (-not $iscc) {
-            throw "Inno Setup compiler (ISCC.exe) was not found."
-          }
-
+          if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found." }
           "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Compile Windows installer EXE
+      - name: Compile Windows installer
         shell: pwsh
         run: |
           Push-Location $env:RUSTV_INSTALLER_STAGE
           try {
             & $env:INNO_SETUP_COMPILER "/Qp" "RustV-Browser.iss"
-            if ($LASTEXITCODE -ne 0) {
-              throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
-            }
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE." }
           }
           finally {
             Pop-Location
           }
 
-          $setup = Join-Path $env:RUSTV_INSTALLER_STAGE "output/RustV-Browser-Setup.exe"
-          if (-not (Test-Path $setup)) {
-            throw "RustV-Browser-Setup.exe was not created."
-          }
-
+          $setup = Join-Path $env:RUSTV_INSTALLER_STAGE "output\RustV-Browser-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "RustV-Browser-Setup.exe was not created." }
           $size = (Get-Item $setup).Length
-          if ($size -lt 50000000) {
-            throw "Installer is unexpectedly small ($size bytes); the Firefox runtime may be missing."
-          }
-
+          if ($size -lt 30000000) { throw "Installer is unexpectedly small ($size bytes); Servo runtime files may be missing." }
           Write-Host "Created installer: $setup ($size bytes)"
 
       - name: Upload Windows installer
@@ -160,17 +190,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Package source and standalone workflow
+      - name: Package source ZIP and standalone workflow
         shell: pwsh
         run: |
           $sourceStage = Join-Path $env:RUNNER_TEMP "RustV-Browser-source"
           New-Item -ItemType Directory -Path $sourceStage -Force | Out-Null
           Copy-Item Cargo.toml, Cargo.lock, README.md, .gitignore -Destination $sourceStage
-          Copy-Item src -Destination $sourceStage -Recurse
-          Copy-Item installer -Destination $sourceStage -Recurse
+          Copy-Item src, scripts, installer -Destination $sourceStage -Recurse
+          "Servo v0.9.0" | Set-Content -Path (Join-Path $sourceStage "SERVO-VERSION.txt") -Encoding utf8
           $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-source.zip"
           Compress-Archive -Path (Join-Path $sourceStage "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
-          Copy-Item .github/workflows/build.yml (Join-Path $env:RUNNER_TEMP "RustV-Browser.yml") -Force
+          Copy-Item ".github/workflows/build.yml" (Join-Path $env:RUNNER_TEMP "RustV-Browser.yml") -Force
 
       - name: Upload source archive
         uses: actions/upload-artifact@v4
