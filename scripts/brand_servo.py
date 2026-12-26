@@ -46,6 +46,11 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
         raise SystemExit("Could not find the unique Servo GUI font setup.")
     text = text.replace(fonts, dark_style, 1)
 
+    theme_line = "            options.fallback_theme = egui::Theme::Light;"
+    if text.count(theme_line) != 1:
+        raise SystemExit("Could not find Servo's fallback theme setting.")
+    text = text.replace(theme_line, "            options.fallback_theme = egui::Theme::Dark;", 1)
+
     text = text.replace(
         "        egui::Button::new(text)\n            .frame(false)\n            .min_size(Vec2 { x: 20.0, y: 20.0 })",
         "        egui::Button::new(text)\n            .frame(false)\n            .min_size(Vec2 { x: 34.0, y: 32.0 })",
