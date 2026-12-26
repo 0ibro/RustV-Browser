@@ -1,46 +1,42 @@
 # RustV Browser
 
-RustV Browser is a Windows x64 desktop browser package with a native Rust launcher and its own bundled Firefox runtime.
+RustV Browser is a Windows x64 browser powered by **Servo 0.9.0**, an independent web engine written in Rust. It does not bundle, launch, or depend on Firefox or Gecko.
 
-## Install like a normal Windows application
+## Install
 
-Download and run **RustV-Browser-Setup.exe**.
+Download and run `RustV-Browser-Setup.exe`. The installer places RustV Browser in Program Files, adds Start menu and optional desktop shortcuts, and registers a normal Windows uninstall entry.
 
-The setup wizard installs RustV Browser once into Program Files, creates a Start menu shortcut, and optionally creates a desktop shortcut. It also registers RustV Browser in Windows Installed Apps / Apps & features.
+To uninstall, use Windows Settings → Apps → Installed apps → RustV Browser, or choose **Удалить RustV Browser** in the Start menu. During uninstall you can choose whether to remove the RustV profile.
 
-To remove it, use Windows Settings → Apps → Installed apps → RustV Browser, or select **Удалить RustV Browser** in the Start menu. The installer creates the normal Inno Setup uninstaller executable (usually `unins000.exe`) in the installation folder.
+## Engine and compatibility
 
-The uninstaller asks whether the separate RustV browsing profile should also be removed. Choosing No keeps bookmarks, passwords, history, cookies, and extensions for a future reinstall. Choosing Yes removes that profile too.
+The web engine and browser UI are based on the upstream Servo 0.9.0 project. RustV applies a small set of branding and profile-path changes, then packages the Servo shell with a Rust launcher.
 
-## Browser isolation
+Servo is an actively developed experimental browser engine. It supports many modern web technologies, but it is not yet a drop-in replacement for Chromium or Firefox. Some websites, media features, logins, extensions, and web applications may not work correctly. This build does not promise compatibility with every website.
 
-RustV installs its own Firefox runtime beside the Rust launcher in the application's installation folder. It does not launch or modify the Firefox installation you may already have in Program Files.
+Servo's own December 2026 performance report describes lower memory use in its Speedometer 3.1 test compared with earlier Servo releases. That is not a promise that RustV will always use less RAM than another browser on every website. RustV starts Servo with two layout threads to limit parallel worker overhead on modest PCs; this can trade some page-rendering speed for a smaller worker footprint.
 
-Its separate profile is stored at:
+## User data
 
-`%LOCALAPPDATA%\\RustV-Browser\\Profiles\\Default`
+RustV keeps its Servo configuration and website data under:
 
-The browser uses the original Firefox interface and Gecko web engine, keeping website compatibility. The app is independent of Mozilla and is not affiliated with or endorsed by Mozilla.
+`%LOCALAPPDATA%\RustV-Browser\ServoProfile`
+
+This is separate from any existing Firefox profile. Removing RustV does not modify or uninstall a separate Firefox installation.
 
 ## Build
 
 The GitHub Actions workflow:
 
-- Tests and builds the Rust launcher for Windows x64.
-- Downloads the current official Mozilla Firefox Windows x64 MSI.
-- Installs that runtime into a temporary build folder.
-- Packages the launcher and Firefox runtime into a standard Windows Setup EXE using Inno Setup.
-- Creates normal Start menu and optional desktop shortcuts plus an uninstaller and Windows Installed Apps entry.
-- Uploads the Setup EXE, source ZIP, and standalone workflow YAML as separate artifacts.
+- Builds the Rust launcher for Windows x64.
+- Checks out the pinned Servo `v0.9.0` source code.
+- Applies RustV window-title, executable metadata, profile-path, and icon branding.
+- Builds Servo's Windows browser shell using the optimized release profile.
+- Packages Servo's runtime DLLs and web resources into a normal Windows Setup EXE.
+- Uploads the installer, source ZIP, and standalone workflow YAML as separate artifacts.
 
-## Technology and roadmap
+The Servo source and license are available at https://github.com/servo/servo. Servo is an independent project and RustV is not affiliated with its maintainers.
 
-The launcher and profile management are written in Rust. The bundled web engine and browser interface remain Mozilla's Gecko and Firefox UI. Firefox already contains Rust components, but this project does not yet rewrite the full Gecko platform in Rust.
+## Project license
 
-The next engineering phase is to profile this independent installation, identify isolated Gecko services that can realistically be replaced through Mozilla's Rust interfaces, and validate changes against browser security and web compatibility. A Rust launcher alone does not make the rendering engine Rust or guarantee lower RAM usage.
-
-## Mozilla notice
-
-The bundled Firefox application files are downloaded from Mozilla's official Windows x64 MSI distribution and included unmodified. Firefox and the Firefox logo are trademarks of the Mozilla Foundation. This project is independent and is not affiliated with Mozilla.
-
-Mozilla source and license information: https://github.com/mozilla-firefox/firefox
+The RustV launcher and installer scripts are MIT-licensed. Servo is distributed under its upstream license; the relevant license notice is included in the installer.
