@@ -1,4 +1,4 @@
-name: RustV Browser Portable Build
+name: RustV Browser Windows Installer
 
 on:
   push:
@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  windows-build:
-    name: Windows x64 portable browser
+  windows-installer:
+    name: Build RustV Browser Setup.exe
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -40,11 +40,12 @@ jobs:
           }
           "FIREFOX_MSI=$msi" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Assemble standalone RustV Browser package
+      - name: Prepare installer payload with its own Firefox runtime
         shell: pwsh
         run: |
-          $package = Join-Path $env:RUNNER_TEMP "RustV-Browser"
-          $runtime = Join-Path $package "runtime"
+          $stage = Join-Path $env:RUNNER_TEMP "RustV-Browser-Installer"
+          $payload = Join-Path $stage "payload"
+          $runtime = Join-Path $payload "runtime"
           New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
           $msiLog = Join-Path $env:RUNNER_TEMP "firefox-msi-install.log"
@@ -78,37 +79,97 @@ jobs:
             throw "Firefox MSI completed but runtime/firefox.exe was not found."
           }
 
-          Copy-Item "target/x86_64-pc-windows-msvc/release/rustv-browser.exe" (Join-Path $package "RustV-Browser.exe") -Force
-          Copy-Item "README.md" (Join-Path $package "README.txt") -Force
+          Copy-Item "target/x86_64-pc-windows-msvc/release/rustv-browser.exe" (Join-Path $payload "RustV-Browser.exe") -Force
+          Copy-Item "README.md" (Join-Path $payload "README.txt") -Force
           $version = (Get-Item $firefoxExe).VersionInfo.ProductVersion
           @"
-          RustV Browser portable package
+          RustV Browser installer payload
           Bundled Mozilla Firefox version: $version
 
-          The Firefox runtime in this package is an unmodified official Mozilla Windows x64 distribution.
+          The Firefox runtime in this installer is an unmodified official Mozilla Windows x64 distribution.
           RustV Browser is an independent project and is not affiliated with Mozilla.
-          "@ | Set-Content -Path (Join-Path $package "FIREFOX-NOTICE.txt") -Encoding utf8
+          "@ | Set-Content -Path (Join-Path $payload "FIREFOX-NOTICE.txt") -Encoding utf8
 
-          $portableZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-Windows-x64.zip"
-          Compress-Archive -Path (Join-Path $package "*") -DestinationPath $portableZip -CompressionLevel Optimal -Force
+          Copy-Item "installer/RustV-Browser.iss" (Join-Path $stage "RustV-Browser.iss") -Force
+          "RUSTV_INSTALLER_STAGE=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Upload complete standalone browser
+      - name: Locate Inno Setup compiler
+        shell: pwsh
+        run: |
+          $programFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
+          $candidates = @(
+            (Join-Path $programFilesX86 "Inno Setup 7\ISCC.exe"),
+            (Join-Path $programFilesX86 "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not install Inno Setup."
+            }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+
+          if (-not $iscc) {
+            $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($command) {
+              $iscc = $command.Source
+            }
+          }
+
+          if (-not $iscc) {
+            throw "Inno Setup compiler (ISCC.exe) was not found."
+          }
+
+          "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Compile Windows installer EXE
+        shell: pwsh
+        run: |
+          Push-Location $env:RUSTV_INSTALLER_STAGE
+          try {
+            & $env:INNO_SETUP_COMPILER "/Qp" "RustV-Browser.iss"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+            }
+          }
+          finally {
+            Pop-Location
+          }
+
+          $setup = Join-Path $env:RUSTV_INSTALLER_STAGE "output/RustV-Browser-Setup.exe"
+          if (-not (Test-Path $setup)) {
+            throw "RustV-Browser-Setup.exe was not created."
+          }
+
+          $size = (Get-Item $setup).Length
+          if ($size -lt 50000000) {
+            throw "Installer is unexpectedly small ($size bytes); the Firefox runtime may be missing."
+          }
+
+          Write-Host "Created installer: $setup ($size bytes)"
+
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: RustV-Browser-Windows-x64-Portable
-          path: ${{ runner.temp }}/RustV-Browser-Windows-x64.zip
+          name: RustV-Browser-Setup
+          path: ${{ runner.temp }}/RustV-Browser-Installer/output/RustV-Browser-Setup.exe
           if-no-files-found: error
           retention-days: 14
 
       - name: Package source and standalone workflow
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "RustV-Browser-source"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item Cargo.toml, Cargo.lock, README.md, .gitignore -Destination $stage
-          Copy-Item src -Destination $stage -Recurse
+          $sourceStage = Join-Path $env:RUNNER_TEMP "RustV-Browser-source"
+          New-Item -ItemType Directory -Path $sourceStage -Force | Out-Null
+          Copy-Item Cargo.toml, Cargo.lock, README.md, .gitignore -Destination $sourceStage
+          Copy-Item src -Destination $sourceStage -Recurse
+          Copy-Item installer -Destination $sourceStage -Recurse
           $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-source.zip"
-          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $sourceZip -Force
+          Compress-Archive -Path (Join-Path $sourceStage "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
           Copy-Item .github/workflows/build.yml (Join-Path $env:RUNNER_TEMP "RustV-Browser.yml") -Force
 
       - name: Upload source archive
