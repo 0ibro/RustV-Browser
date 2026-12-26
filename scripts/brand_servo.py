@@ -22,24 +22,182 @@ def replace_once(path: Path, old: str, new: str) -> None:
 def patch_firefox_style_gui(gui_path: Path) -> None:
     text = gui_path.read_text(encoding="utf-8")
 
+    def replace_gui_once(old: str, new: str, label: str) -> None:
+        nonlocal text
+        count = text.count(old)
+        if count != 1:
+            raise SystemExit(f"Could not apply {label}: expected one match, found {count}.")
+        text = text.replace(old, new, 1)
+
+    replace_gui_once(
+        "use std::path::Path;\n",
+        "use std::path::Path;\nuse std::path::PathBuf;\n",
+        "settings path import",
+    )
+
+    active_tooltip_marker = """pub struct ActiveTooltip {
+    id: EmbedderControlId,
+    webview_id: WebViewId,
+    text: String,
+    shown_at: Instant,
+}
+"""
+    search_helpers = """#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RustVSearchEngine {
+    Google,
+    DuckDuckGo,
+    YouTube,
+    Wikipedia,
+}
+
+impl Default for RustVSearchEngine {
+    fn default() -> Self { Self::DuckDuckGo }
+}
+
+impl RustVSearchEngine {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::DuckDuckGo => "duckduckgo",
+            Self::YouTube => "youtube",
+            Self::Wikipedia => "wikipedia",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::YouTube => "YouTube",
+            Self::Wikipedia => "Wikipedia",
+        }
+    }
+
+    fn home_url(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::YouTube => "https://www.youtube.com/",
+            Self::Wikipedia => "https://en.wikipedia.org/",
+        }
+    }
+
+    fn search_url(self, query: &str) -> String {
+        let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        match self {
+            Self::Google => format!("https://www.google.com/search?q={}", encoded),
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={}", encoded),
+            Self::YouTube => format!("https://www.youtube.com/results?search_query={}", encoded),
+            Self::Wikipedia => format!("https://en.wikipedia.org/w/index.php?search={}", encoded),
+        }
+    }
+}
+
+fn search_engine_settings_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|root| {
+        PathBuf::from(root).join("RustV-Browser").join("search-engine.txt")
+    })
+}
+
+fn load_search_engine() -> RustVSearchEngine {
+    let Some(path) = search_engine_settings_path() else {
+        return RustVSearchEngine::default();
+    };
+    let saved = std::fs::read_to_string(path).unwrap_or_default();
+    match saved.trim() {
+        "google" => RustVSearchEngine::Google,
+        "youtube" => RustVSearchEngine::YouTube,
+        "wikipedia" => RustVSearchEngine::Wikipedia,
+        "duckduckgo" => RustVSearchEngine::DuckDuckGo,
+        _ => RustVSearchEngine::default(),
+    }
+}
+
+fn save_search_engine(engine: RustVSearchEngine) {
+    let Some(path) = search_engine_settings_path() else { return; };
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() { return; }
+    }
+    let _ = std::fs::write(path, engine.id());
+}
+
+fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
+    let input = input.trim();
+    if input.is_empty() { return engine.home_url().to_string(); }
+
+    if input.contains("://")
+        || input.starts_with("about:")
+        || input.starts_with("data:")
+        || input.starts_with("file:")
+        || input.starts_with("mailto:")
+        || input.starts_with("servo:")
+    {
+        return input.to_string();
+    }
+
+    let looks_like_host = !input.chars().any(char::is_whitespace)
+        && (input == "localhost"
+            || input.starts_with("localhost:")
+            || input.starts_with("127.0.0.1")
+            || input.contains('.'));
+    if looks_like_host { return format!("https://{}", input); }
+
+    engine.search_url(input)
+}
+
+"""
+    if text.count(active_tooltip_marker) != 1:
+        raise SystemExit("Could not find ActiveTooltip declaration.")
+    text = text.replace(active_tooltip_marker, active_tooltip_marker + "\n" + search_helpers, 1)
+
+    replace_gui_once(
+        "    location_dirty: bool,\n",
+        "    location_dirty: bool,\n    search_engine: RustVSearchEngine,\n",
+        "search engine GUI state",
+    )
+    replace_gui_once(
+        "            location_dirty: false,\n",
+        "            location_dirty: false,\n            search_engine: load_search_engine(),\n",
+        "search engine initialization",
+    )
+    replace_gui_once(
+        "            location_dirty,\n            favicon_textures,",
+        "            location_dirty,\n            search_engine,\n            favicon_textures,",
+        "search engine update binding",
+    )
+
+    replace_gui_once(
+        '.hint_text("Search or enter address"),',
+        '.hint_text(format!("Искать в {} или ввести адрес", search_engine.label())),',
+        "search-aware address hint",
+    )
+    old_go = """                                        window.queue_user_interface_command(
+                                            UserInterfaceCommand::Go(location.clone()),
+                                        );"""
+    new_go = """                                        let destination = resolve_location(location, *search_engine);
+                                        *location_dirty = false;
+                                        window.queue_user_interface_command(
+                                            UserInterfaceCommand::Go(destination),
+                                        );"""
+    replace_gui_once(old_go, new_go, "address bar search routing")
+
     fonts = """        let font_definitions = configure_fonts();
         context.egui_ctx.set_fonts(font_definitions);
 """
     dark_style = """        let font_definitions = configure_fonts();
         context.egui_ctx.set_fonts(font_definitions);
 
-        // Firefox-inspired dark browser chrome. Page rendering remains Servo;
-        // these colors apply only to RustV's native browser controls.
+        // Firefox-inspired RustV chrome: graphite surfaces and purple selection.
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(35, 34, 43);
-        visuals.window_fill = egui::Color32::from_rgb(35, 34, 43);
-        visuals.extreme_bg_color = egui::Color32::from_rgb(27, 26, 33);
-        visuals.faint_bg_color = egui::Color32::from_rgb(44, 43, 52);
-        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(35, 34, 43);
-        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(48, 47, 57);
-        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(67, 65, 78);
-        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(82, 77, 103);
-        visuals.selection.bg_fill = egui::Color32::from_rgb(112, 92, 180);
+        visuals.panel_fill = egui::Color32::from_rgb(31, 30, 39);
+        visuals.window_fill = egui::Color32::from_rgb(35, 34, 44);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(23, 22, 30);
+        visuals.faint_bg_color = egui::Color32::from_rgb(43, 42, 53);
+        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(35, 34, 44);
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(47, 46, 58);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(69, 65, 84);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(82, 75, 111);
+        visuals.selection.bg_fill = egui::Color32::from_rgb(115, 91, 190);
         context.egui_ctx.set_visuals(visuals);
 """
     if text.count(fonts) != 1:
@@ -56,8 +214,12 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
         "        egui::Button::new(text)\n            .frame(false)\n            .min_size(Vec2 { x: 34.0, y: 32.0 })",
         1,
     )
-    text = text.replace("egui::Frame::NONE.corner_radius(4).begin(ui)", "egui::Frame::NONE.corner_radius(8).begin(ui)", 1)
-    text = text.replace('egui::Button::new("X").fill(egui::Color32::TRANSPARENT)', 'egui::Button::new("×").fill(egui::Color32::TRANSPARENT)', 1)
+    text = text.replace("egui::Frame::NONE.corner_radius(4).begin(ui)", "egui::Frame::NONE.corner_radius(9).begin(ui)", 1)
+    text = text.replace(
+        'egui::Button::new("X").fill(egui::Color32::TRANSPARENT)',
+        'egui::Button::new("×").fill(egui::Color32::TRANSPARENT).min_size(Vec2 { x: 26.0, y: 26.0 })',
+        1,
+    )
     text = text.replace('Gui::toolbar_button("⏴")', 'Gui::toolbar_button("←")', 1)
     text = text.replace('Gui::toolbar_button("⏵")', 'Gui::toolbar_button("→")', 1)
     text = text.replace('Gui::toolbar_button("↻")', 'Gui::toolbar_button("⟳")', 1)
@@ -84,16 +246,48 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
                                     }
 
 """
+    settings_menu = """                                    let _settings_menu = ui.menu_button("⚙", |ui| {
+                                        ui.set_min_width(220.0);
+                                        ui.heading("Настройки");
+                                        ui.separator();
+                                        ui.label("Поисковая система по умолчанию");
+                                        let mut changed = false;
+                                        changed |= ui.radio_value(
+                                            search_engine,
+                                            RustVSearchEngine::Google,
+                                            "Google",
+                                        ).changed();
+                                        changed |= ui.radio_value(
+                                            search_engine,
+                                            RustVSearchEngine::DuckDuckGo,
+                                            "DuckDuckGo",
+                                        ).changed();
+                                        changed |= ui.radio_value(
+                                            search_engine,
+                                            RustVSearchEngine::YouTube,
+                                            "YouTube",
+                                        ).changed();
+                                        changed |= ui.radio_value(
+                                            search_engine,
+                                            RustVSearchEngine::Wikipedia,
+                                            "Wikipedia",
+                                        ).changed();
+                                        if changed {
+                                            save_search_engine(*search_engine);
+                                        }
+                                    });
+
+"""
     if text.count(experiment_toggle) != 1:
         raise SystemExit("Could not find the experimental toggle to replace in the toolbar.")
-    text = text.replace(experiment_toggle, "", 1)
+    text = text.replace(experiment_toggle, settings_menu, 1)
 
     home_marker = "                            ui.add_space(2.0);\n\n                            ui.allocate_ui_with_layout("
     home_button = """                            let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");
                             if home_button.clicked() {
                                 *location_dirty = false;
                                 window.queue_user_interface_command(UserInterfaceCommand::Go(
-                                    "https://duckduckgo.com/".into(),
+                                    search_engine.home_url().to_string(),
                                 ));
                             }
                             ui.add_space(4.0);
@@ -152,6 +346,12 @@ def patch_firefox_style_gui(gui_path: Path) -> None:
         'Panel::top("tabs").show_inside(ctx',
         'Panel::top("toolbar").frame(frame).show_inside(ctx',
         '*toolbar_height = Length::new(toolbar_outer.response.rect.max.y);',
+        'enum RustVSearchEngine',
+        'search_engine: load_search_engine(),',
+        'save_search_engine(*search_engine);',
+        'UserInterfaceCommand::Go(destination)',
+        'Search engine по умолчанию',
+        'egui::Button::new("×").fill(egui::Color32::TRANSPARENT).min_size(Vec2 { x: 26.0, y: 26.0 })',
     )
     for fragment in expected_fragments:
         if fragment not in text:
@@ -224,7 +424,7 @@ def main() -> None:
 
     patch_firefox_style_gui(root / "ports/servoshell/desktop/gui.rs")
     make_icon(root / "resources")
-    print("Applied RustV branding and Firefox-inspired tab/navigation chrome to Servo.")
+    print("Applied RustV branding, refined Firefox-inspired chrome, real close-tab control, persistent search settings, and search routing.")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ To uninstall, use Windows Settings → Apps → Installed apps → RustV Browser
 
 ## Engine and compatibility
 
-The web engine and browser UI are based on the upstream Servo 0.9.0 project. RustV applies its own branding and profile path, plus a Firefox-inspired desktop layout: tabs above the navigation bar, back/forward/reload/home controls, and a rounded address field in a dark theme. The renderer remains Servo; Firefox/Gecko is not included.
+The web engine and browser UI are based on the upstream Servo 0.9.0 project. RustV applies its own branding and profile path, plus a Firefox-inspired desktop layout: tabs above the navigation bar, back/forward/reload/home controls, a rounded address field, and a compact settings menu. The default search provider (Google, DuckDuckGo, YouTube, or Wikipedia) is saved between launches; plain text in the address bar uses that provider while full website addresses navigate directly. The renderer remains Servo; Firefox/Gecko is not included.
 
 Servo is an actively developed experimental browser engine. It supports many modern web technologies, but it is not yet a drop-in replacement for Chromium or Firefox. Some websites, media features, logins, extensions, and web applications may not work correctly. This build does not promise compatibility with every website.
 
