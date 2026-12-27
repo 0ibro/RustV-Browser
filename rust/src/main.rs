@@ -226,6 +226,21 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
         }
     }
 
+    let install_defaults: HashSet<String> = sections
+        .iter()
+        .filter(|(section, _)| section.to_ascii_lowercase().starts_with("install"))
+        .filter_map(|(_, values)| values.get("default"))
+        .map(|raw_path| {
+            let path = PathBuf::from(raw_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+            let resolved = if path.is_absolute() {
+                path
+            } else {
+                profiles_root.join(path)
+            };
+            normalize_windows_path(&resolved)
+        })
+        .collect();
+
     let mut profiles = Vec::new();
     for (section, values) in sections {
         let section_lower = section.to_ascii_lowercase();
@@ -257,7 +272,8 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
             is_default: values
                 .get("default")
                 .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+                .unwrap_or(false)
+                || install_defaults.contains(&normalize_windows_path(&path)),
         });
     }
 
@@ -372,7 +388,6 @@ fn copy_profile_tree(source: &Path, destination: &Path) -> Result<(), String> {
 }
 
 fn ensure_exported_profile() -> Result<PathBuf, String> {
-    let source = find_original_firefox_profile()?;
     let app_data = env::var_os("APPDATA")
         .ok_or("Windows не вернул путь APPDATA для профиля пользователя.")?;
     let profiles_root = PathBuf::from(app_data)
@@ -398,6 +413,8 @@ fn ensure_exported_profile() -> Result<PathBuf, String> {
         );
     }
 
+    let source = find_original_firefox_profile()?;
+
     fs::create_dir_all(&profiles_root).map_err(|error| {
         format!("Не удалось создать папку профилей RustV {}: {error}", profiles_root.display())
     })?;
@@ -409,7 +426,10 @@ fn ensure_exported_profile() -> Result<PathBuf, String> {
         })?;
     }
 
-    copy_profile_tree(&source, &temporary)?;
+    if let Err(error) = copy_profile_tree(&source, &temporary) {
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error);
+    }
     if !temporary.join("prefs.js").is_file() {
         let _ = fs::remove_dir_all(&temporary);
         return Err(
@@ -619,6 +639,14 @@ mod tests {
         assert!(profiles[0].is_default);
         assert_eq!(profiles[0].name, "default-release");
         assert!(profiles[0].path.ends_with("Profiles/abc.default-release"));
+    }
+
+    #[test]
+    fn install_section_marks_default_profile() {
+        let ini = "[Profile0]\\nName=old\\nIsRelative=1\\nPath=Profiles/old.default\\n[Profile1]\\nName=main\\nIsRelative=1\\nPath=Profiles/main.default-release\\n[InstallABC123]\\nDefault=Profiles/main.default-release\\nLocked=1\\n";
+        let profiles = parse_profiles_ini(ini, Path::new(r"C:\\Users\\Test\\AppData\\Roaming\\Mozilla\\Firefox"));
+        let selected = profiles.iter().find(|profile| profile.name == "main").unwrap();
+        assert!(selected.is_default);
     }
 
     #[test]
