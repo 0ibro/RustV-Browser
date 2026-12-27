@@ -63,7 +63,7 @@ try {
     }
 
     Write-Host 'Firefox is installed and the RustV low-memory / low-CPU profile is in place.'
-    Write-Host 'RustV Core will attach to the existing default Firefox profile at launch; profile data is not copied or uploaded.'
+    Write-Host 'On first launch, RustV Core exports the original Firefox profile to a separate RustV profile. The original profile is never modified or uploaded.'
     exit 0
 }
 catch {
