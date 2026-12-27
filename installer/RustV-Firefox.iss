@@ -1,5 +1,5 @@
 #ifndef RustVVersion
-  #define RustVVersion "0.5.0"
+  #define RustVVersion "0.6.0"
 #endif
 [Setup]
 AppId={{0DAF0A32-3C2B-4E43-A0CE-7B9A7E9B01C8}
@@ -29,7 +29,7 @@ CloseApplicationsFilter=firefox.exe,RustV.exe
 RestartApplications=no
 UsePreviousAppDir=yes
 VersionInfoVersion={#RustVVersion}.0
-VersionInfoDescription=RustV Firefox with shared profile and Rust process controller
+VersionInfoDescription=RustV Firefox with one-time profile export and Rust process controller
 VersionInfoProductName=RustV Firefox
 VersionInfoCompany=RustV Project
 ChangesAssociations=no
