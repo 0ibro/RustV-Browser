@@ -22,6 +22,23 @@ fn bundled_engine() -> Result<PathBuf, String> {
     Ok(executable)
 }
 
+fn preferred_start_page(preference: &str) -> &'static str {
+    match preference.trim() {
+        "google" => "https://www.google.com/",
+        "youtube" => "https://www.youtube.com/",
+        "wikipedia" => "https://en.wikipedia.org/",
+        "duckduckgo" => "https://duckduckgo.com/",
+        _ => "https://duckduckgo.com/",
+    }
+}
+
+fn initial_page(profile_dir: &std::path::Path) -> &'static str {
+    let settings_dir = profile_dir.parent().unwrap_or(profile_dir);
+    let preference = std::fs::read_to_string(settings_dir.join("search-engine.txt"))
+        .unwrap_or_default();
+    preferred_start_page(&preference)
+}
+
 pub fn launch() -> Result<(), String> {
     let executable = bundled_engine()?;
     let profile_dir = profile::ensure_profile()?;
@@ -33,7 +50,7 @@ pub fn launch() -> Result<(), String> {
         // dual-core Windows laptop can use efficiently.
         .arg("--layout-threads")
         .arg("2")
-        .arg("https://duckduckgo.com/")
+        .arg(initial_page(&profile_dir))
         .spawn()
         .map_err(|error| format!("Не удалось запустить движок Servo: {error}"))?;
 
@@ -52,4 +69,23 @@ pub fn launch() -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod search_start_page_tests {
+    use super::preferred_start_page;
+
+    #[test]
+    fn maps_all_supported_search_providers() {
+        assert_eq!(preferred_start_page("google"), "https://www.google.com/");
+        assert_eq!(preferred_start_page("duckduckgo"), "https://duckduckgo.com/");
+        assert_eq!(preferred_start_page("youtube"), "https://www.youtube.com/");
+        assert_eq!(preferred_start_page("wikipedia"), "https://en.wikipedia.org/");
+    }
+
+    #[test]
+    fn unknown_or_missing_provider_uses_duckduckgo() {
+        assert_eq!(preferred_start_page(""), "https://duckduckgo.com/");
+        assert_eq!(preferred_start_page("other"), "https://duckduckgo.com/");
+    }
 }
