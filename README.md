@@ -1,48 +1,29 @@
-# RustV Firefox
+# RustV Firefox 0.3.1
 
-RustV Firefox is a carefully configured Windows x64 distribution of the official Mozilla Firefox browser. It uses Mozilla's signed Firefox MSI and the real Gecko engine. It does not use Servo, Chromium, WebView2, or a replacement rendering engine.
+RustV Firefox is a Windows x64 package of the official Mozilla Firefox browser, using its genuine Gecko engine and signed Mozilla MSI. This project does not include Servo or a replacement browser engine.
 
-## What this project changes
+## Low-memory profile
 
-- Packages the official Firefox 64-bit Russian installer from Mozilla.
-- Verifies the installer's Authenticode signature before packaging and again before installation.
-- Installs Firefox into C:\Program Files\RustV Firefox.
-- Adds an editable performance policy through Firefox's supported distribution\policies.json mechanism.
-- Keeps Mozilla's original Firefox executable, Gecko engine, browser interface, icon, updater and security protections intact.
+The 0.3.1 profile is more conservative for PCs with limited RAM:
 
-## Performance profile
+- \`dom.ipc.processCount = 2\`: limits the shared web-content process pool.
+- \`dom.ipc.processPrelaunch.fission.number = 1\`: keeps one preallocated Fission content process instead of the documented default of three, reducing idle prestarted processes at the cost of potentially slower first navigation.
+- \`browser.tabs.unloadOnLowMemory = true\`: allows Firefox to unload inactive tabs when the operating system reports memory pressure.
 
-The default profile is aimed at modest Windows PCs:
+This does not cap the total Firefox process count. With Fission enabled, Firefox still uses isolated processes for individual websites, plus GPU, extension and utility processes. Site isolation, sandboxing, hardware acceleration, WebRender, safe browsing, TLS protections and multiprocess architecture remain enabled.
 
-- dom.ipc.processCount = 4: limits the shared web-content process pool from Firefox's documented default of 8. This can reduce memory use when many tabs share the pool, at the cost of less parallelism.
-- browser.tabs.unloadOnLowMemory = true: lets Firefox unload inactive tabs when Windows reports memory pressure.
-- Disables speculative next-page and DNS prefetching to reduce background network activity.
-- Leaves site isolation (Fission), sandboxing, hardware acceleration, WebRender, safe browsing, TLS protections and multiprocess architecture under Firefox's own control.
+The process-pool changes are a trade-off: lower idle memory and fewer prestarted processes can mean slower opening of new tabs or less parallelism under heavy workloads. They do not guarantee that RustV will use less memory than another Firefox installation. Actual memory depends on the same Firefox version, user profile, extensions, pages and open tabs.
 
-The process count is not a hard cap on all Firefox processes. Firefox can still create separate isolated processes for individual sites, GPU work, extensions and other services. Actual RAM and CPU use depend on sites, extensions, open tabs and hardware; this package does not promise a fixed memory figure.
+Telemetry, Firefox Studies and Remote Improvements are disabled through Mozilla enterprise policies. Firefox updates remain enabled. The performance preferences use \`Status: default\`, so existing user-level values can override them.
 
-Users can change non-locked preferences in Firefox's normal settings or about:config. The enterprise policy uses Status: default, not locked.
+## Installation
 
-Telemetry, Firefox Studies and Remote Improvements are disabled through Mozilla's documented enterprise policies. Firefox updates remain enabled.
+Run \`RustV-Firefox-Setup.exe\`. It installs the official Firefox MSI under Program Files and places the RustV performance policy under the Firefox distribution folder. A desktop shortcut is optional.
 
-## Install and uninstall
+Uninstall using Windows Settings → Apps → Installed apps → RustV Firefox, or the Start menu uninstaller. Personal Firefox profiles and browsing data are preserved.
 
-Run RustV-Firefox-Setup.exe. The installer places the Firefox program files under Program Files and creates a Start menu shortcut. A desktop shortcut is optional.
+## Build and licensing
 
-Uninstall using Windows Settings → Apps → Installed apps → RustV Firefox, or the Start menu uninstaller. The Firefox program directory is removed. User profiles and personal browsing data are intentionally kept; uninstalling this package does not wipe your Firefox profiles.
+GitHub Actions downloads the selected official Mozilla Firefox MSI, checks its Authenticode signature, and packages it using Inno Setup. It publishes the Setup EXE, source ZIP and standalone workflow YAML separately.
 
-## Build
-
-GitHub Actions downloads the pinned Firefox MSI from Mozilla's official release archive, checks its digital signature, and packages it with Inno Setup. It uploads three separate artifacts:
-
-1. RustV-Firefox-Setup.exe
-2. RustV-Firefox-source.zip
-3. RustV-Firefox.yml (the workflow file, separately)
-
-The current pinned upstream version is recorded in .github/workflows/build.yml. A manual workflow run can select another published Firefox version.
-
-## Important distinction
-
-This is a repackaging and configuration project, not a fork or source rebuild of all Mozilla Firefox code. The shipped Firefox binaries are the genuine Mozilla binaries. The RustV project adds the installer and the performance policy without changing Mozilla's executable or claiming Mozilla endorsement.
-
-Firefox trademarks and binaries remain Mozilla's. Firefox is distributed under Mozilla's upstream licenses. The RustV packaging scripts are MIT-licensed.
+This is a repackaging and configuration project, not a fork or source rebuild of Firefox. Mozilla's original Firefox binaries, Gecko engine, updater, interface and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement. The RustV packaging files are MIT-licensed.
