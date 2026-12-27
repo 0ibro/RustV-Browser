@@ -1,0 +1,13 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisableRemoteImprovements": true,
+    "Preferences": {
+      "dom.ipc.processCount": {"Value": 4, "Status": "default", "Type": "number"},
+      "browser.tabs.unloadOnLowMemory": {"Value": true, "Status": "default", "Type": "boolean"},
+      "network.prefetch-next": {"Value": false, "Status": "default", "Type": "boolean"},
+      "network.dns.disablePrefetch": {"Value": true, "Status": "default", "Type": "boolean"}
+    }
+  }
+}

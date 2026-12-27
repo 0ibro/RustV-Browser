@@ -1,0 +1,56 @@
+#ifndef RustVVersion
+  #define RustVVersion "0.3.0"
+#endif
+[Setup]
+AppId={{0DAF0A32-3C2B-4E43-A0CE-7B9A7E9B01C8}
+AppName=RustV Firefox
+AppVersion={#RustVVersion}
+AppVerName=RustV Firefox {#RustVVersion}
+AppPublisher=RustV Project
+AppPublisherURL=https://github.com/0ibro/RustV-Browser
+AppSupportURL=https://github.com/0ibro/RustV-Browser
+DefaultDirName={autopf}\RustV Firefox
+DefaultGroupName=RustV Firefox
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
+PrivilegesRequired=admin
+Uninstallable=yes
+UninstallDisplayName=RustV Firefox
+UninstallDisplayIcon={app}\firefox.exe,0
+OutputDir=output
+OutputBaseFilename=RustV-Firefox-Setup
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+SetupLogging=yes
+CloseApplications=yes
+CloseApplicationsFilter=firefox.exe
+RestartApplications=no
+UsePreviousAppDir=yes
+VersionInfoVersion={#RustVVersion}.0
+VersionInfoDescription=RustV Firefox installer based on the official Mozilla Firefox package
+VersionInfoProductName=RustV Firefox
+VersionInfoCompany=RustV Project
+ChangesAssociations=no
+[Languages]
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+[Tasks]
+Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"; Flags: unchecked
+[Files]
+Source: "payload\Firefox.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "config\policies.json"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "scripts\Install-RustV.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+[Run]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение оптимальных настроек..."
+Filename: "{app}\firefox.exe"; Description: "Запустить RustV Firefox"; Flags: postinstall nowait skipifsilent
+[Icons]
+Name: "{group}\RustV Firefox"; Filename: "{app}\firefox.exe"; WorkingDir: "{app}"; IconFilename: "{app}\firefox.exe"
+Name: "{group}\Удалить RustV Firefox"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\RustV Firefox"; Filename: "{app}\firefox.exe"; WorkingDir: "{app}"; IconFilename: "{app}\firefox.exe"; Tasks: desktopicon
+[UninstallRun]
+Filename: "{app}\uninstall\helper.exe"; Parameters: "/S"; Flags: runhidden waituntilterminated skipifdoesntexist
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"

@@ -1,42 +1,48 @@
-# RustV Browser
+# RustV Firefox
 
-RustV Browser is a Windows x64 browser powered by **Servo 0.9.0**, an independent web engine written in Rust. It does not bundle, launch, or depend on Firefox or Gecko.
+RustV Firefox is a carefully configured Windows x64 distribution of the official Mozilla Firefox browser. It uses Mozilla's signed Firefox MSI and the real Gecko engine. It does not use Servo, Chromium, WebView2, or a replacement rendering engine.
 
-## Install
+## What this project changes
 
-Download and run `RustV-Browser-Setup.exe`. The installer places RustV Browser in Program Files, adds Start menu and optional desktop shortcuts, and registers a normal Windows uninstall entry.
+- Packages the official Firefox 64-bit Russian installer from Mozilla.
+- Verifies the installer's Authenticode signature before packaging and again before installation.
+- Installs Firefox into C:\Program Files\RustV Firefox.
+- Adds an editable performance policy through Firefox's supported distribution\policies.json mechanism.
+- Keeps Mozilla's original Firefox executable, Gecko engine, browser interface, icon, updater and security protections intact.
 
-To uninstall, use Windows Settings → Apps → Installed apps → RustV Browser, or choose **Удалить RustV Browser** in the Start menu. During uninstall you can choose whether to remove the RustV profile.
+## Performance profile
 
-## Engine and compatibility
+The default profile is aimed at modest Windows PCs:
 
-The web engine and browser UI are based on the upstream Servo 0.9.0 project. RustV applies its own branding and profile path, plus a Firefox-inspired desktop layout: tabs above the navigation bar, back/forward/reload/home controls, a rounded address field, and a compact settings menu. A dedicated Firefox-style search field has a provider dropdown (Google, DuckDuckGo, YouTube, or Wikipedia) and saves the selected provider between launches; the address bar remains for direct URLs and also accepts search text. Experimental web-platform features are enabled by default to improve compatibility and can be switched off in Settings. The renderer remains Servo; Firefox/Gecko is not included.
+- dom.ipc.processCount = 4: limits the shared web-content process pool from Firefox's documented default of 8. This can reduce memory use when many tabs share the pool, at the cost of less parallelism.
+- browser.tabs.unloadOnLowMemory = true: lets Firefox unload inactive tabs when Windows reports memory pressure.
+- Disables speculative next-page and DNS prefetching to reduce background network activity.
+- Leaves site isolation (Fission), sandboxing, hardware acceleration, WebRender, safe browsing, TLS protections and multiprocess architecture under Firefox's own control.
 
-Servo is an actively developed experimental browser engine. It supports many modern web technologies, but it is not yet a drop-in replacement for Chromium or Firefox. Some websites, media features, logins, extensions, and web applications may not work correctly. Servo 0.9.0 specifically notes that Google Docs loads with experimental web-platform features enabled, while Cloudflare's challenge widget still cannot complete verification. The compatibility toggle in RustV exposes this mode; it cannot add browser APIs that Servo does not implement. This build does not promise compatibility with every website.
+The process count is not a hard cap on all Firefox processes. Firefox can still create separate isolated processes for individual sites, GPU work, extensions and other services. Actual RAM and CPU use depend on sites, extensions, open tabs and hardware; this package does not promise a fixed memory figure.
 
-Servo's own December 2026 performance report describes lower memory use in its Speedometer 3.1 test compared with earlier Servo releases. That is not a promise that RustV will always use less RAM than another browser on every website. RustV starts Servo with two layout threads to limit parallel worker overhead on modest PCs; this can trade some page-rendering speed for a smaller worker footprint.
+Users can change non-locked preferences in Firefox's normal settings or about:config. The enterprise policy uses Status: default, not locked.
 
-## User data
+Telemetry, Firefox Studies and Remote Improvements are disabled through Mozilla's documented enterprise policies. Firefox updates remain enabled.
 
-RustV keeps its Servo configuration and website data under:
+## Install and uninstall
 
-`%LOCALAPPDATA%\RustV-Browser\ServoProfile`
+Run RustV-Firefox-Setup.exe. The installer places the Firefox program files under Program Files and creates a Start menu shortcut. A desktop shortcut is optional.
 
-This is separate from any existing Firefox profile. Removing RustV does not modify or uninstall a separate Firefox installation.
+Uninstall using Windows Settings → Apps → Installed apps → RustV Firefox, or the Start menu uninstaller. The Firefox program directory is removed. User profiles and personal browsing data are intentionally kept; uninstalling this package does not wipe your Firefox profiles.
 
 ## Build
 
-The GitHub Actions workflow:
+GitHub Actions downloads the pinned Firefox MSI from Mozilla's official release archive, checks its digital signature, and packages it with Inno Setup. It uploads three separate artifacts:
 
-- Builds the Rust launcher for Windows x64.
-- Checks out the pinned Servo `v0.9.0` source code.
-- Applies RustV window-title, executable metadata, profile-path, and icon branding.
-- Builds Servo's Windows browser shell using the optimized release profile.
-- Packages Servo's runtime DLLs and web resources into a normal Windows Setup EXE.
-- Uploads the installer, source ZIP, and standalone workflow YAML as separate artifacts.
+1. RustV-Firefox-Setup.exe
+2. RustV-Firefox-source.zip
+3. RustV-Firefox.yml (the workflow file, separately)
 
-The Servo source and license are available at https://github.com/servo/servo. Servo is an independent project and RustV is not affiliated with its maintainers.
+The current pinned upstream version is recorded in .github/workflows/build.yml. A manual workflow run can select another published Firefox version.
 
-## Project license
+## Important distinction
 
-The RustV launcher and installer scripts are MIT-licensed. Servo is distributed under its upstream license; the relevant license notice is included in the installer.
+This is a repackaging and configuration project, not a fork or source rebuild of all Mozilla Firefox code. The shipped Firefox binaries are the genuine Mozilla binaries. The RustV project adds the installer and the performance policy without changing Mozilla's executable or claiming Mozilla endorsement.
+
+Firefox trademarks and binaries remain Mozilla's. Firefox is distributed under Mozilla's upstream licenses. The RustV packaging scripts are MIT-licensed.
