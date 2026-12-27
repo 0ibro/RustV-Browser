@@ -223,6 +223,18 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
     text = text.replace('Gui::toolbar_button("⏴")', 'Gui::toolbar_button("←")', 1)
     text = text.replace('Gui::toolbar_button("⏵")', 'Gui::toolbar_button("→")', 1)
     text = text.replace('Gui::toolbar_button("↻")', 'Gui::toolbar_button("⟳")', 1)
+    for old, new in (
+        ('info.label = Some("Back".into());', 'info.label = Some("Назад".into());'),
+        ('info.label = Some("Forward".into());', 'info.label = Some("Вперёд".into());'),
+        ('info.label = Some("Reload".into());', 'info.label = Some("Обновить".into());'),
+        ('info.label = Some("Stop".into());', 'info.label = Some("Остановить".into());'),
+        ('info.label = Some("Close".into());', 'info.label = Some("Закрыть вкладку".into());'),
+        ('info.label = Some("New tab".into());', 'info.label = Some("Новая вкладка".into());'),
+        ('info.label = Some("New window".into());', 'info.label = Some("Новое окно".into());'),
+        ('_ => "New Tab".into(),', '_ => "Новая вкладка".into(),'),
+        ('Gui::toolbar_button("X")', 'Gui::toolbar_button("✕")'),
+    ):
+        text = text.replace(old, new, 1)
 
     experiment_toggle = """                                    let mut experimental_preferences_enabled =
                                         state.experimental_preferences_enabled();
@@ -246,7 +258,7 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
                                     }
 
 """
-    settings_menu = """                                    let _settings_menu = ui.menu_button("⚙", |ui| {
+    settings_menu = """                                    let _settings_menu = ui.menu_button("⚙ Настройки", |ui| {
                                         ui.set_min_width(220.0);
                                         ui.heading("Настройки");
                                         ui.separator();
@@ -283,7 +295,7 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
     text = text.replace(experiment_toggle, settings_menu, 1)
 
     home_marker = "                            ui.add_space(2.0);\n\n                            ui.allocate_ui_with_layout("
-    home_button = """                            let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");
+    home_button = """                            let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Домой");
                             if home_button.clicked() {
                                 *location_dirty = false;
                                 window.queue_user_interface_command(UserInterfaceCommand::Go(
@@ -340,9 +352,9 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
 
     # Fail before invoking Cargo if any key Firefox-style UI patch is missing.
     expected_fragments = (
-        'let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Home");',
+        'let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Домой");',
         'if home_button.clicked()',
-        'visuals.selection.bg_fill = egui::Color32::from_rgb(112, 92, 180);',
+        'visuals.selection.bg_fill = egui::Color32::from_rgb(115, 91, 190);',
         'Panel::top("tabs").show_inside(ctx',
         'Panel::top("toolbar").frame(frame).show_inside(ctx',
         '*toolbar_height = Length::new(toolbar_outer.response.rect.max.y);',
