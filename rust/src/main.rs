@@ -262,6 +262,11 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
         } else {
             PathBuf::from(raw_path)
         };
+        let is_default = values
+            .get("default")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+            || install_defaults.contains(&normalize_windows_path(&path));
 
         profiles.push(FirefoxProfile {
             name: values
@@ -269,11 +274,7 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
                 .cloned()
                 .unwrap_or_else(|| format!("Profile{suffix}")),
             path,
-            is_default: values
-                .get("default")
-                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-                .unwrap_or(false)
-                || install_defaults.contains(&normalize_windows_path(&path)),
+            is_default,
         });
     }
 
