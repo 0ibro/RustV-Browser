@@ -15,6 +15,8 @@ $RustVRoot = Join-Path $env:APPDATA 'RustV\Firefox'
 $ProfilesRoot = Join-Path $RustVRoot 'Profiles'
 $RegistryFile = Join-Path $RustVRoot 'profiles.json'
 $SettingsFile = Join-Path $RustVRoot 'settings.json'
+$ProfileModeFile = Join-Path $RustVInstallDir '_RustV\profile-mode.txt'
+$OpacityFile = Join-Path $RustVRoot 'window-opacity.txt'
 New-Item -ItemType Directory -Path $ProfilesRoot -Force | Out-Null
 
 function Read-Ini([string]$Path) {
@@ -38,7 +40,7 @@ function Read-Ini([string]$Path) {
 
 function Get-OriginalProfiles {
     if (!(Test-Path -LiteralPath $FirefoxIni -PathType Leaf)) {
-        throw "Не найден profiles.ini обычного Firefox: $FirefoxIni"
+        return @()
     }
     $sections = Read-Ini $FirefoxIni
     $installDefaults = @{}
@@ -109,8 +111,27 @@ function Load-RustVProfiles {
         Save-RustVProfiles $items
     }
     return @($items | Where-Object {
-        $_.Path -and (Test-Path -LiteralPath (Join-Path ([string]$_.Path) 'prefs.js') -PathType Leaf)
+        $_.Path -and (Test-Path -LiteralPath ([string]$_.Path) -PathType Container)
     })
+}
+
+function New-RustVBlankProfile([string]$Name) {
+    $id = [Guid]::NewGuid().ToString('N')
+    $destination = Join-Path $ProfilesRoot "profile-$id"
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    $item = [pscustomobject]@{
+        Id = $id
+        Name = $Name
+        Path = $destination
+        SourceName = 'Чистый профиль'
+        SourcePath = ''
+        Created = (Get-Date).ToString('s')
+        IsEmpty = $true
+    }
+    $script:rustProfiles += $item
+    Save-RustVProfiles $script:rustProfiles
+    $script:lastId = $id
+    return $item
 }
 
 function Copy-ProfileTree([string]$Source, [string]$Destination) {
@@ -129,27 +150,31 @@ function Copy-ProfileTree([string]$Source, [string]$Destination) {
     }
 }
 
-try {
-    $originalProfiles = @(Get-OriginalProfiles)
-} catch {
-    [System.Windows.Forms.MessageBox]::Show(
-        "Не удалось найти профили обычного Firefox." + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message,
-        'RustV Firefox', 'OK', 'Error'
-    ) | Out-Null
-    exit 1
-}
+try { $originalProfiles = @(Get-OriginalProfiles) } catch { $originalProfiles = @() }
 $script:rustProfiles = @(Load-RustVProfiles)
 $lastId = ''
 if (Test-Path -LiteralPath $SettingsFile -PathType Leaf) {
     try { $lastId = [string](Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json).LastProfileId } catch {}
 }
+$profileMode = 'fresh'
+if (Test-Path -LiteralPath $ProfileModeFile -PathType Leaf) {
+    try { $profileMode = (Get-Content -LiteralPath $ProfileModeFile -Raw).Trim().ToLowerInvariant() } catch {}
+}
+$windowOpacity = 100
+if (Test-Path -LiteralPath $OpacityFile -PathType Leaf) {
+    try { $windowOpacity = [Math]::Max(70, [Math]::Min(100, [int](Get-Content -LiteralPath $OpacityFile -Raw).Trim())) } catch {}
+}
+if ($script:rustProfiles.Count -eq 0 -and ($profileMode -ne 'import' -or $originalProfiles.Count -eq 0)) {
+    $firstProfile = New-RustVBlankProfile -Name 'Новый профиль'
+    $lastId = [string]$firstProfile.Id
+}
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'RustV Firefox — Менеджер профилей'
 $form.StartPosition = 'CenterScreen'
-$form.Size = New-Object System.Drawing.Size(820, 545)
-$form.MinimumSize = New-Object System.Drawing.Size(820, 545)
-$form.MaximumSize = New-Object System.Drawing.Size(820, 545)
+$form.Size = New-Object System.Drawing.Size(820, 620)
+$form.MinimumSize = New-Object System.Drawing.Size(820, 620)
+$form.MaximumSize = New-Object System.Drawing.Size(820, 620)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.BackColor = [System.Drawing.Color]::FromArgb(246, 247, 250)
@@ -163,7 +188,7 @@ $header.Size = New-Object System.Drawing.Size(700, 34)
 [void]$form.Controls.Add($header)
 
 $sub = New-Object System.Windows.Forms.Label
-$sub.Text = 'Каждый профиль — отдельная копия профиля обычного Firefox.'
+$sub.Text = 'Можно импортировать Mozilla Firefox или начать с чистого профиля. Обычный Firefox не обязателен.'
 $sub.Location = New-Object System.Drawing.Point(26, 55)
 $sub.Size = New-Object System.Drawing.Size(730, 24)
 $sub.ForeColor = [System.Drawing.Color]::FromArgb(90, 98, 112)
@@ -195,9 +220,9 @@ $launch.Enabled = $false
 [void]$form.Controls.Add($launch)
 
 $right = New-Object System.Windows.Forms.GroupBox
-$right.Text = 'Создать новый профиль из обычного Firefox'
+$right.Text = 'Дополнительные профили и внешний вид'
 $right.Location = New-Object System.Drawing.Point(410, 96)
-$right.Size = New-Object System.Drawing.Size(380, 350)
+$right.Size = New-Object System.Drawing.Size(380, 430)
 $right.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
 [void]$form.Controls.Add($right)
 
@@ -237,7 +262,7 @@ $nameBox.Text = if ($sourceCombo.SelectedItem) { [string]$sourceCombo.SelectedIt
 [void]$right.Controls.Add($nameBox)
 
 $hint = New-Object System.Windows.Forms.Label
-$hint.Text = 'Копия получит cookies и входы на сайты, хранилища сайтов, пароли, расширения, закладки и настройки. Оригинал не меняется.'
+$hint.Text = 'При импорте копируются cookies, входы на сайты, хранилища, пароли, расширения, закладки и настройки. Оригинал не изменяется.'
 $hint.Location = New-Object System.Drawing.Point(18, 185)
 $hint.Size = New-Object System.Drawing.Size(330, 72)
 $hint.Font = New-Object System.Drawing.Font('Segoe UI', 9)
@@ -260,15 +285,61 @@ $sourceRefresh.Size = New-Object System.Drawing.Size(168, 38)
 $sourceRefresh.FlatStyle = 'Flat'
 [void]$right.Controls.Add($sourceRefresh)
 
+$blankProfile = New-Object System.Windows.Forms.Button
+$blankProfile.Text = 'Создать чистый профиль'
+$blankProfile.Location = New-Object System.Drawing.Point(18, 316)
+$blankProfile.Size = New-Object System.Drawing.Size(330, 32)
+$blankProfile.FlatStyle = 'Flat'
+[void]$right.Controls.Add($blankProfile)
+
+$opacityLabel = New-Object System.Windows.Forms.Label
+$opacityLabel.Text = "Прозрачность окна Firefox: $windowOpacity%"
+$opacityLabel.Location = New-Object System.Drawing.Point(18, 355)
+$opacityLabel.Size = New-Object System.Drawing.Size(330, 20)
+$opacityLabel.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
+[void]$right.Controls.Add($opacityLabel)
+
+$opacitySlider = New-Object System.Windows.Forms.TrackBar
+$opacitySlider.Location = New-Object System.Drawing.Point(12, 375)
+$opacitySlider.Size = New-Object System.Drawing.Size(342, 43)
+$opacitySlider.Minimum = 70
+$opacitySlider.Maximum = 100
+$opacitySlider.TickFrequency = 5
+$opacitySlider.SmallChange = 1
+$opacitySlider.LargeChange = 5
+$opacitySlider.Value = $windowOpacity
+[void]$right.Controls.Add($opacitySlider)
+
 $footer = New-Object System.Windows.Forms.Label
-$footer.Text = 'Новые профили создаются только копированием существующего профиля обычного Firefox. Пустые профили не создаются.'
-$footer.Location = New-Object System.Drawing.Point(27, 463)
+$footer.Text = 'Если обычный Firefox не найден, чистый профиль RustV создаётся автоматически. Импортировать данные можно по желанию.'
+$footer.Location = New-Object System.Drawing.Point(27, 555)
 $footer.Size = New-Object System.Drawing.Size(750, 38)
 $footer.ForeColor = [System.Drawing.Color]::FromArgb(90, 98, 112)
 $footer.Font = New-Object System.Drawing.Font('Segoe UI', 8.5)
 [void]$form.Controls.Add($footer)
 
 $script:SelectedProfilePath = $null
+
+$opacitySlider.add_ValueChanged({
+    $opacityLabel.Text = "Прозрачность окна Firefox: $($opacitySlider.Value)%"
+    Set-Content -LiteralPath $OpacityFile -Value ([string]$opacitySlider.Value) -Encoding ASCII
+})
+
+$blankProfile.add_Click({
+    $profileName = $nameBox.Text.Trim()
+    if (!$profileName) { $profileName = 'Новый профиль' }
+    if ($script:rustProfiles | Where-Object { $_.Name -eq $profileName }) {
+        [System.Windows.Forms.MessageBox]::Show('Профиль с таким названием уже существует. Укажи другое название.', 'RustV Firefox', 'OK', 'Warning') | Out-Null
+        return
+    }
+    try {
+        $item = New-RustVBlankProfile -Name $profileName
+        Refresh-RustVList
+        $list.SelectedIndex = $list.Items.Count - 1
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Не удалось создать профиль: $($_.Exception.Message)", 'RustV Firefox', 'OK', 'Error') | Out-Null
+    }
+})
 
 function Refresh-RustVList {
     $list.Items.Clear()
@@ -401,18 +472,28 @@ $create.add_Click({
 $launch.add_Click({
     if ($list.SelectedItem) {
         $selected = $script:rustProfiles | Where-Object { [string]$_.Id -eq [string]$list.SelectedItem.Id } | Select-Object -First 1
-        if ($selected -and (Test-Path -LiteralPath (Join-Path ([string]$selected.Path) 'prefs.js') -PathType Leaf)) {
+        if ($selected -and (Test-Path -LiteralPath ([string]$selected.Path) -PathType Container)) {
             $script:SelectedProfilePath = [string]$selected.Path
-            $settings = [pscustomobject]@{ LastProfileId = [string]$selected.Id }
+            $settings = [pscustomobject]@{
+                LastProfileId = [string]$selected.Id
+                WindowOpacity = [int]$opacitySlider.Value
+            }
             ConvertTo-Json $settings | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
+            Set-Content -LiteralPath $OpacityFile -Value ([string]$opacitySlider.Value) -Encoding ASCII
             $form.Close()
         }
     }
 })
 $list.add_DoubleClick({ if ($list.SelectedIndex -ge 0) { $launch.PerformClick() } })
 $form.add_Shown({
+    if ($sourceCombo.Items.Count -eq 0) {
+        $hint.Text = 'Профили обычного Firefox не найдены. Можно сразу запускать чистый профиль или создать дополнительные профили.'
+        $sourceLabel.Text = 'Обычный Firefox не найден'
+        $create.Enabled = $false
+        $sourceRefresh.Enabled = $false
+    }
     if ($list.Items.Count -eq 0) {
-        $hint.Text = 'Сначала выберите исходный профиль обычного Firefox справа и нажмите «Создать копию».'
+        $hint.Text = 'Создайте чистый профиль или выберите исходный профиль Firefox для копирования.'
     }
 })
 [void]$form.ShowDialog()
