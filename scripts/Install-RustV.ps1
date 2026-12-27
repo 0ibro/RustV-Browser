@@ -3,12 +3,16 @@ param(
     [Parameter(Mandatory = $true)][string]$MsiPath,
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$PolicyPath,
+    [Parameter(Mandatory = $true)][string]$AutoConfigPath,
+    [Parameter(Mandatory = $true)][string]$RustVCfgPath,
     [switch]$ImportOriginalProfile
 )
 $ErrorActionPreference = 'Stop'
 try {
     if (-not (Test-Path -LiteralPath $MsiPath -PathType Leaf)) { throw "Firefox MSI was not found: $MsiPath" }
     if (-not (Test-Path -LiteralPath $PolicyPath -PathType Leaf)) { throw "RustV policy file was not found: $PolicyPath" }
+    if (-not (Test-Path -LiteralPath $AutoConfigPath -PathType Leaf)) { throw "RustV AutoConfig bootstrap was not found: $AutoConfigPath" }
+    if (-not (Test-Path -LiteralPath $RustVCfgPath -PathType Leaf)) { throw "RustV transparency UI script was not found: $RustVCfgPath" }
 
     $rustvDataDir = Join-Path $InstallDir '_RustV'
     New-Item -ItemType Directory -Path $rustvDataDir -Force | Out-Null
@@ -51,6 +55,23 @@ try {
     $firefoxExe = Join-Path $InstallDir 'firefox.exe'
     if (-not (Test-Path -LiteralPath $firefoxExe -PathType Leaf)) {
         throw "Firefox installation finished, but firefox.exe was not found."
+    }
+
+    # Install the privileged RustV chrome button after the Mozilla MSI has finished.
+    # This control changes only Firefox's page browser elements; it does not fade the
+    # title bar, navigation toolbar, or tab strip.
+    $autoConfigDirectory = Join-Path $InstallDir 'defaults\pref'
+    New-Item -ItemType Directory -Path $autoConfigDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $AutoConfigPath -Destination (Join-Path $autoConfigDirectory 'rustv.js') -Force
+    Copy-Item -LiteralPath $RustVCfgPath -Destination (Join-Path $InstallDir 'rustv.cfg') -Force
+
+    $bootstrapText = Get-Content -LiteralPath (Join-Path $autoConfigDirectory 'rustv.js') -Raw
+    if ($bootstrapText -notmatch 'general.config.filename' -or $bootstrapText -notmatch 'rustv.cfg') {
+        throw 'RustV Firefox AutoConfig bootstrap verification failed.'
+    }
+    $rustvConfigText = Get-Content -LiteralPath (Join-Path $InstallDir 'rustv.cfg') -Raw
+    if ($rustvConfigText -notmatch 'rustv-opacity-button' -or $rustvConfigText -notmatch 'rustv.content.opacity') {
+        throw 'RustV Firefox transparency UI verification failed.'
     }
 
     $distributionDir = Join-Path $InstallDir 'distribution'
