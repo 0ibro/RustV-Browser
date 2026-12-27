@@ -7,7 +7,6 @@ use std::{
     collections::{HashMap, HashSet},
     env,
     ffi::c_void,
-    fs,
     path::{Path, PathBuf},
     process::{Child, Command},
     ptr,
@@ -29,9 +28,6 @@ const PROCESS_MEMORY_PRIORITY_CLASS: i32 = 0;
 const MEMORY_PRIORITY_VERY_LOW: u32 = 1;
 const MEMORY_PRIORITY_NORMAL: u32 = 5;
 const MAX_PATH: usize = 260;
-const GWL_EXSTYLE: i32 = -20;
-const WS_EX_LAYERED: isize = 0x0008_0000;
-const LWA_ALPHA: u32 = 0x0000_0002;
 
 #[repr(C)]
 struct ProcessEntry32W {
@@ -80,9 +76,6 @@ extern "system" {
     fn IsWindowVisible(window: Hwnd) -> Bool;
     fn GetWindowThreadProcessId(window: Hwnd, process_id: *mut u32) -> u32;
     fn GetForegroundWindow() -> Hwnd;
-    fn GetWindowLongPtrW(window: Hwnd, index: i32) -> isize;
-    fn SetWindowLongPtrW(window: Hwnd, index: i32, value: isize) -> isize;
-    fn SetLayeredWindowAttributes(window: Hwnd, color_key: u32, alpha: u8, flags: u32) -> Bool;
     fn MessageBoxW(window: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
 
@@ -100,21 +93,6 @@ fn show_error(message: &str) {
 
 fn normalize_windows_path(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").to_lowercase()
-}
-
-fn load_window_opacity() -> u8 {
-    let Some(appdata) = env::var_os("APPDATA") else {
-        return 100;
-    };
-    let file = PathBuf::from(appdata)
-        .join("RustV")
-        .join("Firefox")
-        .join("window-opacity.txt");
-    fs::read_to_string(file)
-        .ok()
-        .and_then(|value| value.trim().parse::<u8>().ok())
-        .map(|value| value.clamp(70, 100))
-        .unwrap_or(100)
 }
 
 fn process_image_path(process_id: u32) -> Option<PathBuf> {
@@ -277,44 +255,6 @@ fn visible_window_process_ids() -> HashSet<u32> {
     ids.into_iter().collect()
 }
 
-struct WindowOpacityContext<'a> {
-    process_ids: &'a HashSet<u32>,
-    alpha: u8,
-}
-
-unsafe extern "system" fn apply_window_opacity_callback(window: Hwnd, parameter: LParam) -> Bool {
-    if IsWindowVisible(window) == 0 {
-        return 1;
-    }
-    let context = &*(parameter as *const WindowOpacityContext<'_>);
-    let mut process_id = 0u32;
-    if GetWindowThreadProcessId(window, &mut process_id) == 0
-        || !context.process_ids.contains(&process_id)
-    {
-        return 1;
-    }
-
-    let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-    if style & WS_EX_LAYERED == 0 {
-        let _ = SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED);
-    }
-    let _ = SetLayeredWindowAttributes(window, 0, context.alpha, LWA_ALPHA);
-    1
-}
-
-fn apply_window_opacity(process_ids: &HashSet<u32>, opacity: u8) {
-    let context = WindowOpacityContext {
-        process_ids,
-        alpha: ((opacity.clamp(70, 100) as u16 * 255) / 100) as u8,
-    };
-    unsafe {
-        let _ = EnumWindows(
-            Some(apply_window_opacity_callback),
-            &context as *const WindowOpacityContext<'_> as LParam,
-        );
-    }
-}
-
 fn foreground_process_id() -> Option<u32> {
     unsafe {
         let window = GetForegroundWindow();
@@ -382,7 +322,7 @@ fn update_process_modes(
     }
 }
 
-fn supervise_firefox(firefox_exe: &Path, mut child: Child, opacity: u8) -> std::io::Result<()> {
+fn supervise_firefox(firefox_exe: &Path, mut child: Child) -> std::io::Result<()> {
     let mut applied_modes = HashMap::<u32, bool>::new();
     let mut has_seen_browser_window = false;
     let mut child_finished = false;
@@ -391,7 +331,6 @@ fn supervise_firefox(firefox_exe: &Path, mut child: Child, opacity: u8) -> std::
     loop {
         let process_ids = firefox_process_ids(firefox_exe);
         let visible = visible_window_process_ids();
-        apply_window_opacity(&process_ids.iter().copied().collect(), opacity);
 
         if process_ids.iter().any(|pid| visible.contains(pid)) {
             has_seen_browser_window = true;
@@ -454,7 +393,7 @@ fn run() -> Result<(), String> {
         .spawn()
         .map_err(|error| format!("Не удалось запустить Firefox: {error}"))?;
 
-    supervise_firefox(&firefox_exe, child, load_window_opacity())
+    supervise_firefox(&firefox_exe, child)
         .map_err(|error| format!("Ошибка RustV Core: {error}"))?;
 
     Ok(())
