@@ -1,4 +1,4 @@
-name: RustV Firefox — Profile Export and Low-CPU Build
+name: RustV Firefox — Profile Selection Fix and Low-CPU Build
 on:
   push:
     branches: [main]
@@ -19,7 +19,7 @@ env:
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
-    name: Build RustV Core and exported-profile Firefox installer
+    name: Build RustV Core and install-aware profile Firefox installer
     runs-on: windows-2022
     steps:
       - name: Checkout RustV source
@@ -120,7 +120,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.6.0" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.6.1" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
