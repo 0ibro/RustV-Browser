@@ -643,8 +643,8 @@ mod tests {
 
     #[test]
     fn install_section_marks_default_profile() {
-        let ini = "[Profile0]\\nName=old\\nIsRelative=1\\nPath=Profiles/old.default\\n[Profile1]\\nName=main\\nIsRelative=1\\nPath=Profiles/main.default-release\\n[InstallABC123]\\nDefault=Profiles/main.default-release\\nLocked=1\\n";
-        let profiles = parse_profiles_ini(ini, Path::new(r"C:\\Users\\Test\\AppData\\Roaming\\Mozilla\\Firefox"));
+        let ini = "[Profile0]\nName=old\nIsRelative=1\nPath=Profiles/old.default\n[Profile1]\nName=main\nIsRelative=1\nPath=Profiles/main.default-release\n[InstallABC123]\nDefault=Profiles/main.default-release\nLocked=1\n";
+        let profiles = parse_profiles_ini(ini, Path::new(r"C:\Users\Test\AppData\Roaming\Mozilla\Firefox"));
         let selected = profiles.iter().find(|profile| profile.name == "main").unwrap();
         assert!(selected.is_default);
     }
