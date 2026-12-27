@@ -1,63 +1,54 @@
-# RustV Firefox 0.4.0
+# RustV Firefox 0.5.0
 
-RustV Firefox is a Windows x64 package built on the signed Mozilla Firefox MSI and its original Gecko engine. Version 0.4.0 adds a real native Windows component written in Rust: RustV Core (RustV.exe).
+RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox MSI and original Gecko engine. It adds a native Rust launcher/process manager and an explicit shared-profile mode.
 
-## What is written in Rust
+## One Firefox profile for Mozilla Firefox and RustV
 
-The rust/src/main.rs file implements the RustV Core process controller. The installer places it beside firefox.exe, and the Start Menu / optional desktop shortcuts launch RustV Core instead of launching Firefox directly.
+RustV Core reads the default legacy profile marked Default=1 in %APPDATA%\\Mozilla\\Firefox\\profiles.ini (or the only registered profile if there is exactly one). It launches Firefox with the explicit -profile path. This uses the same local Firefox profile rather than copying credentials.
 
-RustV Core:
-- starts the installed Firefox executable and forwards command-line arguments;
-- detects Firefox processes by their full executable path, so it does not alter unrelated Firefox installations;
-- detects whether a Firefox window owns the Windows foreground window;
-- while Firefox is in the background, changes its process scheduling class to Below Normal and its Windows memory priority to Very Low;
-- when Firefox becomes active again, restores Normal process scheduling and Normal memory priority;
-- follows newly created Firefox child processes and restores them as their state changes.
+The same profile contains cookies and active website sessions (including a YouTube login), saved passwords, bookmarks, history, extensions, and browser settings. Nothing is uploaded by RustV Core. The browser must be fully closed before switching between the original Firefox and RustV; two Firefox processes must not open the same profile simultaneously. RustV refuses to start while any firefox.exe process is running.
 
-The controller uses Windows process APIs directly from Rust. It has no third-party Rust crate dependencies and is compiled as an optimized x64 release executable with LTO.
+If multiple profiles exist and Firefox has no unique default profile, RustV stops rather than silently creating a blank profile. Open about:profiles in the original Firefox, set the profile containing your data as the default profile, close Firefox, and start RustV again.
 
-## What this optimization can and cannot do
+Using the same profile is safest when both installations run the same Firefox release version. A profile opened by a newer Firefox may not be compatible with an older build. The build workflow defaults to Firefox 162.0.2; change the workflow input to the same release installed in the original Firefox if needed.
 
-When Firefox is in the background, RustV Core gives the foreground application (for example, a game or editor) higher CPU scheduling priority. The low Windows memory priority also makes inactive Firefox pages more eligible for reclamation when Windows is under memory pressure.
+## CPU and YouTube codec profile
 
-This is a background resource-management optimization, not a rewrite of Gecko. It does not promise a fixed RAM reduction, does not make active-page rendering faster, and does not change Firefox's JavaScript engine, HTML parser, CSS engine, WebRender, networking stack, or UI. Windows decides when to reclaim low-priority pages; memory is not forcibly deleted.
+The policy disables AV1 and VP9 and leaves Firefox's normal hardware-video-decoding decision enabled. On older Windows laptops without AV1/VP9 hardware decoding, YouTube can fall back to H.264 (avc1), which is widely supported by hardware decoders. Check YouTube Stats for nerds: the video codec should begin with avc1.
 
-The mode changes are intentionally reversible: foreground Firefox gets normal process and memory priorities again. Firefox remains a separate Mozilla process and keeps its normal security sandbox and site-isolation architecture.
+Trade-off: YouTube commonly limits H.264 playback to 1080p. 1440p/4K streams may no longer be offered. Do not force hardware decoding; Firefox and the installed GPU driver decide whether DXVA decoding is supported. This codec change can lower CPU usage on older hardware, but it is not guaranteed if the system's H.264 hardware decoder/driver is unavailable.
 
-## Firefox low-memory profile
+## Native Rust component
 
-The installer also applies these user-editable Firefox preferences:
+rust/src/main.rs implements RustV Core:
+- starts Firefox and explicitly selects the original Firefox profile;
+- refuses to launch if any Firefox process is already running, preventing simultaneous profile access;
+- detects Firefox processes by executable path;
+- when Firefox is in the background, changes its process scheduling class to Below Normal and memory priority to Very Low;
+- restores Normal CPU and memory priorities when Firefox becomes active again;
+- follows newly created Firefox child processes.
 
-| Preference | Value | Trade-off |
-| --- | ---: | --- |
-| dom.ipc.processCount | 2 | Smaller shared content-process pool; busy multi-tab sessions may contend more. |
-| dom.ipc.processPrelaunch.fission.number | 1 | Fewer preallocated Fission processes; a new navigation may wait for process startup. |
-| browser.tabs.unloadOnLowMemory | true | Firefox may unload inactive tabs under memory pressure; selecting one reloads it. |
-| network.prefetch-next | false | Stops link prefetching; opening a site may lose a warm-up. |
-| network.dns.disablePrefetch | true | Stops speculative DNS lookups; the first navigation may perform DNS lookup later. |
+The process manager is separate from Gecko; Firefox's core engine and Mozilla binaries are still original. This is not a claim that Gecko has been rewritten in Rust.
 
-The preferences use Status: user and are not locked. Telemetry, Firefox Studies and Remote Improvements remain disabled; Firefox updates remain enabled.
+## Low-memory profile
 
-## What is not rewritten
+The installer also applies these editable preferences:
+- dom.ipc.processCount = 2
+- dom.ipc.processPrelaunch.fission.number = 1
+- browser.tabs.unloadOnLowMemory = true
+- network.prefetch-next = false
+- network.dns.disablePrefetch = true
+- media.av1.enabled = false
+- media.mediasource.vp9.enabled = false
 
-Firefox's Gecko engine and Mozilla binaries remain original. This release does not rewrite Firefox itself in Rust. Firefox already contains Rust components, but RustV 0.4.0 does not patch those Mozilla engine components. RustV Core is a separate native Rust process manager integrated as the browser launcher.
+The process-count limit can increase contention with multiple busy tabs. The low-memory tab setting may unload inactive tabs under memory pressure. These values remain user-editable.
 
-A real Gecko rewrite or engine-level Rust optimization requires changing Mozilla's source tree, rebuilding Firefox, running its regression suite and benchmarking the modified browser against the same release and profile. This package does not claim that work has been completed.
+## About the 600 MB target
 
-## Performance validation
-
-A useful comparison should use the same Firefox build, profile, tabs, extensions, sites and startup conditions. Measure Firefox working set and private bytes, CPU usage of the Firefox process group, page load and interaction latency while Firefox is foreground, foreground application responsiveness while Firefox is background, and memory reclaimed by Windows under actual memory pressure.
-
-RustV Core's expected benefit is specifically background scheduling and memory reclamation priority. It should not be described as a guaranteed overall RAM reduction.
-
-## Install / uninstall
-
-Run RustV-Firefox-Setup.exe. It installs the signed Mozilla MSI, the RustV Core executable, and the user-editable policy. The Start Menu shortcut launches RustV.exe, which starts and supervises Firefox.
-
-Uninstall through Windows Settings → Apps → Installed apps → RustV Firefox. The Firefox profile and personal browsing data are preserved.
+600 MB is a target, not a measured result or a guarantee. Actual memory use depends on Firefox version, profile, extensions, video resolution/codec, GPU decoding, number of tabs, and Windows memory pressure. Codec selection is aimed mainly at reducing CPU decoding load; it does not automatically subtract 200 MB of RAM. Compare the same YouTube video, resolution, tabs, and profile using Task Manager and YouTube Stats for nerds.
 
 ## Build
 
-GitHub Actions validates the low-memory policy, runs Rust tests and builds rust/Cargo.toml for Windows x64 MSVC, downloads and Authenticode-validates the official Mozilla Firefox MSI, packages Firefox and RustV Core into the Setup EXE, and publishes the Setup EXE, Rust source ZIP, standalone workflow YAML and checksum as separate artifacts.
+GitHub Actions validates the policies, runs Rust unit tests, builds RustV Core for Windows x64 MSVC, downloads and verifies the official Mozilla Firefox MSI signature, builds the Setup EXE, and publishes the Setup EXE, Rust Core EXE, source ZIP, standalone workflow YAML and checksum separately.
 
-Mozilla's original binaries, Gecko engine, updater and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement. RustV packaging and RustV Core source files are MIT-licensed.
+Mozilla's original binaries, Gecko engine, updater and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement.

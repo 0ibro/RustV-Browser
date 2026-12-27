@@ -5,7 +5,7 @@ compile_error!("RustV Core currently targets Windows only.");
 
 use std::{
     collections::{HashMap, HashSet},
-    env,
+    env, fs,
     ffi::c_void,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -115,15 +115,25 @@ fn process_image_path(process_id: u32) -> Option<PathBuf> {
     }
 }
 
+fn process_snapshot() -> Option<Handle> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(snapshot)
+        }
+    }
+}
+
 fn firefox_process_ids(expected_exe: &Path) -> Vec<u32> {
     let expected = normalize_windows_path(expected_exe);
     let mut result = Vec::new();
 
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+        let Some(snapshot) = process_snapshot() else {
             return result;
-        }
+        };
 
         let mut entry: ProcessEntry32W = std::mem::zeroed();
         entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
@@ -151,6 +161,163 @@ fn firefox_process_ids(expected_exe: &Path) -> Vec<u32> {
     }
 
     result
+}
+
+fn any_firefox_process_running() -> bool {
+    unsafe {
+        let Some(snapshot) = process_snapshot() else {
+            return false;
+        };
+
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut found = false;
+
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let end = entry.exe_file.iter().position(|&unit| unit == 0).unwrap_or(MAX_PATH);
+                let name = String::from_utf16_lossy(&entry.exe_file[..end]);
+                if name.eq_ignore_ascii_case("firefox.exe") {
+                    found = true;
+                    break;
+                }
+
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FirefoxProfile {
+    name: String,
+    path: PathBuf,
+    is_default: bool,
+}
+
+fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfile> {
+    let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut current_section = String::new();
+
+    for raw_line in contents.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            current_section = line[1..line.len() - 1].trim().to_string();
+            sections.entry(current_section.clone()).or_default();
+            continue;
+        }
+
+        if let Some((key, value)) = line.split_once('=') {
+            if !current_section.is_empty() {
+                sections
+                    .entry(current_section.clone())
+                    .or_default()
+                    .insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+            }
+        }
+    }
+
+    let mut profiles = Vec::new();
+    for (section, values) in sections {
+        let section_lower = section.to_ascii_lowercase();
+        let suffix = match section_lower.strip_prefix("profile") {
+            Some(value) if value.parse::<usize>().is_ok() => value,
+            _ => continue,
+        };
+
+        let Some(raw_path) = values.get("path") else {
+            continue;
+        };
+        let is_relative = values
+            .get("isrelative")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(true);
+
+        let path = if is_relative {
+            profiles_root.join(raw_path.replace('/', std::path::MAIN_SEPARATOR_STR))
+        } else {
+            PathBuf::from(raw_path)
+        };
+
+        profiles.push(FirefoxProfile {
+            name: values
+                .get("name")
+                .cloned()
+                .unwrap_or_else(|| format!("Profile{suffix}")),
+            path,
+            is_default: values
+                .get("default")
+                .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false),
+        });
+    }
+
+    profiles
+}
+
+fn choose_existing_profile(profiles: &[FirefoxProfile]) -> Result<PathBuf, String> {
+    let defaults: Vec<_> = profiles
+        .iter()
+        .filter(|profile| profile.is_default && profile.path.is_dir())
+        .collect();
+
+    if defaults.len() == 1 {
+        return Ok(defaults[0].path.clone());
+    }
+    if defaults.len() > 1 {
+        return Err("В profiles.ini найдено несколько профилей Default=1. RustV не будет выбирать профиль наугад.".to_string());
+    }
+
+    let existing: Vec<_> = profiles
+        .iter()
+        .filter(|profile| profile.path.is_dir())
+        .collect();
+
+    if existing.len() == 1 {
+        return Ok(existing[0].path.clone());
+    }
+
+    Err(
+        "Не удалось однозначно найти основной профиль Firefox. Откройте обычный Firefox, перейдите на about:profiles и назначьте профиль с вашими паролями и закладками профилем по умолчанию. Затем закройте Firefox и снова запустите RustV.".to_string()
+    )
+}
+
+fn find_original_firefox_profile() -> Result<PathBuf, String> {
+    let app_data = env::var_os("APPDATA")
+        .ok_or("Windows не вернул путь APPDATA для профиля пользователя.")?;
+    let profiles_root = PathBuf::from(app_data).join("Mozilla").join("Firefox");
+    let ini_path = profiles_root.join("profiles.ini");
+
+    let contents = fs::read_to_string(&ini_path).map_err(|error| {
+        format!(
+            "Не удалось прочитать список профилей Firefox:\n{}\n\nОшибка: {}",
+            ini_path.display(),
+            error
+        )
+    })?;
+
+    let profiles = parse_profiles_ini(&contents, &profiles_root);
+    let profile = choose_existing_profile(&profiles)?;
+
+    if !profile.join("prefs.js").is_file() {
+        return Err(format!(
+            "Найденная папка не похожа на готовый профиль Firefox:\n{}\n\nRustV остановлен, чтобы не создавать отдельный профиль без ваших паролей и cookies.",
+            profile.display()
+        ));
+    }
+
+    profile.canonicalize().or(Ok(profile)).map_err(|error| {
+        format!("Не удалось разрешить путь к профилю Firefox: {error}")
+    })
 }
 
 unsafe extern "system" fn collect_visible_window(
@@ -263,9 +430,6 @@ fn supervise_firefox(firefox_exe: &Path, mut child: Child) -> std::io::Result<()
             .map(|pid| process_ids.contains(&pid))
             .unwrap_or(false);
 
-        // Do not throttle during startup before Firefox has created a window.
-        // Once a browser window has existed, non-foreground Firefox processes
-        // are treated as background work until the user focuses Firefox again.
         let background = has_seen_browser_window
             && !process_ids.is_empty()
             && !foreground_is_firefox;
@@ -292,8 +456,11 @@ fn supervise_firefox(firefox_exe: &Path, mut child: Child) -> std::io::Result<()
 }
 
 fn run() -> Result<(), String> {
-    let executable = env::current_exe().map_err(|e| format!("Не удалось определить путь RustV: {e}"))?;
-    let install_dir = executable.parent().ok_or("Не удалось определить папку RustV.")?;
+    let executable = env::current_exe()
+        .map_err(|error| format!("Не удалось определить путь RustV: {error}"))?;
+    let install_dir = executable
+        .parent()
+        .ok_or("Не удалось определить папку RustV.")?;
     let firefox_exe = install_dir.join("firefox.exe");
 
     if !firefox_exe.is_file() {
@@ -303,14 +470,24 @@ fn run() -> Result<(), String> {
         ));
     }
 
+    if any_firefox_process_running() {
+        return Err(
+            "Сначала полностью закройте обычный Firefox и дождитесь завершения его процессов.\n\nRustV использует тот же профиль, поэтому YouTube-аккаунт, cookies и пароли будут общими. Один профиль нельзя безопасно открыть одновременно в двух процессах Firefox.".to_string()
+        );
+    }
+
+    let shared_profile = find_original_firefox_profile()?;
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+
     let child = Command::new(&firefox_exe)
+        .arg("-profile")
+        .arg(&shared_profile)
         .args(arguments)
         .spawn()
-        .map_err(|e| format!("Не удалось запустить Firefox: {e}"))?;
+        .map_err(|error| format!("Не удалось запустить Firefox: {error}"))?;
 
     supervise_firefox(&firefox_exe, child)
-        .map_err(|e| format!("Ошибка RustV Core: {e}"))?;
+        .map_err(|error| format!("Ошибка RustV Core: {error}"))?;
 
     Ok(())
 }
@@ -326,15 +503,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_controller_uses_distinct_background_and_foreground_levels() {
-        assert_ne!(BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS);
-        assert!(MEMORY_PRIORITY_VERY_LOW < MEMORY_PRIORITY_NORMAL);
-        assert_eq!(PROCESS_MEMORY_PRIORITY_CLASS, 0);
+    fn parser_finds_legacy_default_profile() {
+        let ini = "[General]\nStartWithLastProfile=1\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\nDefault=1\n";
+        let profiles = parse_profiles_ini(ini, Path::new(r"C:\Users\Test\AppData\Roaming\Mozilla\Firefox"));
+        assert_eq!(profiles.len(), 1);
+        assert!(profiles[0].is_default);
+        assert_eq!(profiles[0].name, "default-release");
+        assert!(profiles[0].path.ends_with("Profiles/abc.default-release"));
     }
 
     #[test]
-    fn firefox_executable_name_is_case_insensitive() {
-        assert!("FIREFOX.EXE".eq_ignore_ascii_case("firefox.exe"));
-        assert!("firefox.exe".eq_ignore_ascii_case("firefox.exe"));
+    fn parser_supports_absolute_profile_paths() {
+        let ini = "[Profile2]\nName=work\nIsRelative=0\nPath=D:\\FirefoxData\\work\n";
+        let profiles = parse_profiles_ini(ini, Path::new(r"C:\ProfilesRoot"));
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].path, PathBuf::from(r"D:\FirefoxData\work"));
+    }
+
+    #[test]
+    fn refuses_to_guess_between_multiple_non_default_profiles() {
+        let profiles = vec![
+            FirefoxProfile { name: "one".into(), path: PathBuf::from(r"C:\one"), is_default: false },
+            FirefoxProfile { name: "two".into(), path: PathBuf::from(r"C:\two"), is_default: false },
+        ];
+        assert!(choose_existing_profile(&profiles).is_err());
+    }
+
+    #[test]
+    fn foreground_and_background_levels_are_distinct() {
+        assert_ne!(BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS);
+        assert!(MEMORY_PRIORITY_VERY_LOW < MEMORY_PRIORITY_NORMAL);
     }
 }

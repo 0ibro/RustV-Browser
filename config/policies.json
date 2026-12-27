@@ -28,6 +28,16 @@
         "Value": true,
         "Status": "user",
         "Type": "boolean"
+      },
+      "media.av1.enabled": {
+        "Value": false,
+        "Status": "user",
+        "Type": "boolean"
+      },
+      "media.mediasource.vp9.enabled": {
+        "Value": false,
+        "Status": "user",
+        "Type": "boolean"
       }
     }
   }

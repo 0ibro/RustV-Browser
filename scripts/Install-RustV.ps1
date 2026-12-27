@@ -19,8 +19,10 @@ try {
         $prefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1 -or
         $prefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true -or
         $prefs.'network.prefetch-next'.Value -ne $false -or
-        $prefs.'network.dns.disablePrefetch'.Value -ne $true) {
-        throw "The RustV low-memory preferences are missing or have unexpected values."
+        $prefs.'network.dns.disablePrefetch'.Value -ne $true -or
+        $prefs.'media.av1.enabled'.Value -ne $false -or
+        $prefs.'media.mediasource.vp9.enabled'.Value -ne $false) {
+        throw "The RustV low-memory and low-CPU preferences are missing or have unexpected values."
     }
 
     $arguments = @(
@@ -54,11 +56,14 @@ try {
         $installedPrefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1 -or
         $installedPrefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true -or
         $installedPrefs.'network.prefetch-next'.Value -ne $false -or
-        $installedPrefs.'network.dns.disablePrefetch'.Value -ne $true) {
+        $installedPrefs.'network.dns.disablePrefetch'.Value -ne $true -or
+        $installedPrefs.'media.av1.enabled'.Value -ne $false -or
+        $installedPrefs.'media.mediasource.vp9.enabled'.Value -ne $false) {
         throw 'Firefox policy verification failed after copying policies.json.'
     }
 
-    Write-Host 'Firefox is installed and the RustV low-memory profile is in place.'
+    Write-Host 'Firefox is installed and the RustV low-memory / low-CPU profile is in place.'
+    Write-Host 'RustV Core will attach to the existing default Firefox profile at launch; profile data is not copied or uploaded.'
     exit 0
 }
 catch {

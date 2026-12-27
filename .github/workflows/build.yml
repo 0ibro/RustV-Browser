@@ -1,4 +1,4 @@
-name: RustV Firefox — Rust Core Windows Installer
+name: RustV Firefox — Shared Profile and Low-CPU Build
 on:
   push:
     branches: [main]
@@ -19,13 +19,13 @@ env:
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
-    name: Build RustV Core and Firefox installer
+    name: Build RustV Core and shared-profile Firefox installer
     runs-on: windows-2022
     steps:
       - name: Checkout RustV source
         uses: actions/checkout@v4
 
-      - name: Validate low-memory configuration
+      - name: Validate low-memory and low-CPU configuration
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -35,9 +35,12 @@ jobs:
           if ($prefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1) { throw "Expected one preallocated Fission process." }
           if ($prefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true) { throw "Low-memory tab unloading must remain enabled." }
           if ($prefs.'network.prefetch-next'.Value -ne $false -or $prefs.'network.dns.disablePrefetch'.Value -ne $true) {
-            throw "Background prefetch settings do not match the RustV low-memory profile."
+            throw "Background prefetch settings do not match the RustV profile."
           }
-          Write-Host "Validated low-memory Firefox policy."
+          if ($prefs.'media.av1.enabled'.Value -ne $false -or $prefs.'media.mediasource.vp9.enabled'.Value -ne $false) {
+            throw "Legacy-hardware YouTube codec fallback is not configured."
+          }
+          Write-Host "Validated process, memory, prefetch and video codec preferences."
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -117,7 +120,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.4.0" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.5.0" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
