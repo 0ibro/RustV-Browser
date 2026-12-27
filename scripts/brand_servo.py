@@ -121,6 +121,18 @@ fn save_search_engine(engine: RustVSearchEngine) {
     let _ = std::fs::write(path, engine.id());
 }
 
+fn save_experimental_web_features(enabled: bool) {
+    let Some(path) = search_engine_settings_path()
+        .map(|path| path.with_file_name("experimental-web-features.txt"))
+    else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() { return; }
+    }
+    let _ = std::fs::write(path, if enabled { "true" } else { "false" });
+}
+
 fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
     let input = input.trim();
     if input.is_empty() { return engine.home_url().to_string(); }
@@ -152,18 +164,18 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
 
     replace_gui_once(
         "    location_dirty: bool,\n",
-        "    location_dirty: bool,\n    search_engine: RustVSearchEngine,\n",
-        "search engine GUI state",
+        "    location_dirty: bool,\n    search_engine: RustVSearchEngine,\n    search_query: String,\n",
+        "search provider and query state",
     )
     replace_gui_once(
         "            location_dirty: false,\n",
-        "            location_dirty: false,\n            search_engine: load_search_engine(),\n",
-        "search engine initialization",
+        "            location_dirty: false,\n            search_engine: load_search_engine(),\n            search_query: String::new(),\n",
+        "search provider and query initialization",
     )
     replace_gui_once(
         "            location_dirty,\n            favicon_textures,",
-        "            location_dirty,\n            search_engine,\n            favicon_textures,",
-        "search engine update binding",
+        "            location_dirty,\n            search_engine,\n            search_query,\n            favicon_textures,",
+        "search provider and query update binding",
     )
 
     replace_gui_once(
@@ -180,6 +192,67 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
                                             UserInterfaceCommand::Go(destination),
                                         );"""
     replace_gui_once(old_go, new_go, "address bar search routing")
+
+    search_field_marker = '                                    let location_id = egui::Id::new("location_input");'
+    search_controls = """                                    let _search_engine_selector = ui.menu_button(
+                                        format!("{} ▾", search_engine.label()),
+                                        |ui| {
+                                            ui.set_min_width(155.0);
+                                            ui.label("Искать через");
+                                            let mut changed = false;
+                                            changed |= ui.radio_value(
+                                                search_engine,
+                                                RustVSearchEngine::Google,
+                                                "Google",
+                                            ).changed();
+                                            changed |= ui.radio_value(
+                                                search_engine,
+                                                RustVSearchEngine::DuckDuckGo,
+                                                "DuckDuckGo",
+                                            ).changed();
+                                            changed |= ui.radio_value(
+                                                search_engine,
+                                                RustVSearchEngine::YouTube,
+                                                "YouTube",
+                                            ).changed();
+                                            changed |= ui.radio_value(
+                                                search_engine,
+                                                RustVSearchEngine::Wikipedia,
+                                                "Wikipedia",
+                                            ).changed();
+                                            if changed {
+                                                save_search_engine(*search_engine);
+                                            }
+                                        },
+                                    );
+
+                                    let search_width = ui.available_width().min(220.0).max(135.0);
+                                    let search_id = egui::Id::new("rustv_search_input");
+                                    let search_field = ui.add_sized(
+                                        Vec2 { x: search_width, y: 32.0 },
+                                        egui::TextEdit::singleline(search_query)
+                                            .id(search_id)
+                                            .hint_text(format!("Поиск в {}", search_engine.label())),
+                                    );
+                                    if search_field.lost_focus()
+                                        && ui.input(|i| i.clone().key_pressed(Key::Enter))
+                                    {
+                                        let query = search_query.trim().to_string();
+                                        if !query.is_empty() {
+                                            let destination = search_engine.search_url(&query);
+                                            search_query.clear();
+                                            *location_dirty = false;
+                                            window.queue_user_interface_command(
+                                                UserInterfaceCommand::Go(destination),
+                                            );
+                                        }
+                                    }
+"""
+    replace_gui_once(
+        search_field_marker,
+        search_controls + search_field_marker,
+        "Firefox-like dedicated search box",
+    )
 
     fonts = """        let font_definitions = configure_fonts();
         context.egui_ctx.set_fonts(font_definitions);
@@ -258,34 +331,27 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
                                     }
 
 """
-    settings_menu = """                                    let _settings_menu = ui.menu_button("⚙ Настройки", |ui| {
-                                        ui.set_min_width(220.0);
+    settings_menu = """                                    let _settings_menu = ui.menu_button("⚙", |ui| {
+                                        ui.set_min_width(270.0);
                                         ui.heading("Настройки");
                                         ui.separator();
-                                        ui.label("Поисковая система по умолчанию");
-                                        let mut changed = false;
-                                        changed |= ui.radio_value(
-                                            search_engine,
-                                            RustVSearchEngine::Google,
-                                            "Google",
-                                        ).changed();
-                                        changed |= ui.radio_value(
-                                            search_engine,
-                                            RustVSearchEngine::DuckDuckGo,
-                                            "DuckDuckGo",
-                                        ).changed();
-                                        changed |= ui.radio_value(
-                                            search_engine,
-                                            RustVSearchEngine::YouTube,
-                                            "YouTube",
-                                        ).changed();
-                                        changed |= ui.radio_value(
-                                            search_engine,
-                                            RustVSearchEngine::Wikipedia,
-                                            "Wikipedia",
-                                        ).changed();
-                                        if changed {
-                                            save_search_engine(*search_engine);
+                                        ui.label("Совместимость сайтов");
+                                        let mut experimental_enabled =
+                                            state.experimental_preferences_enabled();
+                                        if ui.checkbox(
+                                            &mut experimental_enabled,
+                                            "Экспериментальные веб-функции",
+                                        ).on_hover_text(
+                                            "Могут улучшить совместимость современных сайтов, но иногда работают нестабильно."
+                                        ).changed() {
+                                            state.set_experimental_preferences_enabled(
+                                                experimental_enabled,
+                                            );
+                                            save_experimental_web_features(experimental_enabled);
+                                            *location_dirty = false;
+                                            window.queue_user_interface_command(
+                                                UserInterfaceCommand::ReloadAll,
+                                            );
                                         }
                                     });
 
@@ -344,12 +410,6 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
         "*toolbar_height = Length::new(toolbar_outer.response.rect.max.y);",
         1,
     )
-    text = text.replace(
-        "        state: &RunningAppState,",
-        "        _state: &RunningAppState,",
-        1,
-    )
-
     # Fail before invoking Cargo if any key Firefox-style UI patch is missing.
     expected_fragments = (
         'let home_button = ui.add(Gui::toolbar_button("⌂")).on_hover_text("Домой");',
@@ -361,8 +421,12 @@ fn resolve_location(input: &str, engine: RustVSearchEngine) -> String {
         'enum RustVSearchEngine',
         'search_engine: load_search_engine(),',
         'save_search_engine(*search_engine);',
+        'search_query: String::new(),',
+        'rustv_search_input',
+        'let _search_engine_selector = ui.menu_button(',
+        'save_experimental_web_features(experimental_enabled);',
+        'Экспериментальные веб-функции',
         'UserInterfaceCommand::Go(destination)',
-        'Поисковая система по умолчанию',
         'egui::Button::new("×").fill(egui::Color32::TRANSPARENT).min_size(Vec2 { x: 26.0, y: 26.0 })',
     )
     for fragment in expected_fragments:

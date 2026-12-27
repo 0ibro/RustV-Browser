@@ -89,7 +89,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RustV branding script has a Python syntax error." }
           python scripts/brand_servo.py --servo-root servo
           if ($LASTEXITCODE -ne 0) { throw "Could not apply RustV branding to Servo source." }
-          rustfmt --edition 2021 --emit stdout servo\ports\servoshell\desktop\gui.rs > $null
+          rustfmt --edition 2024 --emit stdout servo\ports\servoshell\desktop\gui.rs > $null
           if ($LASTEXITCODE -ne 0) { throw "Patched Servo GUI has a Rust syntax/parse error." }
 
       - name: Test Rust launcher
