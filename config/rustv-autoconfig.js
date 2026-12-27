@@ -4,6 +4,7 @@
 
   try {
     var Services = ChromeUtils.importESModule("resource://gre/modules/Services.sys.mjs").Services;
+    Services.prefs.setBoolPref("browser.tabs.allow_transparent_browser", true);
     var PREF_NAME = "rustv.content.opacity";
     var MIN_OPACITY = 30;
     var MAX_OPACITY = 100;
