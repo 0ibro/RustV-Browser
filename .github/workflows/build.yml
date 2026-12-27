@@ -1,4 +1,4 @@
-name: RustV Firefox — Optimized Windows Installer
+name: RustV Firefox — Low-memory Windows Installer
 on:
   push:
     branches: [main]
@@ -12,14 +12,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rustv-firefox-${{ github.ref }}
+  group: rustv-firefox-${{ github.ref }
   cancel-in-progress: true
 env:
-  FIREFOX_VERSION: ${{ inputs.firefox_version || '162.0.2' }}
+  FIREFOX_VERSION: ${{ inputs.firefox_version || '162.0.2' }
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
-    name: Package official Firefox with RustV performance defaults
+    name: Package official Firefox with low-memory defaults
     runs-on: windows-2022
     steps:
       - name: Checkout clean RustV packaging project
@@ -30,10 +30,10 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $policy = Get-Content "config/policies.json" -Raw | ConvertFrom-Json
-          if (-not $policy.policies.Preferences.'dom.ipc.processCount') { throw "Missing dom.ipc.processCount." }
-          if ($policy.policies.Preferences.'dom.ipc.processCount'.Value -ne 4) { throw "Expected process pool value 4." }
+          if ($policy.policies.Preferences.'dom.ipc.processCount'.Value -ne 2) { throw "Expected shared content process pool value 2." }
+          if ($policy.policies.Preferences.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1) { throw "Expected one preallocated Fission process." }
           if ($policy.policies.Preferences.'browser.tabs.unloadOnLowMemory'.Value -ne $true) { throw "Tab unloading must remain enabled." }
-          Write-Host "Firefox policy JSON is valid."
+          Write-Host "Low-memory Firefox policy JSON is valid."
 
       - name: Download official Mozilla Firefox MSI
         shell: pwsh
@@ -92,7 +92,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.0" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.1" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
@@ -122,7 +122,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-Setup
-          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\RustV-Firefox-Setup.exe
+          path: ${{ runner.temp }\RustV-Firefox-Stage\output\RustV-Firefox-Setup.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -130,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-source
-          path: ${{ env.RUSTV_SOURCE_ZIP }}
+          path: ${{ env.RUSTV_SOURCE_ZIP }
           if-no-files-found: error
           retention-days: 14
 
@@ -138,7 +138,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-workflow-yml
-          path: ${{ env.RUSTV_WORKFLOW_YML }}
+          path: ${{ env.RUSTV_WORKFLOW_YML }
           if-no-files-found: error
           retention-days: 14
 
@@ -146,6 +146,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-SHA256
-          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\Firefox-SHA256.txt
+          path: ${{ runner.temp }\RustV-Firefox-Stage\output\Firefox-SHA256.txt
           if-no-files-found: error
           retention-days: 14
