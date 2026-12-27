@@ -155,11 +155,14 @@
       update(readOpacity());
     }
 
-    Services.obs.addObserver(function (subject, topic) {
-      if (topic === "browser-delayed-startup-finished") {
-        installInWindow(subject);
+    var startupObserver = {
+      observe: function (subject, topic) {
+        if (topic === "browser-delayed-startup-finished") {
+          installInWindow(subject);
+        }
       }
-    }, "browser-delayed-startup-finished");
+    };
+    Services.obs.addObserver(startupObserver, "browser-delayed-startup-finished");
 
     var windows = Services.wm.getEnumerator("navigator:browser");
     while (windows.hasMoreElements()) {
