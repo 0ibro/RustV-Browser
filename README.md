@@ -1,4 +1,4 @@
-# RustV Firefox 0.7.1
+# RustV Firefox 0.8.0
 
 RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox installer and original Gecko engine. It adds a native Rust launcher/process manager and a profile manager.
 
@@ -9,7 +9,7 @@ After installation, the RustV profile manager opens. It also opens every time Ru
 - The installer lets you choose whether to import an original Mozilla Firefox profile.
 - If no original Firefox profile is found, RustV creates a clean profile automatically.
 - Creates additional RustV profiles by copying a selected original Firefox profile or as clean profiles.
-- Provides a saved 70–100% browser-window opacity slider.
+- Adds a toolbar button named «Прозрачность» inside Firefox. Its 30–100% slider affects webpage content only; the title bar, navigation controls and tabs stay opaque.
 - Lets you name each copy and keep multiple independent copies.
 - Lets you select which RustV profile to launch.
 - Remembers the last selected RustV profile.
@@ -21,7 +21,7 @@ The standard Firefox installation is optional as an import source; RustV include
 
 Profile copies are independent, not live-synchronized. Changes in original Firefox do not automatically transfer to RustV copies, and changes in RustV do not transfer back.
 
-## CPU and YouTube codec profile
+## In-browser transparency\n\nThe «Прозрачность» button is added beside the address bar. Its slider changes the opacity of webpage surfaces across open tabs from 30% to 100%, and the value is saved in Firefox preferences. Browser chrome (window title, back/forward/reload buttons, address bar and tab strip) is not faded. The Rust launcher no longer applies uniform alpha to the whole Firefox window, so it does not dim the toolbar. The implementation uses Firefox AutoConfig and Gecko's transparent-browser support.\n\n## CPU and YouTube codec profile
 
 The installer disables AV1 and VP9 and leaves Firefox's normal hardware-video-decoding decision enabled. On older Windows laptops without AV1/VP9 hardware decoding, YouTube can fall back to H.264 (avc1), which is widely supported by hardware decoders. Check YouTube Stats for nerds: the video codec should begin with avc1.
 
@@ -37,7 +37,7 @@ rust/src/main.rs implements RustV Core:
 - lowers CPU scheduling and memory priority while RustV is in the background, and restores normal priorities while active;
 - follows newly created Firefox child processes.
 
-The process manager is separate from Gecko; Firefox's core engine and Mozilla binaries are still original. This is not a claim that Gecko has been rewritten in Rust.
+The in-browser transparency control is loaded through Firefox AutoConfig and changes the Gecko browser element opacity, leaving the toolbar untouched.\n\nThe process manager is separate from Gecko; Firefox's core engine and Mozilla binaries are still original. This is not a claim that Gecko has been rewritten in Rust.
 
 ## Low-memory profile
 
