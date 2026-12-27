@@ -1,4 +1,4 @@
-name: RustV Firefox — Low-memory Windows Installer
+name: RustV Firefox — Firefox-default Windows Installer
 on:
   push:
     branches: [main]
@@ -19,7 +19,7 @@ env:
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
-    name: Package official Firefox with low-memory defaults
+    name: Package official Firefox without forced performance overrides
     runs-on: windows-2022
     steps:
       - name: Checkout clean RustV packaging project
@@ -30,10 +30,11 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $policy = Get-Content "config/policies.json" -Raw | ConvertFrom-Json
-          if ($policy.policies.Preferences.'dom.ipc.processCount'.Value -ne 2) { throw "Expected shared content process pool value 2." }
-          if ($policy.policies.Preferences.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1) { throw "Expected one preallocated Fission process." }
-          if ($policy.policies.Preferences.'browser.tabs.unloadOnLowMemory'.Value -ne $true) { throw "Tab unloading must remain enabled." }
-          Write-Host "Low-memory Firefox policy JSON is valid."
+          $prefs = $policy.policies.Preferences
+          if ($prefs.'dom.ipc.processCount' -or $prefs.'dom.ipc.processPrelaunch.fission.number' -or $prefs.'browser.tabs.unloadOnLowMemory') {
+            throw "RustV must not force Firefox process or tab-unloading preferences."
+          }
+          Write-Host "Firefox defaults are preserved; no process-pool throttling is forced."
 
       - name: Download official Mozilla Firefox MSI
         shell: pwsh
@@ -92,7 +93,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.1" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.2" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
