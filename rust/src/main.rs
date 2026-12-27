@@ -315,9 +315,8 @@ fn find_original_firefox_profile() -> Result<PathBuf, String> {
         ));
     }
 
-    profile.canonicalize().or(Ok(profile)).map_err(|error| {
-        format!("Не удалось разрешить путь к профилю Firefox: {error}")
-    })
+    let resolved = profile.canonicalize().unwrap_or(profile);
+    Ok(resolved)
 }
 
 unsafe extern "system" fn collect_visible_window(
