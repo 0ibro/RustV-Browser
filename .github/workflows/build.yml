@@ -1,4 +1,4 @@
-name: RustV Firefox — Firefox-default Windows Installer
+name: RustV Firefox — Low-memory Windows Installer
 on:
   push:
     branches: [main]
@@ -19,22 +19,32 @@ env:
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
-    name: Package official Firefox without forced performance overrides
+    name: Package Firefox with user-editable low-memory profile
     runs-on: windows-2022
     steps:
-      - name: Checkout clean RustV packaging project
+      - name: Checkout RustV packaging project
         uses: actions/checkout@v4
 
-      - name: Validate configuration
+      - name: Validate low-memory configuration
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $policy = Get-Content "config/policies.json" -Raw | ConvertFrom-Json
           $prefs = $policy.policies.Preferences
-          if ($prefs.'dom.ipc.processCount' -or $prefs.'dom.ipc.processPrelaunch.fission.number' -or $prefs.'browser.tabs.unloadOnLowMemory') {
-            throw "RustV must not force Firefox process or tab-unloading preferences."
+          if ($prefs.'dom.ipc.processCount'.Value -ne 2) {
+            throw "Expected dom.ipc.processCount=2."
           }
-          Write-Host "Firefox defaults are preserved; no process-pool throttling is forced."
+          if ($prefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1) {
+            throw "Expected one preallocated Fission content process."
+          }
+          if ($prefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true) {
+            throw "Low-memory tab unloading must remain enabled."
+          }
+          if ($prefs.'network.prefetch-next'.Value -ne $false -or $prefs.'network.dns.disablePrefetch'.Value -ne $true) {
+            throw "Background prefetch settings do not match the RustV low-memory profile."
+          }
+          Write-Host "Validated: 2 shared content processes, 1 preallocated process, low-memory tab unloading, background prefetch disabled."
+          Write-Host "All preference overrides use Status=user and remain editable by the user."
 
       - name: Download official Mozilla Firefox MSI
         shell: pwsh
@@ -93,7 +103,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.2" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.3.3" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }

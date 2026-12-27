@@ -12,6 +12,17 @@ try {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Mozilla') {
         throw "The Firefox installer does not have a valid Mozilla signature."
     }
+
+    $policy = Get-Content -LiteralPath $PolicyPath -Raw | ConvertFrom-Json
+    $prefs = $policy.policies.Preferences
+    if ($prefs.'dom.ipc.processCount'.Value -ne 2 -or
+        $prefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1 -or
+        $prefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true -or
+        $prefs.'network.prefetch-next'.Value -ne $false -or
+        $prefs.'network.dns.disablePrefetch'.Value -ne $true) {
+        throw "The RustV low-memory preferences are missing or have unexpected values."
+    }
+
     $arguments = @(
         '/i',
         ('"{0}"' -f $MsiPath),
@@ -32,19 +43,22 @@ try {
     if (-not (Test-Path -LiteralPath $firefoxExe -PathType Leaf)) {
         throw "Firefox installation finished, but firefox.exe was not found."
     }
-    $policy = Get-Content -LiteralPath $PolicyPath -Raw | ConvertFrom-Json
-    if (-not $policy.policies.Preferences.'dom.ipc.processCount') {
-        throw 'The RustV performance policy is invalid or incomplete.'
-    }
+
     $distributionDir = Join-Path $InstallDir 'distribution'
     New-Item -ItemType Directory -Path $distributionDir -Force | Out-Null
     $targetPolicy = Join-Path $distributionDir 'policies.json'
     Copy-Item -LiteralPath $PolicyPath -Destination $targetPolicy -Force
     $installedPolicy = Get-Content -LiteralPath $targetPolicy -Raw | ConvertFrom-Json
-    if (-not $installedPolicy.policies.Preferences.'dom.ipc.processCount') {
+    $installedPrefs = $installedPolicy.policies.Preferences
+    if ($installedPrefs.'dom.ipc.processCount'.Value -ne 2 -or
+        $installedPrefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1 -or
+        $installedPrefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true -or
+        $installedPrefs.'network.prefetch-next'.Value -ne $false -or
+        $installedPrefs.'network.dns.disablePrefetch'.Value -ne $true) {
         throw 'Firefox policy verification failed after copying policies.json.'
     }
-    Write-Host 'Firefox is installed and the RustV performance policy is in place.'
+
+    Write-Host 'Firefox is installed and the RustV low-memory profile is in place.'
     exit 0
 }
 catch {

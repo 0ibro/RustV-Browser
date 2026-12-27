@@ -2,6 +2,33 @@
   "policies": {
     "DisableTelemetry": true,
     "DisableFirefoxStudies": true,
-    "DisableRemoteImprovements": true
+    "DisableRemoteImprovements": true,
+    "Preferences": {
+      "dom.ipc.processCount": {
+        "Value": 2,
+        "Status": "user",
+        "Type": "number"
+      },
+      "dom.ipc.processPrelaunch.fission.number": {
+        "Value": 1,
+        "Status": "user",
+        "Type": "number"
+      },
+      "browser.tabs.unloadOnLowMemory": {
+        "Value": true,
+        "Status": "user",
+        "Type": "boolean"
+      },
+      "network.prefetch-next": {
+        "Value": false,
+        "Status": "user",
+        "Type": "boolean"
+      },
+      "network.dns.disablePrefetch": {
+        "Value": true,
+        "Status": "user",
+        "Type": "boolean"
+      }
+    }
   }
 }
