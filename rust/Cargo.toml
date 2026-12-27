@@ -1,6 +1,6 @@
 [package]
 name = "rustv"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 description = "RustV native Windows process and Firefox profile export and live SQLite snapshot launcher"
 
