@@ -666,15 +666,15 @@ mod tests {
         let ini = "[General]\nStartWithLastProfile=1\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\nDefault=1\n";
         let profiles = parse_profiles_ini(ini, Path::new(r"C:\Users\Test\AppData\Roaming\Mozilla\Firefox"));
         assert_eq!(profiles.len(), 1);
-        assert!(profiles[0].is_install_default);
-        assert!(!profiles[0].is_default);
+        assert!(profiles[0].is_default);
+        assert!(!profiles[0].is_install_default);
         assert_eq!(profiles[0].name, "default-release");
         assert!(profiles[0].path.ends_with("Profiles/abc.default-release"));
     }
 
     #[test]
     fn install_section_wins_over_legacy_compatibility_default() {
-        let ini = "[Profile0]\\nName=default-release\\nIsRelative=1\\nPath=Profiles/main.default-release\\n[Profile1]\\nName=default\\nIsRelative=1\\nPath=Profiles/old.default\\nDefault=1\\n[InstallABC123]\\nDefault=Profiles/main.default-release\\nLocked=1\\n";
+        let ini = "[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/main.default-release\n[Profile1]\nName=default\nIsRelative=1\nPath=Profiles/old.default\nDefault=1\n[InstallABC123]\nDefault=Profiles/main.default-release\nLocked=1\n";
         let root = std::env::temp_dir().join(format!("rustv-profile-test-{}", std::process::id()));
         let release = root.join("Profiles").join("main.default-release");
         let legacy = root.join("Profiles").join("old.default");
