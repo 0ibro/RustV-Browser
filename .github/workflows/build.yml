@@ -12,10 +12,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rustv-firefox-${{ github.ref }
+  group: rustv-firefox-${{ github.ref }}
   cancel-in-progress: true
 env:
-  FIREFOX_VERSION: ${{ inputs.firefox_version || '162.0.2' }
+  FIREFOX_VERSION: ${{ inputs.firefox_version || '162.0.2' }}
   FIREFOX_LOCALE: ru
 jobs:
   windows-installer:
@@ -122,7 +122,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-Setup
-          path: ${{ runner.temp }\RustV-Firefox-Stage\output\RustV-Firefox-Setup.exe
+          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\RustV-Firefox-Setup.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -130,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-source
-          path: ${{ env.RUSTV_SOURCE_ZIP }
+          path: ${{ env.RUSTV_SOURCE_ZIP }}
           if-no-files-found: error
           retention-days: 14
 
@@ -138,7 +138,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-workflow-yml
-          path: ${{ env.RUSTV_WORKFLOW_YML }
+          path: ${{ env.RUSTV_WORKFLOW_YML }}
           if-no-files-found: error
           retention-days: 14
 
@@ -146,6 +146,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Firefox-SHA256
-          path: ${{ runner.temp }\RustV-Firefox-Stage\output\Firefox-SHA256.txt
+          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\Firefox-SHA256.txt
           if-no-files-found: error
           retention-days: 14
