@@ -198,6 +198,7 @@ struct FirefoxProfile {
     name: String,
     path: PathBuf,
     is_default: bool,
+    is_install_default: bool,
 }
 
 fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfile> {
@@ -265,8 +266,8 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
         let is_default = values
             .get("default")
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-            || install_defaults.contains(&normalize_windows_path(&path));
+            .unwrap_or(false);
+        let is_install_default = install_defaults.contains(&normalize_windows_path(&path));
 
         profiles.push(FirefoxProfile {
             name: values
@@ -275,6 +276,7 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
                 .unwrap_or_else(|| format!("Profile{suffix}")),
             path,
             is_default,
+            is_install_default,
         });
     }
 
@@ -282,16 +284,43 @@ fn parse_profiles_ini(contents: &str, profiles_root: &Path) -> Vec<FirefoxProfil
 }
 
 fn choose_existing_profile(profiles: &[FirefoxProfile]) -> Result<PathBuf, String> {
-    let defaults: Vec<_> = profiles
+    // Modern Firefox has a separate default profile per installation.
+    // Prefer that over the legacy Default=1 profile, which can be a compatibility profile.
+    let mut install_default_paths = HashSet::new();
+    let install_defaults: Vec<_> = profiles
         .iter()
-        .filter(|profile| profile.is_default && profile.path.is_dir())
+        .filter(|profile| profile.is_install_default && profile.path.is_dir())
+        .filter(|profile| install_default_paths.insert(normalize_windows_path(&profile.path)))
         .collect();
 
-    if defaults.len() == 1 {
-        return Ok(defaults[0].path.clone());
+    if install_defaults.len() == 1 {
+        return Ok(install_defaults[0].path.clone());
     }
-    if defaults.len() > 1 {
-        return Err("В profiles.ini найдено несколько профилей Default=1. RustV не будет выбирать профиль наугад.".to_string());
+    if install_defaults.len() > 1 {
+        let names = install_defaults
+            .iter()
+            .map(|profile| format!("{} ({})", profile.name, profile.path.display()))
+            .collect::<Vec<_>>()
+            .join("\\n");
+        return Err(format!(
+            "В profiles.ini найдены профили по умолчанию для нескольких установок Firefox, и RustV пока не может понять, какой из них использует обычный Firefox:\\n{}\\n\\nНичего не изменено. Пришлите скриншот этой ошибки или содержимое profiles.ini без личных данных.",
+            names
+        ));
+    }
+
+    // Older Firefox versions use Default=1 directly inside a [ProfileN] section.
+    let mut legacy_default_paths = HashSet::new();
+    let legacy_defaults: Vec<_> = profiles
+        .iter()
+        .filter(|profile| profile.is_default && profile.path.is_dir())
+        .filter(|profile| legacy_default_paths.insert(normalize_windows_path(&profile.path)))
+        .collect();
+
+    if legacy_defaults.len() == 1 {
+        return Ok(legacy_defaults[0].path.clone());
+    }
+    if legacy_defaults.len() > 1 {
+        return Err("В profiles.ini отмечено несколько устаревших профилей Default=1. RustV не будет выбирать профиль наугад.".to_string());
     }
 
     let existing: Vec<_> = profiles
@@ -304,7 +333,7 @@ fn choose_existing_profile(profiles: &[FirefoxProfile]) -> Result<PathBuf, Strin
     }
 
     Err(
-        "Не удалось однозначно найти основной профиль Firefox. Откройте обычный Firefox, перейдите на about:profiles и назначьте профиль с вашими паролями и закладками профилем по умолчанию. Затем закройте Firefox и снова запустите RustV.".to_string()
+        "Firefox не указал однозначный профиль по умолчанию. Откройте about:profiles в обычном Firefox и проверьте профиль с пометкой «Профиль по умолчанию». RustV не будет создавать пустой профиль вместо вашего.".to_string()
     )
 }
 
@@ -637,17 +666,32 @@ mod tests {
         let ini = "[General]\nStartWithLastProfile=1\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\nDefault=1\n";
         let profiles = parse_profiles_ini(ini, Path::new(r"C:\Users\Test\AppData\Roaming\Mozilla\Firefox"));
         assert_eq!(profiles.len(), 1);
-        assert!(profiles[0].is_default);
+        assert!(profiles[0].is_install_default);
+        assert!(!profiles[0].is_default);
         assert_eq!(profiles[0].name, "default-release");
         assert!(profiles[0].path.ends_with("Profiles/abc.default-release"));
     }
 
     #[test]
-    fn install_section_marks_default_profile() {
-        let ini = "[Profile0]\nName=old\nIsRelative=1\nPath=Profiles/old.default\n[Profile1]\nName=main\nIsRelative=1\nPath=Profiles/main.default-release\n[InstallABC123]\nDefault=Profiles/main.default-release\nLocked=1\n";
-        let profiles = parse_profiles_ini(ini, Path::new(r"C:\Users\Test\AppData\Roaming\Mozilla\Firefox"));
-        let selected = profiles.iter().find(|profile| profile.name == "main").unwrap();
-        assert!(selected.is_default);
+    fn install_section_wins_over_legacy_compatibility_default() {
+        let ini = "[Profile0]\\nName=default-release\\nIsRelative=1\\nPath=Profiles/main.default-release\\n[Profile1]\\nName=default\\nIsRelative=1\\nPath=Profiles/old.default\\nDefault=1\\n[InstallABC123]\\nDefault=Profiles/main.default-release\\nLocked=1\\n";
+        let root = std::env::temp_dir().join(format!("rustv-profile-test-{}", std::process::id()));
+        let release = root.join("Profiles").join("main.default-release");
+        let legacy = root.join("Profiles").join("old.default");
+        fs::create_dir_all(&release).unwrap();
+        fs::create_dir_all(&legacy).unwrap();
+
+        let profiles = parse_profiles_ini(ini, &root);
+        let selected = profiles.iter().find(|profile| profile.name == "default-release").unwrap();
+        let old = profiles.iter().find(|profile| profile.name == "default").unwrap();
+
+        assert!(selected.is_install_default);
+        assert!(!selected.is_default);
+        assert!(old.is_default);
+        assert!(!old.is_install_default);
+        assert_eq!(choose_existing_profile(&profiles).unwrap(), release);
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -661,8 +705,8 @@ mod tests {
     #[test]
     fn refuses_to_guess_between_multiple_non_default_profiles() {
         let profiles = vec![
-            FirefoxProfile { name: "one".into(), path: PathBuf::from(r"C:\one"), is_default: false },
-            FirefoxProfile { name: "two".into(), path: PathBuf::from(r"C:\two"), is_default: false },
+            FirefoxProfile { name: "one".into(), path: PathBuf::from(r"C:\one"), is_default: false, is_install_default: false },
+            FirefoxProfile { name: "two".into(), path: PathBuf::from(r"C:\two"), is_default: false, is_install_default: false },
         ];
         assert!(choose_existing_profile(&profiles).is_err());
     }
