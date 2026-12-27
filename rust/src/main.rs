@@ -319,6 +319,122 @@ fn find_original_firefox_profile() -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+
+fn should_skip_profile_entry(name: &str, is_directory: bool) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if is_directory {
+        return matches!(
+            lower.as_str(),
+            "cache2" | "startupcache" | "crashes" | "minidumps" | "shader-cache" | "thumbnails"
+        );
+    }
+
+    matches!(lower.as_str(), "parent.lock" | ".parentlock" | "lock")
+}
+
+fn copy_profile_tree(source: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination).map_err(|error| {
+        format!("Не удалось создать папку копии профиля {}: {error}", destination.display())
+    })?;
+
+    let entries = fs::read_dir(source).map_err(|error| {
+        format!("Не удалось прочитать исходный профиль {}: {error}", source.display())
+    })?;
+
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Ошибка чтения содержимого профиля: {error}"))?;
+        let entry_type = entry
+            .file_type()
+            .map_err(|error| format!("Не удалось определить тип элемента профиля: {error}"))?;
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+
+        if should_skip_profile_entry(&name_text, entry_type.is_dir()) || entry_type.is_symlink() {
+            continue;
+        }
+
+        let from = entry.path();
+        let to = destination.join(&name);
+
+        if entry_type.is_dir() {
+            copy_profile_tree(&from, &to)?;
+        } else if entry_type.is_file() {
+            fs::copy(&from, &to).map_err(|error| {
+                format!(
+                    "Не удалось скопировать файл профиля {}: {error}",
+                    from.display()
+                )
+            })?;
+        }
+    }
+
+    Ok(())
+}
+
+fn ensure_exported_profile() -> Result<PathBuf, String> {
+    let source = find_original_firefox_profile()?;
+    let app_data = env::var_os("APPDATA")
+        .ok_or("Windows не вернул путь APPDATA для профиля пользователя.")?;
+    let profiles_root = PathBuf::from(app_data)
+        .join("RustV")
+        .join("Firefox")
+        .join("Profiles");
+    let destination = profiles_root.join("default");
+
+    if destination.join("prefs.js").is_file() {
+        return destination.canonicalize().or(Ok(destination));
+    }
+
+    if destination.exists() {
+        return Err(format!(
+            "Папка профиля RustV уже существует, но в ней нет prefs.js:\n{}\n\nЧтобы не затереть данные, RustV не будет перезаписывать её автоматически.",
+            destination.display()
+        ));
+    }
+
+    if any_firefox_process_running() {
+        return Err(
+            "Перед первым запуском RustV один раз полностью закройте обычный Firefox.\n\nRustV безопасно скопирует ваши пароли, cookies, вход в YouTube, закладки, историю, расширения и настройки в отдельный профиль. После копирования обычный Firefox и RustV смогут запускаться одновременно. Исходный профиль не изменяется.".to_string()
+        );
+    }
+
+    fs::create_dir_all(&profiles_root).map_err(|error| {
+        format!("Не удалось создать папку профилей RustV {}: {error}", profiles_root.display())
+    })?;
+
+    let temporary = profiles_root.join(format!(".default-exporting-{}", std::process::id()));
+    if temporary.exists() {
+        fs::remove_dir_all(&temporary).map_err(|error| {
+            format!("Не удалось очистить незавершённую копию профиля {}: {error}", temporary.display())
+        })?;
+    }
+
+    copy_profile_tree(&source, &temporary)?;
+    if !temporary.join("prefs.js").is_file() {
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(
+            "Копирование профиля завершилось без prefs.js. Исходный профиль не изменён; RustV не будет запускать пустой профиль.".to_string()
+        );
+    }
+
+    match fs::rename(&temporary, &destination) {
+        Ok(()) => {}
+        Err(error) if destination.join("prefs.js").is_file() => {
+            let _ = fs::remove_dir_all(&temporary);
+            let _ = error;
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(&temporary);
+            return Err(format!(
+                "Не удалось завершить экспорт профиля в {}: {error}",
+                destination.display()
+            ));
+        }
+    }
+
+    destination.canonicalize().or(Ok(destination))
+}
+
 unsafe extern "system" fn collect_visible_window(
     window: Hwnd,
     parameter: LParam,
@@ -469,19 +585,13 @@ fn run() -> Result<(), String> {
         ));
     }
 
-    if any_firefox_process_running() {
-        return Err(
-            "Сначала полностью закройте обычный Firefox и дождитесь завершения его процессов.\n\nRustV использует тот же профиль, поэтому YouTube-аккаунт, cookies и пароли будут общими. Один профиль нельзя безопасно открыть одновременно в двух процессах Firefox.".to_string()
-        );
-    }
-
-    let shared_profile = find_original_firefox_profile()?;
+    let exported_profile = ensure_exported_profile()?;
     let arguments: Vec<_> = env::args_os().skip(1).collect();
 
     let child = Command::new(&firefox_exe)
         .arg("-profile")
-        .arg(&shared_profile)
-        .args(arguments)
+        .arg(&exported_profile)
+        .args(arguments);
         .spawn()
         .map_err(|error| format!("Не удалось запустить Firefox: {error}"))?;
 
@@ -532,5 +642,15 @@ mod tests {
     fn foreground_and_background_levels_are_distinct() {
         assert_ne!(BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS);
         assert!(MEMORY_PRIORITY_VERY_LOW < MEMORY_PRIORITY_NORMAL);
+    }
+
+    #[test]
+    fn export_skips_profile_locks_and_rebuildable_caches() {
+        assert!(should_skip_profile_entry("parent.lock", false));
+        assert!(should_skip_profile_entry("cache2", true));
+        assert!(should_skip_profile_entry("startupCache", true));
+        assert!(!should_skip_profile_entry("key4.db", false));
+        assert!(!should_skip_profile_entry("storage", true));
+        assert!(!should_skip_profile_entry("cookies.sqlite", false));
     }
 }
