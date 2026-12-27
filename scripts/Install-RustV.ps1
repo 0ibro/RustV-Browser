@@ -2,12 +2,19 @@
 param(
     [Parameter(Mandatory = $true)][string]$MsiPath,
     [Parameter(Mandatory = $true)][string]$InstallDir,
-    [Parameter(Mandatory = $true)][string]$PolicyPath
+    [Parameter(Mandatory = $true)][string]$PolicyPath,
+    [switch]$ImportOriginalProfile
 )
 $ErrorActionPreference = 'Stop'
 try {
     if (-not (Test-Path -LiteralPath $MsiPath -PathType Leaf)) { throw "Firefox MSI was not found: $MsiPath" }
     if (-not (Test-Path -LiteralPath $PolicyPath -PathType Leaf)) { throw "RustV policy file was not found: $PolicyPath" }
+
+    $rustvDataDir = Join-Path $InstallDir '_RustV'
+    New-Item -ItemType Directory -Path $rustvDataDir -Force | Out-Null
+    $profileMode = if ($ImportOriginalProfile) { 'import' } else { 'fresh' }
+    [IO.File]::WriteAllText((Join-Path $rustvDataDir 'profile-mode.txt'), $profileMode, [Text.Encoding]::ASCII)
+
     $signature = Get-AuthenticodeSignature -FilePath $MsiPath
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Mozilla') {
         throw "The Firefox installer does not have a valid Mozilla signature."
@@ -63,7 +70,12 @@ try {
     }
 
     Write-Host 'Firefox is installed and the RustV low-memory / low-CPU profile is in place.'
-    Write-Host 'On first launch, RustV Core exports the original Firefox profile to a separate RustV profile. The original profile is never modified or uploaded.'
+    if ($ImportOriginalProfile) {
+        Write-Host 'The profile manager will offer profiles from the installed Mozilla Firefox, if found.'
+    } else {
+        Write-Host 'The profile manager will create a clean RustV profile automatically.'
+    }
+    Write-Host 'The original Firefox profile is never modified or uploaded.'
     exit 0
 }
 catch {

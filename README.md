@@ -1,4 +1,4 @@
-# RustV Firefox 0.7.0
+# RustV Firefox 0.7.1
 
 RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox installer and original Gecko engine. It adds a native Rust launcher/process manager and a profile manager.
 
@@ -6,8 +6,10 @@ RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox install
 
 After installation, the RustV profile manager opens. It also opens every time RustV starts.
 
-- Lists profiles registered by the original Mozilla Firefox installation.
-- Creates new RustV profiles only by copying a selected original Firefox profile.
+- The installer lets you choose whether to import an original Mozilla Firefox profile.
+- If no original Firefox profile is found, RustV creates a clean profile automatically.
+- Creates additional RustV profiles by copying a selected original Firefox profile or as clean profiles.
+- Provides a saved 70–100% browser-window opacity slider.
 - Lets you name each copy and keep multiple independent copies.
 - Lets you select which RustV profile to launch.
 - Remembers the last selected RustV profile.
@@ -15,7 +17,7 @@ After installation, the RustV profile manager opens. It also opens every time Ru
 
 Every RustV copy is stored in %APPDATA%\RustV\Firefox\Profiles. Copies include website cookies and sessions, local storage, IndexedDB, saved passwords, bookmarks, history, extensions and browser settings. The original Firefox profile is never modified.
 
-For a consistent copy, close all Firefox windows before creating a new profile copy. This is required only while copying; already-created RustV profiles can run while original Firefox is open. The manager does not delete original Firefox profiles or existing RustV copies.
+The standard Firefox installation is optional as an import source; RustV includes its own official Mozilla Firefox runtime. For a consistent copy, close all Firefox windows before creating a new profile copy. This is required only while copying; already-created RustV profiles can run while original Firefox is open. The manager does not delete original Firefox profiles or existing RustV copies.
 
 Profile copies are independent, not live-synchronized. Changes in original Firefox do not automatically transfer to RustV copies, and changes in RustV do not transfer back.
 

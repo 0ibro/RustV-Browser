@@ -1,4 +1,4 @@
-# RustV Firefox profile manager.
+﻿# RustV Firefox profile manager.
 # New RustV profiles are copied only from profiles registered by Mozilla Firefox.
 [CmdletBinding()]
 param([string]$RustVInstallDir = '')
@@ -179,6 +179,7 @@ $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.BackColor = [System.Drawing.Color]::FromArgb(246, 247, 250)
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$form.Opacity = $windowOpacity / 100.0
 
 $header = New-Object System.Windows.Forms.Label
 $header.Text = 'Выберите профиль RustV'
@@ -322,6 +323,7 @@ $script:SelectedProfilePath = $null
 
 $opacitySlider.add_ValueChanged({
     $opacityLabel.Text = "Прозрачность окна Firefox: $($opacitySlider.Value)%"
+    $form.Opacity = $opacitySlider.Value / 100.0
     Set-Content -LiteralPath $OpacityFile -Value ([string]$opacitySlider.Value) -Encoding ASCII
 })
 
@@ -490,7 +492,7 @@ $form.add_Shown({
         $hint.Text = 'Профили обычного Firefox не найдены. Можно сразу запускать чистый профиль или создать дополнительные профили.'
         $sourceLabel.Text = 'Обычный Firefox не найден'
         $create.Enabled = $false
-        $sourceRefresh.Enabled = $false
+        $sourceRefresh.Enabled = $true
     }
     if ($list.Items.Count -eq 0) {
         $hint.Text = 'Создайте чистый профиль или выберите исходный профиль Firefox для копирования.'

@@ -116,12 +116,26 @@ jobs:
           Copy-Item $env:RUSTV_CORE_EXE (Join-Path $stage "payload\RustV.exe") -Force
           Copy-Item "config\policies.json" (Join-Path $stage "config\policies.json") -Force
           Copy-Item "scripts\Install-RustV.ps1" (Join-Path $stage "scripts\Install-RustV.ps1") -Force
-          Copy-Item "scripts\ProfileManager.ps1" (Join-Path $stage "scripts\ProfileManager.ps1") -Force
+          $profileManager = Join-Path $stage "scripts\ProfileManager.ps1"
+          Copy-Item "scripts\ProfileManager.ps1" $profileManager -Force
+          $scriptText = [System.IO.File]::ReadAllText($profileManager, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+          [System.IO.File]::WriteAllText($profileManager, $scriptText, [System.Text.UTF8Encoding]::new($true))
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile($profileManager, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | ForEach-Object { Write-Error $_.Message }
+            throw "ProfileManager.ps1 has PowerShell syntax errors."
+          }
+          $profileBytes = [System.IO.File]::ReadAllBytes($profileManager)
+          if ($profileBytes.Length -lt 3 -or $profileBytes[0] -ne 0xEF -or $profileBytes[1] -ne 0xBB -or $profileBytes[2] -ne 0xBF) {
+            throw "ProfileManager.ps1 must be packaged as UTF-8 with BOM for Windows PowerShell 5.1."
+          }
           Copy-Item "installer\RustV-Firefox.iss" (Join-Path $stage "RustV-Firefox.iss") -Force
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.7.0" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.7.1" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
