@@ -1,4 +1,4 @@
-name: RustV Firefox — Profile Manager and Low-CPU Build
+name: RustV Firefox — In-App Transparency and Profile Manager Build
 on:
   push:
     branches: [main]
@@ -115,6 +115,10 @@ jobs:
           Copy-Item $env:FIREFOX_MSI_PATH (Join-Path $stage "payload\Firefox.msi") -Force
           Copy-Item $env:RUSTV_CORE_EXE (Join-Path $stage "payload\RustV.exe") -Force
           Copy-Item "config\policies.json" (Join-Path $stage "config\policies.json") -Force
+          Copy-Item "config\autoconfig.js" (Join-Path $stage "config\autoconfig.js") -Force
+          Copy-Item "config\rustv-autoconfig.js" (Join-Path $stage "config\rustv-autoconfig.js") -Force
+          node --check "config\rustv-autoconfig.js"
+          if ($LASTEXITCODE -ne 0) { throw "RustV Firefox AutoConfig JavaScript syntax check failed." }
           Copy-Item "scripts\Install-RustV.ps1" (Join-Path $stage "scripts\Install-RustV.ps1") -Force
           $profileManager = Join-Path $stage "scripts\ProfileManager.ps1"
           Copy-Item "scripts\ProfileManager.ps1" $profileManager -Force
@@ -135,7 +139,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.7.1" "RustV-Firefox.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.8.0" "RustV-Firefox.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           }
           finally { Pop-Location }
