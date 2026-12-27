@@ -4,10 +4,9 @@
     "DisableFirefoxStudies": true,
     "DisableRemoteImprovements": true,
     "Preferences": {
-      "dom.ipc.processCount": {"Value": 4, "Status": "default", "Type": "number"},
-      "browser.tabs.unloadOnLowMemory": {"Value": true, "Status": "default", "Type": "boolean"},
-      "network.prefetch-next": {"Value": false, "Status": "default", "Type": "boolean"},
-      "network.dns.disablePrefetch": {"Value": true, "Status": "default", "Type": "boolean"}
+      "dom.ipc.processCount": {"Value": 2, "Status": "default", "Type": "number"},
+      "dom.ipc.processPrelaunch.fission.number": {"Value": 1, "Status": "default", "Type": "number"},
+      "browser.tabs.unloadOnLowMemory": {"Value": true, "Status": "default", "Type": "boolean"}
     }
   }
 }
