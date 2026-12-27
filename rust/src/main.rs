@@ -591,7 +591,7 @@ fn run() -> Result<(), String> {
     let child = Command::new(&firefox_exe)
         .arg("-profile")
         .arg(&exported_profile)
-        .args(arguments);
+        .args(arguments)
         .spawn()
         .map_err(|error| format!("Не удалось запустить Firefox: {error}"))?;
 
