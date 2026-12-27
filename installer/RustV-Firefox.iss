@@ -1,5 +1,5 @@
 #ifndef RustVVersion
-  #define RustVVersion "0.3.0"
+  #define RustVVersion "0.3.1"
 #endif
 [Setup]
 AppId={{0DAF0A32-3C2B-4E43-A0CE-7B9A7E9B01C8}
@@ -44,7 +44,7 @@ Source: "config\policies.json"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "scripts\Install-RustV.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение оптимальных настроек..."
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение настроек..."
 Filename: "{app}\firefox.exe"; Description: "Запустить RustV Firefox"; Flags: postinstall nowait skipifsilent
 [Icons]
 Name: "{group}\RustV Firefox"; Filename: "{app}\firefox.exe"; WorkingDir: "{app}"; IconFilename: "{app}\firefox.exe"
