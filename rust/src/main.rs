@@ -205,6 +205,8 @@ fn open_profile_manager(install_dir: &Path) -> Result<Option<PathBuf>, String> {
     let output = Command::new("powershell.exe")
         .args(["-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&script)
+        .arg("-RustVInstallDir")
+        .arg(install_dir)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|error| format!("Не удалось открыть менеджер профилей: {error}"))?;

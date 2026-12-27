@@ -1,7 +1,7 @@
 # RustV Firefox profile manager.
 # New RustV profiles are copied only from profiles registered by Mozilla Firefox.
 [CmdletBinding()]
-param()
+param([string]$RustVInstallDir = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms
@@ -28,7 +28,7 @@ function Read-Ini([string]$Path) {
             if (!$sections.ContainsKey($section)) { $sections[$section] = @{} }
             continue
         }
-        $pair = $line.Split('=', 2)
+        $pair = $line -split '=', 2
         if ($pair.Count -eq 2 -and $section) {
             $sections[$section][$pair[0].Trim().ToLowerInvariant()] = $pair[1].Trim()
         }
@@ -328,9 +328,26 @@ $create.add_Click({
         [System.Windows.Forms.MessageBox]::Show('Профиль с таким названием уже существует. Выберите другое название.', 'RustV Firefox', 'OK', 'Warning') | Out-Null
         return
     }
-    if (Get-Process -Name firefox -ErrorAction SilentlyContinue) {
+    $rustPrefix = ''
+    if ($RustVInstallDir) {
+        try { $rustPrefix = [IO.Path]::GetFullPath($RustVInstallDir).TrimEnd('\') + '\' } catch {}
+    }
+    $originalFirefoxProcesses = @()
+    try {
+        $allFirefox = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'firefox.exe'" -ErrorAction Stop)
+        $originalFirefoxProcesses = @($allFirefox | Where-Object {
+            $_.ExecutablePath -and (!$rustPrefix -or !([string]$_.ExecutablePath).StartsWith($rustPrefix, [StringComparison]::OrdinalIgnoreCase))
+        })
+    } catch {
         [System.Windows.Forms.MessageBox]::Show(
-            'Чтобы создать полную копию, закройте все окна обычного Firefox и дождитесь завершения firefox.exe.' + [Environment]::NewLine + [Environment]::NewLine + 'Это требуется только при создании копии. Уже созданные профили RustV можно запускать одновременно с обычным Firefox.',
+            'Не удалось проверить процессы Firefox. Закройте обычный Firefox и повторите создание копии.' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message,
+            'RustV Firefox', 'OK', 'Warning'
+        ) | Out-Null
+        return
+    }
+    if ($originalFirefoxProcesses.Count -gt 0) {
+        [System.Windows.Forms.MessageBox]::Show(
+            'Чтобы создать полную копию, закройте окна обычного Mozilla Firefox и дождитесь завершения его процессов.' + [Environment]::NewLine + [Environment]::NewLine + 'RustV отличает свой Firefox по папке установки. Уже созданные копии RustV можно запускать одновременно с обычным Firefox.',
             'RustV Firefox', 'OK', 'Warning'
         ) | Out-Null
         return
