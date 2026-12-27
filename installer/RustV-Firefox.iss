@@ -29,7 +29,7 @@ CloseApplicationsFilter=firefox.exe,RustV.exe
 RestartApplications=no
 UsePreviousAppDir=yes
 VersionInfoVersion={#RustVVersion}.0
-VersionInfoDescription=RustV Firefox with profile export and install-aware default selection
+VersionInfoDescription=RustV Firefox with a multi-profile manager
 VersionInfoProductName=RustV Firefox
 VersionInfoCompany=RustV Project
 ChangesAssociations=no
@@ -43,6 +43,7 @@ Source: "payload\Firefox.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "payload\RustV.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "config\policies.json"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "scripts\Install-RustV.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "scripts\ProfileManager.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение низкоресурсного профиля..."
