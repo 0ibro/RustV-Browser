@@ -16,7 +16,6 @@ $ProfilesRoot = Join-Path $RustVRoot 'Profiles'
 $RegistryFile = Join-Path $RustVRoot 'profiles.json'
 $SettingsFile = Join-Path $RustVRoot 'settings.json'
 $ProfileModeFile = Join-Path $RustVInstallDir '_RustV\profile-mode.txt'
-$OpacityFile = Join-Path $RustVRoot 'window-opacity.txt'
 New-Item -ItemType Directory -Path $ProfilesRoot -Force | Out-Null
 
 function Read-Ini([string]$Path) {
@@ -160,10 +159,6 @@ $profileMode = 'fresh'
 if (Test-Path -LiteralPath $ProfileModeFile -PathType Leaf) {
     try { $profileMode = (Get-Content -LiteralPath $ProfileModeFile -Raw).Trim().ToLowerInvariant() } catch {}
 }
-$windowOpacity = 100
-if (Test-Path -LiteralPath $OpacityFile -PathType Leaf) {
-    try { $windowOpacity = [Math]::Max(70, [Math]::Min(100, [int](Get-Content -LiteralPath $OpacityFile -Raw).Trim())) } catch {}
-}
 if ($script:rustProfiles.Count -eq 0 -and ($profileMode -ne 'import' -or $originalProfiles.Count -eq 0)) {
     $firstProfile = New-RustVBlankProfile -Name 'Новый профиль'
     $lastId = [string]$firstProfile.Id
@@ -179,7 +174,6 @@ $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.BackColor = [System.Drawing.Color]::FromArgb(246, 247, 250)
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-$form.Opacity = $windowOpacity / 100.0
 
 $header = New-Object System.Windows.Forms.Label
 $header.Text = 'Выберите профиль RustV'
@@ -293,23 +287,13 @@ $blankProfile.Size = New-Object System.Drawing.Size(330, 32)
 $blankProfile.FlatStyle = 'Flat'
 [void]$right.Controls.Add($blankProfile)
 
-$opacityLabel = New-Object System.Windows.Forms.Label
-$opacityLabel.Text = "Прозрачность окна Firefox: $windowOpacity%"
-$opacityLabel.Location = New-Object System.Drawing.Point(18, 355)
-$opacityLabel.Size = New-Object System.Drawing.Size(330, 20)
-$opacityLabel.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 9)
-[void]$right.Controls.Add($opacityLabel)
-
-$opacitySlider = New-Object System.Windows.Forms.TrackBar
-$opacitySlider.Location = New-Object System.Drawing.Point(12, 375)
-$opacitySlider.Size = New-Object System.Drawing.Size(342, 43)
-$opacitySlider.Minimum = 70
-$opacitySlider.Maximum = 100
-$opacitySlider.TickFrequency = 5
-$opacitySlider.SmallChange = 1
-$opacitySlider.LargeChange = 5
-$opacitySlider.Value = $windowOpacity
-[void]$right.Controls.Add($opacitySlider)
+$transparencyInfo = New-Object System.Windows.Forms.Label
+$transparencyInfo.Text = 'Настройка теперь находится в самом Firefox: нажми кнопку «Прозрачность» рядом с адресной строкой. Верхняя панель и вкладки останутся обычными.'
+$transparencyInfo.Location = New-Object System.Drawing.Point(18, 355)
+$transparencyInfo.Size = New-Object System.Drawing.Size(330, 55)
+$transparencyInfo.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 8.5)
+$transparencyInfo.ForeColor = [System.Drawing.Color]::FromArgb(75, 83, 98)
+[void]$right.Controls.Add($transparencyInfo)
 
 $footer = New-Object System.Windows.Forms.Label
 $footer.Text = 'Если обычный Firefox не найден, чистый профиль RustV создаётся автоматически. Импортировать данные можно по желанию.'
@@ -320,12 +304,6 @@ $footer.Font = New-Object System.Drawing.Font('Segoe UI', 8.5)
 [void]$form.Controls.Add($footer)
 
 $script:SelectedProfilePath = $null
-
-$opacitySlider.add_ValueChanged({
-    $opacityLabel.Text = "Прозрачность окна Firefox: $($opacitySlider.Value)%"
-    $form.Opacity = $opacitySlider.Value / 100.0
-    Set-Content -LiteralPath $OpacityFile -Value ([string]$opacitySlider.Value) -Encoding ASCII
-})
 
 $blankProfile.add_Click({
     $profileName = $nameBox.Text.Trim()
@@ -478,10 +456,8 @@ $launch.add_Click({
             $script:SelectedProfilePath = [string]$selected.Path
             $settings = [pscustomobject]@{
                 LastProfileId = [string]$selected.Id
-                WindowOpacity = [int]$opacitySlider.Value
             }
             ConvertTo-Json $settings | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
-            Set-Content -LiteralPath $OpacityFile -Value ([string]$opacitySlider.Value) -Encoding ASCII
             $form.Close()
         }
     }
