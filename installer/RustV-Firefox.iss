@@ -1,5 +1,5 @@
 #ifndef RustVVersion
-  #define RustVVersion "0.7.1"
+  #define RustVVersion "0.8.0"
 #endif
 [Setup]
 AppId={{0DAF0A32-3C2B-4E43-A0CE-7B9A7E9B01C8}
@@ -29,7 +29,7 @@ CloseApplicationsFilter=RustV.exe
 RestartApplications=no
 UsePreviousAppDir=yes
 VersionInfoVersion={#RustVVersion}.0
-VersionInfoDescription=RustV Firefox with a multi-profile manager
+VersionInfoDescription=RustV Firefox with content transparency and a multi-profile manager
 VersionInfoProductName=RustV Firefox
 VersionInfoCompany=RustV Project
 ChangesAssociations=no
@@ -45,10 +45,12 @@ Source: "payload\RustV.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "config\policies.json"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "scripts\Install-RustV.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "scripts\ProfileManager.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "config\autoconfig.js"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "config\rustv-autoconfig.js"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение низкоресурсного профиля..."; Check: not WizardIsTaskSelected('importprofile')
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"" -ImportOriginalProfile"; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и подготовка профиля..."; Check: WizardIsTaskSelected('importprofile')
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"" -AutoConfigPath ""{app}\_RustV\autoconfig.js"" -RustVCfgPath ""{app}\_RustV\rustv-autoconfig.js"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение низкоресурсного профиля..."; Check: not WizardIsTaskSelected('importprofile')
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"" -AutoConfigPath ""{app}\_RustV\autoconfig.js"" -RustVCfgPath ""{app}\_RustV\rustv-autoconfig.js"" -ImportOriginalProfile"; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и подготовка профиля..."; Check: WizardIsTaskSelected('importprofile')
 Filename: "{app}\RustV.exe"; Description: "Запустить RustV Firefox"; Flags: postinstall nowait skipifsilent
 [Icons]
 Name: "{group}\RustV Firefox"; Filename: "{app}\RustV.exe"; WorkingDir: "{app}"
