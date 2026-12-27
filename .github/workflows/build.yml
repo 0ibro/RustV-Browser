@@ -116,6 +116,7 @@ jobs:
           Copy-Item $env:RUSTV_CORE_EXE (Join-Path $stage "payload\RustV.exe") -Force
           Copy-Item "config\policies.json" (Join-Path $stage "config\policies.json") -Force
           Copy-Item "scripts\Install-RustV.ps1" (Join-Path $stage "scripts\Install-RustV.ps1") -Force
+          Copy-Item "scripts\ProfileManager.ps1" (Join-Path $stage "scripts\ProfileManager.ps1") -Force
           Copy-Item "installer\RustV-Firefox.iss" (Join-Path $stage "RustV-Firefox.iss") -Force
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Push-Location $stage
