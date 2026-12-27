@@ -53,12 +53,17 @@
         "  --tabpanel-background-color: transparent !important;",
         "  --content-backstop: transparent !important;",
         "}",
-        "#browser, #appcontent, #tabbrowser-tabbox, #tabbrowser-tabpanels, .browserContainer {",
+        "body, #browser, #appcontent, #tabbrowser-tabbox, #tabbrowser-tabpanels, .browserContainer, browser {",
         "  background: transparent !important;",
         "  background-color: transparent !important;",
         "  background-image: none !important;",
         "}",
-        "#tabbrowser-tabpanels { background: transparent !important; }"
+        "#tabbrowser-tabpanels { background: transparent !important; }",
+        "#navigator-toolbox, #titlebar, #TabsToolbar, #nav-bar, #PersonalToolbar, #toolbar-menubar {",
+        "  background-color: var(--toolbar-bgcolor, -moz-Dialog) !important;",
+        "  background-image: var(--toolbar-bgimage, none) !important;",
+        "  opacity: 1 !important;",
+        "}"
       ].join("\n");
       doc.documentElement.appendChild(style);
     }
@@ -136,7 +141,7 @@
         var opacity = readOpacity();
         slider.value = String(opacity);
         valueLabel.setAttribute("value", opacity + "%");
-        panel.openPopup(button, "bottomcenter topright");
+        panel.openPopup(button, "after_start");
       });
 
       var urlbar = doc.getElementById("urlbar-container");
