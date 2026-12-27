@@ -1,0 +1,340 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(not(windows))]
+compile_error!("RustV Core currently targets Windows only.");
+
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    ffi::c_void,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+    ptr,
+    thread,
+    time::{Duration, Instant},
+};
+
+type Bool = i32;
+type Handle = *mut c_void;
+type Hwnd = *mut c_void;
+type LParam = isize;
+
+const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+const PROCESS_SET_INFORMATION: u32 = 0x0200;
+const NORMAL_PRIORITY_CLASS: u32 = 0x0020;
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+const PROCESS_MEMORY_PRIORITY_CLASS: i32 = 0;
+const MEMORY_PRIORITY_VERY_LOW: u32 = 1;
+const MEMORY_PRIORITY_NORMAL: u32 = 5;
+const MAX_PATH: usize = 260;
+
+#[repr(C)]
+struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    process_id: u32,
+    default_heap_id: usize,
+    module_id: u32,
+    thread_count: u32,
+    parent_process_id: u32,
+    base_priority: i32,
+    flags: u32,
+    exe_file: [u16; MAX_PATH],
+}
+
+#[repr(C)]
+struct ProcessMemoryPriorityInformation {
+    memory_priority: u32,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> Handle;
+    fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry32W) -> Bool;
+    fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry32W) -> Bool;
+    fn OpenProcess(access: u32, inherit: Bool, process_id: u32) -> Handle;
+    fn CloseHandle(handle: Handle) -> Bool;
+    fn QueryFullProcessImageNameW(
+        process: Handle,
+        flags: u32,
+        image_name: *mut u16,
+        size: *mut u32,
+    ) -> Bool;
+    fn SetPriorityClass(process: Handle, priority_class: u32) -> Bool;
+    fn SetProcessInformation(
+        process: Handle,
+        information_class: i32,
+        information: *const c_void,
+        information_size: u32,
+    ) -> Bool;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn EnumWindows(callback: Option<unsafe extern "system" fn(Hwnd, LParam) -> Bool>, param: LParam) -> Bool;
+    fn IsWindowVisible(window: Hwnd) -> Bool;
+    fn GetWindowThreadProcessId(window: Hwnd, process_id: *mut u32) -> u32;
+    fn GetForegroundWindow() -> Hwnd;
+    fn MessageBoxW(window: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
+}
+
+fn wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn show_error(message: &str) {
+    let text = wide_null(message);
+    let title = wide_null("RustV Firefox");
+    unsafe {
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10);
+    }
+}
+
+fn normalize_windows_path(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+fn process_image_path(process_id: u32) -> Option<PathBuf> {
+    unsafe {
+        let process = OpenProcess(0x1000, 0, process_id); // PROCESS_QUERY_LIMITED_INFORMATION
+        if process.is_null() {
+            return None;
+        }
+
+        let mut buffer = vec![0u16; 32_768];
+        let mut length = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+        let _ = CloseHandle(process);
+
+        if ok == 0 || length == 0 {
+            return None;
+        }
+
+        Some(PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])))
+    }
+}
+
+fn firefox_process_ids(expected_exe: &Path) -> Vec<u32> {
+    let expected = normalize_windows_path(expected_exe);
+    let mut result = Vec::new();
+
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return result;
+        }
+
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let end = entry.exe_file.iter().position(|&unit| unit == 0).unwrap_or(MAX_PATH);
+                let name = String::from_utf16_lossy(&entry.exe_file[..end]);
+
+                if name.eq_ignore_ascii_case("firefox.exe") {
+                    if let Some(image_path) = process_image_path(entry.process_id) {
+                        if normalize_windows_path(&image_path) == expected {
+                            result.push(entry.process_id);
+                        }
+                    }
+                }
+
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+
+        let _ = CloseHandle(snapshot);
+    }
+
+    result
+}
+
+unsafe extern "system" fn collect_visible_window(
+    window: Hwnd,
+    parameter: LParam,
+) -> Bool {
+    if IsWindowVisible(window) == 0 {
+        return 1;
+    }
+
+    let process_ids = &mut *(parameter as *mut Vec<u32>);
+    let mut process_id = 0u32;
+    if GetWindowThreadProcessId(window, &mut process_id) != 0 && process_id != 0 {
+        process_ids.push(process_id);
+    }
+
+    1
+}
+
+fn visible_window_process_ids() -> HashSet<u32> {
+    let mut ids = Vec::<u32>::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect_visible_window), &mut ids as *mut Vec<u32> as LParam);
+    }
+    ids.into_iter().collect()
+}
+
+fn foreground_process_id() -> Option<u32> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return None;
+        }
+        let mut process_id = 0u32;
+        if GetWindowThreadProcessId(window, &mut process_id) == 0 || process_id == 0 {
+            None
+        } else {
+            Some(process_id)
+        }
+    }
+}
+
+fn set_process_mode(process_id: u32, background: bool) -> bool {
+    unsafe {
+        let process = OpenProcess(PROCESS_SET_INFORMATION, 0, process_id);
+        if process.is_null() {
+            return false;
+        }
+
+        let priority = if background {
+            BELOW_NORMAL_PRIORITY_CLASS
+        } else {
+            NORMAL_PRIORITY_CLASS
+        };
+        let memory = ProcessMemoryPriorityInformation {
+            memory_priority: if background {
+                MEMORY_PRIORITY_VERY_LOW
+            } else {
+                MEMORY_PRIORITY_NORMAL
+            },
+        };
+
+        let cpu_ok = SetPriorityClass(process, priority) != 0;
+        let memory_ok = SetProcessInformation(
+            process,
+            PROCESS_MEMORY_PRIORITY_CLASS,
+            &memory as *const ProcessMemoryPriorityInformation as *const c_void,
+            std::mem::size_of::<ProcessMemoryPriorityInformation>() as u32,
+        ) != 0;
+
+        let _ = CloseHandle(process);
+        cpu_ok || memory_ok
+    }
+}
+
+fn update_process_modes(
+    process_ids: &[u32],
+    background: bool,
+    applied_modes: &mut HashMap<u32, bool>,
+) {
+    let current: HashSet<u32> = process_ids.iter().copied().collect();
+    applied_modes.retain(|pid, _| current.contains(pid));
+
+    for &process_id in process_ids {
+        if applied_modes.get(&process_id).copied() == Some(background) {
+            continue;
+        }
+
+        if set_process_mode(process_id, background) {
+            applied_modes.insert(process_id, background);
+        }
+    }
+}
+
+fn supervise_firefox(firefox_exe: &Path, mut child: Child) -> std::io::Result<()> {
+    let mut applied_modes = HashMap::<u32, bool>::new();
+    let mut has_seen_browser_window = false;
+    let mut child_finished = false;
+    let mut no_process_since: Option<Instant> = None;
+
+    loop {
+        let process_ids = firefox_process_ids(firefox_exe);
+        let visible = visible_window_process_ids();
+
+        if process_ids.iter().any(|pid| visible.contains(pid)) {
+            has_seen_browser_window = true;
+        }
+
+        let foreground_is_firefox = foreground_process_id()
+            .map(|pid| process_ids.contains(&pid))
+            .unwrap_or(false);
+
+        // Do not throttle during startup before Firefox has created a window.
+        // Once a browser window has existed, non-foreground Firefox processes
+        // are treated as background work until the user focuses Firefox again.
+        let background = has_seen_browser_window
+            && !process_ids.is_empty()
+            && !foreground_is_firefox;
+
+        update_process_modes(&process_ids, background, &mut applied_modes);
+
+        if !child_finished {
+            child_finished = child.try_wait()?.is_some();
+        }
+
+        if process_ids.is_empty() && child_finished {
+            let since = no_process_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(4) {
+                break;
+            }
+        } else {
+            no_process_since = None;
+        }
+
+        thread::sleep(Duration::from_millis(900));
+    }
+
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let executable = env::current_exe().map_err(|e| format!("Не удалось определить путь RustV: {e}"))?;
+    let install_dir = executable.parent().ok_or("Не удалось определить папку RustV.")?;
+    let firefox_exe = install_dir.join("firefox.exe");
+
+    if !firefox_exe.is_file() {
+        return Err(format!(
+            "Не найден firefox.exe:\n{}\n\nПереустановите RustV Firefox.",
+            firefox_exe.display()
+        ));
+    }
+
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let child = Command::new(&firefox_exe)
+        .args(arguments)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить Firefox: {e}"))?;
+
+    supervise_firefox(&firefox_exe, child)
+        .map_err(|e| format!("Ошибка RustV Core: {e}"))?;
+
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        show_error(&error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_controller_uses_distinct_background_and_foreground_levels() {
+        assert_ne!(BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS);
+        assert!(MEMORY_PRIORITY_VERY_LOW < MEMORY_PRIORITY_NORMAL);
+        assert_eq!(PROCESS_MEMORY_PRIORITY_CLASS, 0);
+    }
+
+    #[test]
+    fn firefox_executable_name_is_case_insensitive() {
+        assert!("FIREFOX.EXE".eq_ignore_ascii_case("firefox.exe"));
+        assert!("firefox.exe".eq_ignore_ascii_case("firefox.exe"));
+    }
+}

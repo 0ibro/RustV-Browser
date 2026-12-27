@@ -1,49 +1,63 @@
-# RustV Firefox 0.3.3
+# RustV Firefox 0.4.0
 
-RustV Firefox is currently a Windows x64 distribution package based on Mozilla's signed Firefox MSI and the original Gecko engine. It is not yet a custom Gecko source build, and it does not claim that Firefox has been rewritten in Rust.
+RustV Firefox is a Windows x64 package built on the signed Mozilla Firefox MSI and its original Gecko engine. Version 0.4.0 adds a real native Windows component written in Rust: RustV Core (RustV.exe).
 
-## Low-memory profile
+## What is written in Rust
 
-RustV restores the low-memory preferences used in the earlier package:
+The rust/src/main.rs file implements the RustV Core process controller. The installer places it beside firefox.exe, and the Start Menu / optional desktop shortcuts launch RustV Core instead of launching Firefox directly.
 
-| Preference | RustV value | Purpose / trade-off |
+RustV Core:
+- starts the installed Firefox executable and forwards command-line arguments;
+- detects Firefox processes by their full executable path, so it does not alter unrelated Firefox installations;
+- detects whether a Firefox window owns the Windows foreground window;
+- while Firefox is in the background, changes its process scheduling class to Below Normal and its Windows memory priority to Very Low;
+- when Firefox becomes active again, restores Normal process scheduling and Normal memory priority;
+- follows newly created Firefox child processes and restores them as their state changes.
+
+The controller uses Windows process APIs directly from Rust. It has no third-party Rust crate dependencies and is compiled as an optimized x64 release executable with LTO.
+
+## What this optimization can and cannot do
+
+When Firefox is in the background, RustV Core gives the foreground application (for example, a game or editor) higher CPU scheduling priority. The low Windows memory priority also makes inactive Firefox pages more eligible for reclamation when Windows is under memory pressure.
+
+This is a background resource-management optimization, not a rewrite of Gecko. It does not promise a fixed RAM reduction, does not make active-page rendering faster, and does not change Firefox's JavaScript engine, HTML parser, CSS engine, WebRender, networking stack, or UI. Windows decides when to reclaim low-priority pages; memory is not forcibly deleted.
+
+The mode changes are intentionally reversible: foreground Firefox gets normal process and memory priorities again. Firefox remains a separate Mozilla process and keeps its normal security sandbox and site-isolation architecture.
+
+## Firefox low-memory profile
+
+The installer also applies these user-editable Firefox preferences:
+
+| Preference | Value | Trade-off |
 | --- | ---: | --- |
-| `dom.ipc.processCount` | `2` | Limits the shared web-content process pool. Can reduce process memory, but can increase contention and slow busy multi-tab sessions. |
-| `dom.ipc.processPrelaunch.fission.number` | `1` | Keeps one preallocated Fission content process instead of several, reducing idle overhead but potentially making some new navigations wait for process startup. |
-| `browser.tabs.unloadOnLowMemory` | `true` | Allows Firefox to unload inactive tabs when available system memory is low. Unloaded tabs reload when selected. |
-| `network.prefetch-next` | `false` | Disables link prefetching, reducing background work but sometimes removing a navigation warm-up. |
-| `network.dns.disablePrefetch` | `true` | Disables speculative DNS lookups; this can save background lookups but may add a DNS lookup when opening a site. |
+| dom.ipc.processCount | 2 | Smaller shared content-process pool; busy multi-tab sessions may contend more. |
+| dom.ipc.processPrelaunch.fission.number | 1 | Fewer preallocated Fission processes; a new navigation may wait for process startup. |
+| browser.tabs.unloadOnLowMemory | true | Firefox may unload inactive tabs under memory pressure; selecting one reloads it. |
+| network.prefetch-next | false | Stops link prefetching; opening a site may lose a warm-up. |
+| network.dns.disablePrefetch | true | Stops speculative DNS lookups; the first navigation may perform DNS lookup later. |
 
-These preferences use Firefox's enterprise Preferences policy with `Status: user`, so they are not locked and can be changed by the user. They are a low-memory profile, not a guaranteed speed boost. Firefox's other process types, site isolation, sandboxing, GPU process and hardware acceleration are not disabled by this profile.
+The preferences use Status: user and are not locked. Telemetry, Firefox Studies and Remote Improvements remain disabled; Firefox updates remain enabled.
 
-Telemetry, Firefox Studies and Remote Improvements remain disabled. Firefox updates remain enabled.
+## What is not rewritten
 
-## What this project currently is
+Firefox's Gecko engine and Mozilla binaries remain original. This release does not rewrite Firefox itself in Rust. Firefox already contains Rust components, but RustV 0.4.0 does not patch those Mozilla engine components. RustV Core is a separate native Rust process manager integrated as the browser launcher.
 
-- A branded installer for the signed Mozilla Firefox MSI.
-- A low-memory policy profile and an installation-time validation step.
-- A source ZIP and standalone GitHub Actions workflow, published separately.
-
-**Important:** This package still contains Mozilla's Firefox/Gecko binaries. It does not rebuild Gecko from source and it does not replace Gecko with Rust. Firefox already uses Rust for important components such as Stylo (CSS style system) and WebRender (graphics renderer), but most of the browser engine remains outside Rust. RustV currently does not patch those Mozilla components.
-
-## Roadmap toward a genuine Rust-based Firefox fork
-
-A real Firefox-based Rust project must work in Mozilla's `mozilla-central` source tree, preserve Gecko's interfaces and web compatibility, and port or replace subsystems incrementally. Firefox's source already includes Rust components; a genuine RustV fork would need its own Rust source changes, optimized Firefox source builds, tests and comparable benchmarks. A Rust launcher or installer alone is not a Rust browser.
-
-The first engineering milestone should be a reproducible source build of Firefox with its existing Rust components, followed by an isolated, testable Rust change in a component with a well-defined interface. The build must pass Mozilla's regression tests and performance tests before the change can be considered an optimization.
+A real Gecko rewrite or engine-level Rust optimization requires changing Mozilla's source tree, rebuilding Firefox, running its regression suite and benchmarking the modified browser against the same release and profile. This package does not claim that work has been completed.
 
 ## Performance validation
 
-Compare the same Firefox release and equivalent profile, tabs, websites, extensions and startup state. Measure memory working set/private bytes, CPU usage, page-load and interaction time, and responsiveness. Use Firefox Profiler and `about:memory` to locate the real cost. A lower process count alone is not proof of better overall performance.
+A useful comparison should use the same Firefox build, profile, tabs, extensions, sites and startup conditions. Measure Firefox working set and private bytes, CPU usage of the Firefox process group, page load and interaction latency while Firefox is foreground, foreground application responsiveness while Firefox is background, and memory reclaimed by Windows under actual memory pressure.
 
-## Install and uninstall
+RustV Core's expected benefit is specifically background scheduling and memory reclamation priority. It should not be described as a guaranteed overall RAM reduction.
 
-Run `RustV-Firefox-Setup.exe`. It installs Firefox into Program Files and creates a Start menu shortcut. A desktop shortcut is optional.
+## Install / uninstall
 
-Uninstall through Windows Settings → Apps → Installed apps → RustV Firefox, or the Start menu uninstaller. User profiles and personal browsing data are preserved.
+Run RustV-Firefox-Setup.exe. It installs the signed Mozilla MSI, the RustV Core executable, and the user-editable policy. The Start Menu shortcut launches RustV.exe, which starts and supervises Firefox.
 
-## Build and licensing
+Uninstall through Windows Settings → Apps → Installed apps → RustV Firefox. The Firefox profile and personal browsing data are preserved.
 
-GitHub Actions downloads the selected official Mozilla Firefox MSI, validates its Authenticode signature, and packages it using Inno Setup. It publishes the Setup EXE, source ZIP and standalone workflow YAML separately.
+## Build
 
-Mozilla's original binaries, Gecko engine, updater, interface and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement. RustV packaging files are MIT-licensed.
+GitHub Actions validates the low-memory policy, runs Rust tests and builds rust/Cargo.toml for Windows x64 MSVC, downloads and Authenticode-validates the official Mozilla Firefox MSI, packages Firefox and RustV Core into the Setup EXE, and publishes the Setup EXE, Rust source ZIP, standalone workflow YAML and checksum as separate artifacts.
+
+Mozilla's original binaries, Gecko engine, updater and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement. RustV packaging and RustV Core source files are MIT-licensed.

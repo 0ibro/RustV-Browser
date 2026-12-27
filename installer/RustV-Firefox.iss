@@ -1,5 +1,5 @@
 #ifndef RustVVersion
-  #define RustVVersion "0.3.3"
+  #define RustVVersion "0.4.0"
 #endif
 [Setup]
 AppId={{0DAF0A32-3C2B-4E43-A0CE-7B9A7E9B01C8}
@@ -17,7 +17,7 @@ ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 Uninstallable=yes
 UninstallDisplayName=RustV Firefox
-UninstallDisplayIcon={app}\firefox.exe,0
+UninstallDisplayIcon={app}\RustV.exe,0
 OutputDir=output
 OutputBaseFilename=RustV-Firefox-Setup
 Compression=lzma2/ultra64
@@ -25,11 +25,11 @@ SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
 CloseApplications=yes
-CloseApplicationsFilter=firefox.exe
+CloseApplicationsFilter=firefox.exe,RustV.exe
 RestartApplications=no
 UsePreviousAppDir=yes
 VersionInfoVersion={#RustVVersion}.0
-VersionInfoDescription=RustV Firefox installer with a user-editable low-memory profile
+VersionInfoDescription=RustV Firefox with Rust native process controller
 VersionInfoProductName=RustV Firefox
 VersionInfoCompany=RustV Project
 ChangesAssociations=no
@@ -40,16 +40,17 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"; Flags: unchecked
 [Files]
 Source: "payload\Firefox.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall
+Source: "payload\RustV.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "config\policies.json"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "scripts\Install-RustV.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\_RustV\Install-RustV.ps1"" -MsiPath ""{tmp}\Firefox.msi"" -InstallDir ""{app}"" -PolicyPath ""{app}\_RustV\policies.json"""; Flags: waituntilterminated runhidden; StatusMsg: "Установка Firefox и применение профиля памяти..."
-Filename: "{app}\firefox.exe"; Description: "Запустить RustV Firefox"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\RustV.exe"; Description: "Запустить RustV Firefox"; Flags: postinstall nowait skipifsilent
 [Icons]
-Name: "{group}\RustV Firefox"; Filename: "{app}\firefox.exe"; WorkingDir: "{app}"; IconFilename: "{app}\firefox.exe"
+Name: "{group}\RustV Firefox"; Filename: "{app}\RustV.exe"; WorkingDir: "{app}"
 Name: "{group}\Удалить RustV Firefox"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\RustV Firefox"; Filename: "{app}\firefox.exe"; WorkingDir: "{app}"; IconFilename: "{app}\firefox.exe"; Tasks: desktopicon
+Name: "{autodesktop}\RustV Firefox"; Filename: "{app}\RustV.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [UninstallRun]
 Filename: "{app}\uninstall\helper.exe"; Parameters: "/S"; Flags: runhidden waituntilterminated skipifdoesntexist
 [UninstallDelete]

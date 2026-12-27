@@ -1,0 +1,12 @@
+[package]
+name = "rustv"
+version = "0.4.0"
+edition = "2021"
+description = "RustV native Windows process and memory-priority controller for Firefox"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
