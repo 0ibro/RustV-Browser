@@ -1,10 +1,10 @@
-# RustV Firefox 0.6.0
+# RustV Firefox 0.6.1
 
 RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox installer and original Gecko engine. It adds a native Rust launcher/process manager and a one-time profile export.
 
 ## One-time Firefox profile export
 
-On the first RustV launch, RustV copies the selected default profile from:
+On the first RustV launch, RustV copies the correctly selected default profile from:
 
 `%APPDATA%\\Mozilla\\Firefox\\profiles.ini`
 
