@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "RustV Memory Saver",
+  "version": "1.0.0",
+  "description": "Discards old inactive tabs to reduce memory use.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "options_page": "options.html"
+}
