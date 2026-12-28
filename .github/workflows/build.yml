@@ -15,11 +15,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: rustv-chromium-\${{ github.ref }}
+  group: rustv-chromium-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  CHROMIUM_REVISION: \${{ inputs.chromium_revision }}
+  CHROMIUM_REVISION: ${{ inputs.chromium_revision }}
 
 jobs:
   windows-installer:
@@ -34,7 +34,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Format, test and build Rust core
+      - name: Test and build Rust core
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -195,7 +195,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Browser-Setup
-          path: \${{ env.RUSTV_INSTALLER }}
+          path: ${{ env.RUSTV_INSTALLER }}
           if-no-files-found: error
           retention-days: 14
 
@@ -203,7 +203,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Browser-source
-          path: \${{ env.RUSTV_SOURCE_ZIP }}
+          path: ${{ env.RUSTV_SOURCE_ZIP }}
           if-no-files-found: error
           retention-days: 14
 
@@ -211,6 +211,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RustV-Browser-workflow-yml
-          path: \${{ env.RUSTV_WORKFLOW_YML }}
+          path: ${{ env.RUSTV_WORKFLOW_YML }}
           if-no-files-found: error
           retention-days: 14
