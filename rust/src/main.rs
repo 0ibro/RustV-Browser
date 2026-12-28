@@ -288,7 +288,8 @@ fn open_profile_manager() -> Result<Option<PathBuf>, String> {
     eframe::run_native("RustV Browser", options, Box::new(move |_cc| {
         Ok(Box::new(ProfileManagerApp::new(store, app_result)))
     })).map_err(|e| format!("Не удалось открыть окно RustV: {e}"))?;
-    Ok(result.lock().map_err(|_| "Не удалось получить выбранный профиль.")?.clone())
+    let selected = result.lock().map_err(|_| "Не удалось получить выбранный профиль.")?.clone();
+    Ok(selected)
 }
 
 fn wide_null(value: &str) -> Vec<u16> { value.encode_utf16().chain(std::iter::once(0)).collect() }
