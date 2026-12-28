@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "RustV Memory Saver",
+  "version": "1.1.0",
+  "description": "Rust/WebAssembly policy for safely discarding old inactive tabs.",
+  "minimum_chrome_version": "102",
+  "permissions": ["tabs", "storage", "alarms"],
+  "background": { "service_worker": "service_worker.js" },
+  "options_page": "options.html",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

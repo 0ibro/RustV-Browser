@@ -1,63 +1,48 @@
-# RustV Firefox 0.8.0
+# RustV Browser 0.10.0
 
-RustV Firefox is a Windows x64 package based on Mozilla's signed Firefox installer and original Gecko engine. It adds a native Rust launcher/process manager and a profile manager.
+RustV Browser is a Windows x64 browser package powered by the open-source Chromium browser engine. The native launcher, profile manager and tab-discard policy are written in Rust.
 
-## Profile manager
+## Architecture
 
-After installation, the RustV profile manager opens. It also opens every time RustV starts.
+- **Chromium** is the upstream Chromium Win_x64 browser build downloaded by GitHub Actions. Its rendering engine, JavaScript engine and built-in browser UI remain upstream Chromium (primarily C++).
+- **RustV Core** (`rust/src/main.rs`) is the native Windows application. It opens the profile manager, launches Chromium with a separate user-data directory, tracks only the Chromium process tree started by RustV, and lowers CPU scheduling and Windows memory priority when RustV is in the background.
+- **RustV Profile Manager** is a native Rust/egui window. Creating, renaming, deleting, saving and selecting profiles no longer require PowerShell.
+- **Rust Memory Policy** (`rust/memory_policy`) is a Rust library compiled to WebAssembly. It makes the eligibility decision for discarding inactive tabs.
+- **Memory Saver extension** is a small JavaScript adapter because Chromium exposes tab metadata and the `tabs.discard()` operation through its extension API. The policy itself runs in Rust/WASM.
+- **Installer** (`installer/RustV-Chromium.iss`) creates the Windows installer and the normal Windows uninstall entry.
 
-- The installer lets you choose whether to import an original Mozilla Firefox profile.
-- If no original Firefox profile is found, RustV creates a clean profile automatically.
-- Creates additional RustV profiles by copying a selected original Firefox profile or as clean profiles.
-- Adds a toolbar button named «Прозрачность» inside Firefox. Its 30–100% slider affects webpage content only; the title bar, navigation controls and tabs stay opaque.
-- Lets you name each copy and keep multiple independent copies.
-- Lets you select which RustV profile to launch.
-- Remembers the last selected RustV profile.
-- Imports the previous single RustV default profile into the manager without overwriting it.
+RustV does not claim that Chromium's C++ engine has been rewritten in Rust. Rust owns the native launcher, profile manager, process supervision and memory-saver decision logic.
 
-Every RustV copy is stored in %APPDATA%\RustV\Firefox\Profiles. Copies include website cookies and sessions, local storage, IndexedDB, saved passwords, bookmarks, history, extensions and browser settings. The original Firefox profile is never modified.
+## Profiles and removal
 
-The standard Firefox installation is optional as an import source; RustV includes its own official Mozilla Firefox runtime. For a consistent copy, close all Firefox windows before creating a new profile copy. This is required only while copying; already-created RustV profiles can run while original Firefox is open. The manager does not delete original Firefox profiles or existing RustV copies.
+Profiles are stored under `%APPDATA%\RustV\Chromium\Profiles`. The Rust profile manager can create, rename and delete profiles. Deleting a profile removes that profile's local browser data. The last remaining profile cannot be deleted.
 
-Profile copies are independent, not live-synchronized. Changes in original Firefox do not automatically transfer to RustV copies, and changes in RustV do not transfer back.
+The installer registers RustV Browser with Windows so it can be removed from **Installed apps**. Uninstalling removes application files but intentionally preserves personal profiles under AppData. This prevents an application uninstall from silently deleting browsing data.
 
-## In-browser transparency\n\nThe «Прозрачность» button is added beside the address bar. Its slider changes the opacity of webpage surfaces across open tabs from 30% to 100%, and the value is saved in Firefox preferences. Browser chrome (window title, back/forward/reload buttons, address bar and tab strip) is not faded. The Rust launcher no longer applies uniform alpha to the whole Firefox window, so it does not dim the toolbar. The implementation uses Firefox AutoConfig and Gecko's transparent-browser support.\n\n## CPU and YouTube codec profile
+## Performance and memory
 
-The installer disables AV1 and VP9 and leaves Firefox's normal hardware-video-decoding decision enabled. On older Windows laptops without AV1/VP9 hardware decoding, YouTube can fall back to H.264 (avc1), which is widely supported by hardware decoders. Check YouTube Stats for nerds: the video codec should begin with avc1.
+RustV supervises only the Chromium process tree it launched, rather than searching for and opening every `chrome.exe` process on the computer. Process priority is changed only when the browser switches between foreground and background. The supervisor uses a 1.4-second polling interval to limit unnecessary wake-ups.
 
-Trade-off: YouTube commonly limits H.264 playback to 1080p. 1440p/4K streams may no longer be offered. Do not force hardware decoding; Firefox and the installed GPU driver decide whether DXVA decoding is supported. This codec change can lower CPU usage on older hardware, but it is not guaranteed if the system's H.264 hardware decoder/driver is unavailable.
+When RustV is in the background, Chromium processes receive below-normal CPU scheduling priority and very-low Windows memory priority. When RustV returns to the foreground, normal priority is restored. Windows may reclaim lower-priority memory under pressure; this is not a guarantee of an immediate RAM reduction.
 
-## Native Rust component
+Rust Memory Policy is compiled to `memory_policy.wasm`. It protects active, pinned, audible, already-discarded and browser-internal tabs. The extension checks tabs once per minute and asks Chromium to discard only those approved by the Rust policy. By default, tabs inactive for 10 minutes are eligible. The options page supports 5, 10, 15, 30 and 60 minutes.
 
-rust/src/main.rs implements RustV Core:
-- opens the profile manager without opening a console window;
-- validates the selected RustV profile before starting Firefox;
-- starts Firefox with the selected profile using -profile;
-- detects RustV Firefox processes by executable path;
-- lowers CPU scheduling and memory priority while RustV is in the background, and restores normal priorities while active;
-- follows newly created Firefox child processes.
+Discarding a tab reloads it when opened again. Unsaved form state may be lost, so choose a longer interval for pages with long-running forms. No fixed RAM reduction is promised. Memory use depends on the sites, extensions, video playback, GPU drivers, isolation settings and workload; meaningful claims require equal-condition benchmarks against Chrome.
 
-The in-browser transparency control is loaded through Firefox AutoConfig and changes the Gecko browser element opacity, leaving the toolbar untouched.\n\nThe process manager is separate from Gecko; Firefox's core engine and Mozilla binaries are still original. This is not a claim that Gecko has been rewritten in Rust.
-
-## Low-memory profile
-
-The installer applies these editable preferences:
-- dom.ipc.processCount = 2
-- dom.ipc.processPrelaunch.fission.number = 1
-- browser.tabs.unloadOnLowMemory = true
-- network.prefetch-next = false
-- network.dns.disablePrefetch = true
-- media.av1.enabled = false
-- media.mediasource.vp9.enabled = false
-
-The process-count limit can increase contention with multiple busy tabs. The low-memory tab setting may unload inactive tabs under memory pressure. These values remain user-editable.
-
-## About the 600 MB target
-
-600 MB is a target, not a measured result or a guarantee. Actual memory use depends on Firefox version, profile, extensions, video resolution/codec, GPU decoding, number of tabs, and Windows memory pressure. Codec selection is aimed mainly at reducing CPU decoding load; it does not automatically subtract 200 MB of RAM. Compare the same YouTube video, resolution, tabs, and profile using Task Manager and YouTube Stats for nerds.
+The release build uses optimization level 3, link-time optimization, one codegen unit and symbol stripping. No security features or site-isolation protections are disabled for performance.
 
 ## Build
 
-GitHub Actions validates the policies, runs Rust unit tests, builds RustV Core for Windows x64 MSVC, downloads and verifies the official Mozilla Firefox MSI signature, builds the Setup EXE, and publishes the Setup EXE, Rust Core EXE, source ZIP, standalone workflow YAML and checksum separately.
+GitHub Actions tests and builds the Windows Rust application, tests and compiles the Rust memory policy for `wasm32-unknown-unknown`, downloads an official Chromium Win_x64 snapshot, validates the extension, creates the Inno Setup installer, and uploads the installer, source ZIP and standalone workflow YAML as separate artifacts.
 
-Mozilla's original binaries, Gecko engine, updater and trademarks remain Mozilla's. RustV does not claim Mozilla endorsement.
+## Chromium snapshot note
+
+The upstream Chromium project describes continuous snapshots as best-effort builds rather than stable release packages. A snapshot can occasionally be missing or contain regressions. For regular use, pin a tested Chromium revision in the workflow rather than automatically following the newest snapshot.
+
+## Privacy and data
+
+RustV profiles are separate from installed Chrome, Edge and Firefox profiles. RustV does not upload profile contents. The Chromium build is downloaded by GitHub Actions from Google's public Chromium snapshot storage.
+
+## Licensing
+
+RustV source files are maintained in this repository. Chromium is distributed under its own open-source licenses; see the Chromium package's license and third-party notices.

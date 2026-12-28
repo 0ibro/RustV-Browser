@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RustV Memory Saver</title>
+  <style>
+    :root { color-scheme: light dark; font-family: "Segoe UI", Arial, sans-serif; }
+    body { margin: 0; padding: 32px; max-width: 620px; }
+    h1 { margin: 0 0 8px; font-size: 25px; }
+    p { color: GrayText; line-height: 1.5; }
+    .panel { margin-top: 22px; padding: 20px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 14px; }
+    label { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
+    select { padding: 8px 12px; border-radius: 8px; font: inherit; }
+    .hint { font-size: 13px; }
+    #status { min-height: 20px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>RustV Memory Saver</h1>
+  <p>Автоматически выгружает давно неактивные вкладки, чтобы освободить память. При возвращении вкладка загрузится заново.</p>
+  <section class="panel">
+    <label><input id="enabled" type="checkbox"> Включить экономию памяти</label>
+    <label>
+      Выгружать вкладки после
+      <select id="inactiveMinutes">
+        <option value="5">5 минут</option>
+        <option value="10">10 минут</option>
+        <option value="15">15 минут</option>
+        <option value="30">30 минут</option>
+        <option value="60">1 часа</option>
+      </select>
+    </label>
+    <p class="hint">Активные, закреплённые вкладки и вкладки со звуком не выгружаются. Незаконченные формы в выгружаемой вкладке могут потерять введённые данные.</p>
+    <div id="status" role="status"></div>
+  </section>
+  <script src="options.js"></script>
+</body>
+</html>
