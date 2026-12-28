@@ -176,7 +176,7 @@ jobs:
 
           Push-Location $stage
           try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.9.0" "RustV-Chromium.iss"
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.10.0" "RustV-Chromium.iss"
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
           } finally {
             Pop-Location
