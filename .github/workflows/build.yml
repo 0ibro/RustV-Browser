@@ -3,6 +3,8 @@ name: RustV Browser — Chromium + Rust
 on:
   push:
     branches: [main, feature/chromium-engine]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       chromium_revision:
@@ -53,7 +55,170 @@ jobs:
           $base = "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64"
           $requested = [string]$env:CHROMIUM_REVISION
           # The Actions expression can arrive as a lone backslash for an unset push input.
-          $requested = $requested.Trim().Trim('\')
+          $requested = $requested.Trim() -replace '^\\+
+          if ([string]::IsNullOrWhiteSpace($requested)) {
+            $requested = (Invoke-WebRequest -Uri "$base/LAST_CHANGE" -UseBasicParsing).Content.Trim()
+          }
+          if ($requested -notmatch '^\d+$') { throw "Invalid Chromium revision: $requested" }
+
+          $startingRevision = [Int64]$requested
+          $downloadUrl = $null
+          $revision = $startingRevision
+          for ($attempt = 0; $attempt -lt 15; $attempt++) {
+            $candidate = $startingRevision - $attempt
+            $candidateUrl = "$base/$candidate/chrome-win.zip"
+            try {
+              Invoke-WebRequest -Uri $candidateUrl -Method Head -UseBasicParsing -TimeoutSec 30 | Out-Null
+              $downloadUrl = $candidateUrl
+              $revision = $candidate
+              break
+            } catch {
+              Write-Host "Snapshot $candidate is not available; trying the previous revision."
+            }
+          }
+          if (-not $downloadUrl) { throw "No available Chromium snapshot found near revision $requested." }
+
+          $downloadDir = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Download"
+          $archive = Join-Path $downloadDir "chrome-win.zip"
+          $browserDir = Join-Path $downloadDir "Chromium"
+          New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
+          Write-Host "Downloading Chromium revision $revision from $downloadUrl"
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive -UseBasicParsing
+          if ((Get-Item $archive).Length -lt 50000000) { throw "Chromium archive is unexpectedly small." }
+          Expand-Archive -LiteralPath $archive -DestinationPath $downloadDir -Force
+
+          $snapshotDir = Join-Path $downloadDir "chrome-win"
+          if (-not (Test-Path (Join-Path $snapshotDir "chrome.exe"))) { throw "chrome.exe is missing from the Chromium archive." }
+          if (-not (Test-Path (Join-Path $snapshotDir "chrome.dll"))) { throw "chrome.dll is missing from the Chromium archive." }
+          Move-Item -LiteralPath $snapshotDir -Destination $browserDir
+          $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $browserDir "chrome.exe")).ProductVersion
+          if ([string]::IsNullOrWhiteSpace($version)) { $version = "revision-$revision" }
+          $archiveHash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash
+
+          $metadataDir = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Metadata"
+          New-Item -ItemType Directory -Path $metadataDir -Force | Out-Null
+          @(
+            "Engine: Chromium open-source snapshot"
+            "Revision: $revision"
+            "Version: $version"
+            "Archive SHA256: $archiveHash"
+            "Download: $downloadUrl"
+          ) | Set-Content -Path (Join-Path $metadataDir "Chromium-Build.txt") -Encoding utf8
+          "CHROMIUM_BROWSER_DIR=$browserDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CHROMIUM_METADATA_DIR=$metadataDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Prepared Chromium $version (revision $revision), SHA256 $archiveHash"
+
+      - name: Validate extension and profile manager
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-Content "extension/manifest.json" -Raw | ConvertFrom-Json | Out-Null
+          node --check "extension/service_worker.js"
+          if ($LASTEXITCODE -ne 0) { throw "Memory Saver service worker syntax check failed." }
+          node --check "extension/options.js"
+          if ($LASTEXITCODE -ne 0) { throw "Memory Saver options syntax check failed." }
+          $manager = (Resolve-Path "scripts/ProfileManager.ps1").Path
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile($manager, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            throw "ProfileManager.ps1 contains PowerShell syntax errors."
+          }
+          Write-Host "Extension JSON/JavaScript and PowerShell syntax validated."
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $programFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
+          $candidates = @(
+            (Join-Path $programFilesX86 "Inno Setup 7\ISCC.exe"),
+            (Join-Path $programFilesX86 "Inno Setup 6\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
+            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe was not found." }
+          "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Assemble RustV Browser installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Stage"
+          $payload = Join-Path $stage "payload"
+          $chromiumPayload = Join-Path $payload "chromium"
+          $scriptsPayload = Join-Path $stage "scripts"
+          $extensionPayload = Join-Path $stage "extension"
+          New-Item -ItemType Directory -Path $chromiumPayload, $scriptsPayload, $extensionPayload, (Join-Path $stage "output") -Force | Out-Null
+
+          Copy-Item $env:RUSTV_CORE_EXE (Join-Path $payload "RustV.exe") -Force
+          Get-ChildItem -LiteralPath $env:CHROMIUM_BROWSER_DIR -Force | Copy-Item -Destination $chromiumPayload -Recurse -Force
+          Copy-Item "scripts/ProfileManager.ps1" (Join-Path $scriptsPayload "ProfileManager.ps1") -Force
+          Get-ChildItem -LiteralPath "extension" -Force | Copy-Item -Destination $extensionPayload -Recurse -Force
+          Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
+          Copy-Item (Join-Path $env:CHROMIUM_METADATA_DIR "Chromium-Build.txt") (Join-Path $stage "Chromium-Build.txt") -Force
+          Copy-Item "installer/RustV-Chromium.iss" (Join-Path $stage "RustV-Chromium.iss") -Force
+
+          $profileScript = Join-Path $scriptsPayload "ProfileManager.ps1"
+          $scriptText = [System.IO.File]::ReadAllText($profileScript, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+          [System.IO.File]::WriteAllText($profileScript, $scriptText, [System.Text.UTF8Encoding]::new($true))
+
+          Push-Location $stage
+          try {
+            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.9.0" "RustV-Chromium.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
+          } finally {
+            Pop-Location
+          }
+
+          $setup = Join-Path $stage "output/RustV-Browser-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "RustV-Browser-Setup.exe was not created." }
+          if ((Get-Item $setup).Length -lt 100000000) { throw "Installer is unexpectedly small; Chromium may not have been packaged." }
+          "RUSTV_INSTALLER=$setup" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Installer created: $((Get-Item $setup).Length) bytes."
+
+      - name: Package source ZIP and standalone workflow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sourceRoot = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Source"
+          New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
+          Copy-Item "README.md", "VERSION", "installer/RustV-Chromium.iss", "scripts/ProfileManager.ps1", "rust", "extension" -Destination $sourceRoot -Recurse -Force
+          $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-source.zip"
+          Compress-Archive -Path (Join-Path $sourceRoot "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
+          $workflowCopy = Join-Path $env:RUNNER_TEMP "RustV-Browser.yml"
+          Copy-Item ".github/workflows/build.yml" $workflowCopy -Force
+          "RUSTV_SOURCE_ZIP=$sourceZip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RUSTV_WORKFLOW_YML=$workflowCopy" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-Setup
+          path: ${{ env.RUSTV_INSTALLER }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Rust source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-source
+          path: ${{ env.RUSTV_SOURCE_ZIP }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standalone workflow YAML
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustV-Browser-workflow-yml
+          path: ${{ env.RUSTV_WORKFLOW_YML }}
+          if-no-files-found: error
+          retention-days: 14
+, ''
           if ([string]::IsNullOrWhiteSpace($requested)) {
             $requested = (Invoke-WebRequest -Uri "$base/LAST_CHANGE" -UseBasicParsing).Content.Trim()
           }
