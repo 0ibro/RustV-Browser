@@ -130,7 +130,7 @@ fn chromium_process_ids(expected_exe: &Path) -> Vec<u32> {
 fn open_profile_manager(install_dir: &Path) -> Result<Option<PathBuf>, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = install_dir.join("_RustV").join("ChromiumProfileManager.ps1");
+    let script = install_dir.join("_RustV").join("ProfileManager.ps1");
     if !script.is_file() {
         return Err(format!("Не найден менеджер профилей RustV:\n{}", script.display()));
     }
