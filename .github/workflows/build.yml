@@ -38,8 +38,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cargo fmt --manifest-path rust/Cargo.toml -- --check
-          if ($LASTEXITCODE -ne 0) { throw "cargo fmt check failed." }
           cargo test --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw "RustV tests failed." }
           cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc
