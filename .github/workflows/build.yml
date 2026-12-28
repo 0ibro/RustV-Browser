@@ -51,7 +51,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $base = "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64"
-          $requested = $env:CHROMIUM_REVISION
+          $requested = [string]$env:CHROMIUM_REVISION
+          # The Actions expression can arrive as a lone backslash for an unset push input.
+          $requested = $requested.Trim().Trim('\')
           if ([string]::IsNullOrWhiteSpace($requested)) {
             $requested = (Invoke-WebRequest -Uri "$base/LAST_CHANGE" -UseBasicParsing).Content.Trim()
           }
