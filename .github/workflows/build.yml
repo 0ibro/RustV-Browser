@@ -55,7 +55,8 @@ jobs:
           $base = "https://storage.googleapis.com/chromium-browser-snapshots/Win_x64"
           $requested = [string]$env:CHROMIUM_REVISION
           # The Actions expression can arrive as a lone backslash for an unset push input.
-          $requested = $requested.Trim() -replace '^\\+
+          $requested = $requested.Trim()
+          if ($requested -eq [string][char]92) { $requested = "" }
           if ([string]::IsNullOrWhiteSpace($requested)) {
             $requested = (Invoke-WebRequest -Uri "$base/LAST_CHANGE" -UseBasicParsing).Content.Trim()
           }
