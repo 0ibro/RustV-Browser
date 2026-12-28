@@ -245,8 +245,7 @@ fn run() -> Result<(), String> {
     let mut command = Command::new(&chromium_exe);
     command.arg(format!("--user-data-dir={}", selected_profile.display()))
         .arg("--no-first-run")
-        .arg("--no-default-browser-check")
-        .arg("--disable-background-networking");
+        .arg("--no-default-browser-check");
     if memory_saver.join("manifest.json").is_file() {
         command.arg(format!("--load-extension={}", memory_saver.display()));
     }
