@@ -25,7 +25,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc, wasm32-unknown-unknown
 
       - name: Test and build Rust core
         shell: pwsh
@@ -38,6 +38,19 @@ jobs:
           $rustExe = "rust/target/x86_64-pc-windows-msvc/release/rustv.exe"
           if (-not (Test-Path $rustExe)) { throw "RustV.exe was not produced." }
           "RUSTV_CORE_EXE=$((Resolve-Path $rustExe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Test and compile Rust memory policy to WebAssembly
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo test --manifest-path rust/memory_policy/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Rust memory policy tests failed." }
+          cargo build --release --target wasm32-unknown-unknown --manifest-path rust/memory_policy/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Rust memory policy WebAssembly build failed." }
+          $wasm = "rust/memory_policy/target/wasm32-unknown-unknown/release/rustv_memory_policy.wasm"
+          if (-not (Test-Path $wasm)) { throw "Rust memory policy WebAssembly file was not produced." }
+          Copy-Item $wasm "extension/memory_policy.wasm" -Force
+          Write-Host "Rust memory policy compiled and added to the extension."
 
       - name: Download official Chromium Win_x64 snapshot
         shell: pwsh
@@ -108,7 +121,7 @@ jobs:
           "CHROMIUM_METADATA_DIR=$metadataDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Prepared Chromium $version (revision $revision), SHA256 $archiveHash."
 
-      - name: Validate extension and profile manager
+      - name: Validate Memory Saver extension
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -117,16 +130,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Memory Saver service worker syntax check failed." }
           node --check "extension/options.js"
           if ($LASTEXITCODE -ne 0) { throw "Memory Saver options syntax check failed." }
-
-          $manager = (Resolve-Path "scripts/ProfileManager.ps1").Path
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile($manager, [ref]$tokens, [ref]$errors) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
-            throw "ProfileManager.ps1 contains PowerShell syntax errors."
+          if (-not (Test-Path "extension/memory_policy.wasm")) {
+            throw "Compiled Rust memory policy is missing."
           }
-          Write-Host "Extension and profile manager validation passed."
+          if ((Get-Item "extension/memory_policy.wasm").Length -lt 100) {
+            throw "Compiled Rust memory policy is unexpectedly small."
+          }
+          Write-Host "JavaScript adapter and Rust/WASM policy validation passed."
 
       - name: Install Inno Setup
         shell: pwsh
@@ -153,14 +163,12 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Stage"
           $payload = Join-Path $stage "payload"
           $chromiumPayload = Join-Path $payload "chromium"
-          $scriptsPayload = Join-Path $stage "scripts"
           $extensionPayload = Join-Path $stage "extension"
           $outputPayload = Join-Path $stage "output"
-          New-Item -ItemType Directory -Path $chromiumPayload, $scriptsPayload, $extensionPayload, $outputPayload -Force | Out-Null
+          New-Item -ItemType Directory -Path $chromiumPayload, $extensionPayload, $outputPayload -Force | Out-Null
 
           Copy-Item $env:RUSTV_CORE_EXE (Join-Path $payload "RustV.exe") -Force
           Get-ChildItem -LiteralPath $env:CHROMIUM_BROWSER_DIR -Force | Copy-Item -Destination $chromiumPayload -Recurse -Force
-          Copy-Item "scripts/ProfileManager.ps1" (Join-Path $scriptsPayload "ProfileManager.ps1") -Force
           Get-ChildItem -LiteralPath "extension" -Force | Copy-Item -Destination $extensionPayload -Recurse -Force
           Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
           Copy-Item (Join-Path $env:CHROMIUM_METADATA_DIR "Chromium-Build.txt") (Join-Path $stage "Chromium-Build.txt") -Force
@@ -191,13 +199,21 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $sourceRoot = Join-Path $env:RUNNER_TEMP "RustV-Chromium-Source"
-          New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
-          New-Item -ItemType Directory -Path (Join-Path $sourceRoot "rust"), (Join-Path $sourceRoot "scripts"), (Join-Path $sourceRoot "extension"), (Join-Path $sourceRoot "installer") -Force | Out-Null
+          $sourceRust = Join-Path $sourceRoot "rust"
+          $sourceCore = Join-Path $sourceRust "src"
+          $sourcePolicy = Join-Path $sourceRust "memory_policy"
+          $sourcePolicySrc = Join-Path $sourcePolicy "src"
+          $sourceExtension = Join-Path $sourceRoot "extension"
+          $sourceInstaller = Join-Path $sourceRoot "installer"
+          New-Item -ItemType Directory -Path $sourceCore, $sourcePolicySrc, $sourceExtension, $sourceInstaller -Force | Out-Null
+
           Copy-Item "README.md", "VERSION" -Destination $sourceRoot -Force
-          Copy-Item "rust/*" -Destination (Join-Path $sourceRoot "rust") -Recurse -Force
-          Copy-Item "scripts/ProfileManager.ps1" -Destination (Join-Path $sourceRoot "scripts") -Force
-          Copy-Item "extension/*" -Destination (Join-Path $sourceRoot "extension") -Recurse -Force
-          Copy-Item "installer/RustV-Chromium.iss" -Destination (Join-Path $sourceRoot "installer") -Force
+          Copy-Item "rust/Cargo.toml" -Destination $sourceRust -Force
+          Copy-Item "rust/src/*" -Destination $sourceCore -Recurse -Force
+          Copy-Item "rust/memory_policy/Cargo.toml" -Destination $sourcePolicy -Force
+          Copy-Item "rust/memory_policy/src/*" -Destination $sourcePolicySrc -Recurse -Force
+          Copy-Item "extension/*" -Destination $sourceExtension -Recurse -Force
+          Copy-Item "installer/RustV-Chromium.iss" -Destination $sourceInstaller -Force
 
           $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Browser-source.zip"
           Compress-Archive -Path (Join-Path $sourceRoot "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force

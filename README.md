@@ -1,43 +1,48 @@
-# RustV Browser 0.9.0
+# RustV Browser 0.10.0
 
-RustV Browser is a Windows x64 browser package powered by the open-source Chromium browser engine. Its native launcher and process supervisor are written in Rust.
+RustV Browser is a Windows x64 browser package powered by the open-source Chromium browser engine. The native launcher, profile manager and tab-discard policy are written in Rust.
 
 ## Architecture
 
-- Chromium contains the upstream Chromium Win_x64 browser build downloaded by GitHub Actions from the public Chromium snapshot archive.
-- rust/src/main.rs is RustV Core. It opens the profile manager, starts Chromium with an isolated user-data directory, tracks Chromium processes by executable path, and lowers CPU scheduling and Windows memory priority while the browser is in the background.
-- scripts/ProfileManager.ps1 is a small Windows profile manager. It creates, renames and removes independent browser profiles.
-- extension contains RustV Memory Saver, a Manifest V3 extension that discards old background tabs.
-- installer/RustV-Chromium.iss creates the Windows installer.
+- **Chromium** is the upstream Chromium Win_x64 browser build downloaded by GitHub Actions. Its rendering engine, JavaScript engine and built-in browser UI remain upstream Chromium (primarily C++).
+- **RustV Core** (`rust/src/main.rs`) is the native Windows application. It opens the profile manager, launches Chromium with a separate user-data directory, tracks only the Chromium process tree started by RustV, and lowers CPU scheduling and Windows memory priority when RustV is in the background.
+- **RustV Profile Manager** is a native Rust/egui window. Creating, renaming, deleting, saving and selecting profiles no longer require PowerShell.
+- **Rust Memory Policy** (`rust/memory_policy`) is a Rust library compiled to WebAssembly. It makes the eligibility decision for discarding inactive tabs.
+- **Memory Saver extension** is a small JavaScript adapter because Chromium exposes tab metadata and the `tabs.discard()` operation through its extension API. The policy itself runs in Rust/WASM.
+- **Installer** (`installer/RustV-Chromium.iss`) creates the Windows installer and the normal Windows uninstall entry.
 
-Chromium itself is the upstream C++ browser engine and application. RustV does not claim that Chromium has been rewritten in Rust. Rust is used for the native launcher and process management.
+RustV does not claim that Chromium's C++ engine has been rewritten in Rust. Rust owns the native launcher, profile manager, process supervision and memory-saver decision logic.
 
-## Memory management
+## Profiles and removal
 
-RustV Memory Saver checks tabs once per minute. By default, it discards tabs that have been inactive for 10 minutes. The threshold can be changed to 5, 10, 15, 30 or 60 minutes from the extension options page.
+Profiles are stored under `%APPDATA%\RustV\Chromium\Profiles`. The Rust profile manager can create, rename and delete profiles. Deleting a profile removes that profile's local browser data. The last remaining profile cannot be deleted.
 
-It does not discard the active tab, pinned tabs, tabs playing audio, already-discarded tabs, or browser-internal pages. A discarded tab is reloaded when opened again. Unsaved form state may be lost, so use a longer threshold for pages with long-running forms.
+The installer registers RustV Browser with Windows so it can be removed from **Installed apps**. Uninstalling removes application files but intentionally preserves personal profiles under AppData. This prevents an application uninstall from silently deleting browsing data.
 
-RustV also lowers the scheduling priority and Windows memory priority of Chromium processes while the browser has no foreground window. This tells Windows which process memory is less important under memory pressure; it does not forcibly free RAM while the system has plenty available.
+## Performance and memory
 
-No fixed RAM reduction is promised. Page content, extensions, video playback, GPU drivers, site isolation and the number of active tabs determine actual memory use. The project must be benchmarked against Chrome with the same sites, tabs, profile state and video settings before claiming a percentage improvement.
+RustV supervises only the Chromium process tree it launched, rather than searching for and opening every `chrome.exe` process on the computer. Process priority is changed only when the browser switches between foreground and background. The supervisor uses a 1.4-second polling interval to limit unnecessary wake-ups.
+
+When RustV is in the background, Chromium processes receive below-normal CPU scheduling priority and very-low Windows memory priority. When RustV returns to the foreground, normal priority is restored. Windows may reclaim lower-priority memory under pressure; this is not a guarantee of an immediate RAM reduction.
+
+Rust Memory Policy is compiled to `memory_policy.wasm`. It protects active, pinned, audible, already-discarded and browser-internal tabs. The extension checks tabs once per minute and asks Chromium to discard only those approved by the Rust policy. By default, tabs inactive for 10 minutes are eligible. The options page supports 5, 10, 15, 30 and 60 minutes.
+
+Discarding a tab reloads it when opened again. Unsaved form state may be lost, so choose a longer interval for pages with long-running forms. No fixed RAM reduction is promised. Memory use depends on the sites, extensions, video playback, GPU drivers, isolation settings and workload; meaningful claims require equal-condition benchmarks against Chrome.
+
+The release build uses optimization level 3, link-time optimization, one codegen unit and symbol stripping. No security features or site-isolation protections are disabled for performance.
 
 ## Build
 
-GitHub Actions builds RustV Core for x86_64-pc-windows-msvc, downloads an official Chromium Win_x64 snapshot, validates the RustV extension and PowerShell profile manager, creates the Inno Setup installer, and uploads the installer, source ZIP and workflow YAML as separate artifacts.
-
-Run Actions manually and optionally provide a Chromium snapshot revision. Leave the revision blank to use the latest revision from the upstream LAST_CHANGE file.
+GitHub Actions tests and builds the Windows Rust application, tests and compiles the Rust memory policy for `wasm32-unknown-unknown`, downloads an official Chromium Win_x64 snapshot, validates the extension, creates the Inno Setup installer, and uploads the installer, source ZIP and standalone workflow YAML as separate artifacts.
 
 ## Chromium snapshot note
 
-The upstream Chromium project describes continuous snapshots as best-effort builds rather than stable daily-release packages. A snapshot can occasionally be missing or contain regressions. For a regular-use release, pin a tested revision in the workflow input instead of automatically following the newest snapshot.
+The upstream Chromium project describes continuous snapshots as best-effort builds rather than stable release packages. A snapshot can occasionally be missing or contain regressions. For regular use, pin a tested Chromium revision in the workflow rather than automatically following the newest snapshot.
 
-## Data and privacy
+## Privacy and data
 
-Profiles are stored under %APPDATA%\RustV\Chromium\Profiles. They remain separate from the user's installed Chrome, Edge and Firefox profiles. Uninstalling RustV removes program files but intentionally leaves profile data in AppData.
+RustV profiles are separate from installed Chrome, Edge and Firefox profiles. RustV does not upload profile contents. The Chromium build is downloaded by GitHub Actions from Google's public Chromium snapshot storage.
 
-RustV does not upload profile contents. The Chromium build is downloaded by the GitHub Actions workflow from Google's public Chromium snapshot storage.
+## Licensing
 
-## License
-
-RustV source files are maintained in this repository. Chromium is distributed under its own open-source licenses; see the LICENSE file included in the Chromium package and the upstream Chromium project for third-party notices.
+RustV source files are maintained in this repository. Chromium is distributed under its own open-source licenses; see the Chromium package's license and third-party notices.
