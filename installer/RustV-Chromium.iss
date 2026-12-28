@@ -38,9 +38,10 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 [Files]
 Source: "payload\RustV.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\chromium\*"; DestDir: "{app}\Chromium"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "scripts\ChromiumProfileManager.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "scripts\ProfileManager.ps1"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 Source: "extension\*"; DestDir: "{app}\_RustV\MemorySaver"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "README.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
+Source: "Chromium-Build.txt"; DestDir: "{app}\_RustV"; Flags: ignoreversion
 [Icons]
 Name: "{group}\RustV Browser"; Filename: "{app}\RustV.exe"; WorkingDir: "{app}"
 Name: "{group}\Удалить RustV Browser"; Filename: "{uninstallexe}"
