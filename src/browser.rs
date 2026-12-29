@@ -921,6 +921,197 @@ impl Browser {
         );
     }
 
+    fn import_firefox_logins(&self) {
+        let mut file_buffer = vec![0u16; 32_768];
+        let filter: Vec<u16> = "Firefox logins (*.csv)\0*.csv\0CSV files (*.csv)\0*.csv\0All files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+        let dialog_title: Vec<u16> = "Импорт паролей Firefox".encode_utf16().chain(std::iter::once(0)).collect();
+
+        let mut dialog = OPENFILENAMEW::default();
+        dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        dialog.hwndOwner = self.hwnd;
+        dialog.lpstrFilter = PCWSTR(filter.as_ptr());
+        dialog.lpstrFile = PWSTR(file_buffer.as_mut_ptr());
+        dialog.nMaxFile = file_buffer.len() as u32;
+        dialog.lpstrTitle = PCWSTR(dialog_title.as_ptr());
+        dialog.Flags = OPEN_FILENAME_FLAGS(0x0000_0008 | 0x0000_0800 | 0x0000_1000 | 0x0008_0000);
+
+        if !unsafe { GetOpenFileNameW(&mut dialog).as_bool() } {
+            return;
+        }
+        let end = file_buffer.iter().position(|value| *value == 0).unwrap_or(file_buffer.len());
+        let selected_path = PathBuf::from(String::from_utf16_lossy(&file_buffer[..end]));
+
+        let file_size = match fs::metadata(&selected_path) {
+            Ok(metadata) => metadata.len(),
+            Err(error) => {
+                self.show_error(&format!("Не удалось открыть CSV Firefox:\n{error}"));
+                return;
+            }
+        };
+        if file_size == 0 || file_size > 10 * 1024 * 1024 {
+            self.show_error("CSV должен быть не пустым и не больше 10 МБ.");
+            return;
+        }
+
+        let mut csv_bytes = match fs::read(&selected_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.show_error(&format!("Не удалось прочитать CSV Firefox:\n{error}"));
+                return;
+            }
+        };
+        let imported_result = parse_firefox_login_csv(&csv_bytes);
+        csv_bytes.zeroize();
+
+        let mut imported = match imported_result {
+            Ok(entries) if !entries.is_empty() => entries,
+            Ok(_) => {
+                self.show_info("В CSV не найдено сохранённых паролей Firefox. Проверь, что файл экспортирован через about:logins.");
+                return;
+            }
+            Err(error) => {
+                self.show_error(&format!("Не удалось разобрать экспорт Firefox:\n{error}"));
+                return;
+            }
+        };
+
+        let mut stored = match load_saved_logins() {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.show_error(&format!("Существующая база паролей не открылась. Импорт отменён, чтобы не потерять данные:\n{error}"));
+                return;
+            }
+        };
+
+        let imported_count = imported.len();
+        for mut entry in imported.drain(..) {
+            if let Some(existing) = stored.iter_mut().find(|saved| {
+                saved.origin.eq_ignore_ascii_case(&entry.origin) && saved.username == entry.username
+            }) {
+                existing.password.zeroize();
+                existing.password = std::mem::take(&mut entry.password);
+            } else if stored.len() < 10_000 {
+                stored.push(entry);
+            }
+        }
+
+        if let Err(error) = save_login_database(&stored) {
+            self.show_error(&format!("Не удалось зашифровать и сохранить пароли:\n{error}"));
+            return;
+        }
+
+        self.show_info(&format!(
+            "Импорт завершён. Обработано записей: {imported_count}.\n\nПароли RustV хранятся в зашифрованной базе Windows для твоей учётной записи.\n\nВажно: CSV-экспорт Firefox остаётся обычным текстовым файлом с паролями. Удали его после проверки импорта."
+        ));
+    }
+
+    fn open_saved_passwords(&self) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        let current_url = match Url::parse(&tab.url) {
+            Ok(url) if url.scheme() == "https" || url.scheme() == "http" => url,
+            _ => {
+                self.show_info("Открой сайт, для которого сохранён пароль, затем выбери «Пароли».");
+                return;
+            }
+        };
+        let current_origin = current_url.origin().ascii_serialization();
+
+        let stored = match load_saved_logins() {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\n{error}"));
+                return;
+            }
+        };
+
+        let matches: Vec<LoginEntry> = stored
+            .into_iter()
+            .filter(|entry| entry.origin.eq_ignore_ascii_case(&current_origin))
+            .collect();
+        if matches.is_empty() {
+            self.show_info("Для этого сайта сохранённых паролей нет. Импортируй CSV из Firefox через главное меню.");
+            return;
+        }
+
+        let host = current_url.host_str().unwrap_or("этого сайта");
+        let rows = matches.iter().enumerate().map(|(index, entry)| {
+            let label = if entry.username.trim().is_empty() {
+                format!("Учётная запись {}", index + 1)
+            } else {
+                entry.username.clone()
+            };
+            (label, index.to_string())
+        }).collect();
+
+        LOGIN_POPUP_LOGINS.with(|value| *value.borrow_mut() = matches);
+        self.show_saved_pages_popup(&format!("Пароли · {host}"), rows, 2);
+    }
+
+    fn fill_saved_login(&self, login: LoginEntry) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        let current_url = match Url::parse(&tab.url) {
+            Ok(url) => url,
+            Err(_) => return,
+        };
+        let expected_origin = login.origin.clone();
+        if !current_url.origin().ascii_serialization().eq_ignore_ascii_case(&expected_origin) {
+            self.show_info("Страница изменилась. Выбери пароль ещё раз на нужном сайте.");
+            return;
+        }
+
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        let host_json = serde_json::to_string(&expected_origin).unwrap_or_else(|_| "\"invalid\"".to_string());
+        let username_json = serde_json::to_string(&login.username).unwrap_or_else(|_| "\"\"".to_string());
+        let password_json = serde_json::to_string(&login.password).unwrap_or_else(|_| "\"\"".to_string());
+
+        let script = format!(r#"(() => {{
+            const expectedOrigin = {host_json};
+            if (location.origin.toLowerCase() !== expectedOrigin.toLowerCase()) return "wrong-site";
+            const savedUser = {username_json};
+            const savedPassword = {password_json};
+            const setValue = (element, value) => {{
+                const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+                if (setter) setter.call(element, value); else element.value = value;
+                element.dispatchEvent(new Event("input", {{ bubbles: true }}));
+                element.dispatchEvent(new Event("change", {{ bubbles: true }}));
+            }};
+            const tryFill = () => {{
+                const passwordField = [...document.querySelectorAll('input[type="password"]')]
+                    .find(element => !element.disabled && element.offsetParent !== null);
+                if (!passwordField) return false;
+                const form = passwordField.form || document;
+                const usernameField = [...form.querySelectorAll(
+                    'input[autocomplete="username"],input[type="email"],input[name*="user" i],input[name*="email" i],input[type="text"]'
+                )].find(element => element !== passwordField && !element.disabled && element.offsetParent !== null);
+                if (usernameField && savedUser) setValue(usernameField, savedUser);
+                setValue(passwordField, savedPassword);
+                return true;
+            }};
+            if (tryFill()) return "filled";
+            if (document.documentElement) {{
+                const observer = new MutationObserver(() => {{
+                    if (tryFill()) observer.disconnect();
+                }});
+                observer.observe(document.documentElement, {{ childList: true, subtree: true }});
+                setTimeout(() => observer.disconnect(), 10000);
+                return "waiting-for-login-form";
+            }}
+            return "no-form";
+        }})()"#);
+
+        let handler = CreateCoreWebView2ExecuteScriptCompletedHandler::create(Box::new(
+            |_error, _result| Ok(()),
+        ));
+        if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(script), &handler) } {
+            self.show_error(&format!("Не удалось заполнить форму входа:\n{error}"));
+            return;
+        }
+        self.show_info("Данные для этого сайта подставляются в поля входа. Проверь их и нажми «Войти» самостоятельно — RustV не отправляет форму.");
+    }
+
     fn open_saved_pages(&mut self, file_name: &str, empty_message: &str) {
         let path = settings_path().with_file_name(file_name);
         let content = match fs::read_to_string(path) {
@@ -956,6 +1147,9 @@ impl Browser {
 
     fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>, action: i32) {
         if entries.is_empty() { return; }
+        if action != 2 {
+            LOGIN_POPUP_LOGINS.with(|value| value.borrow_mut().clear());
+        }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
         SAVED_PAGE_ACTION.with(|value| value.set(action));
         SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
@@ -1135,6 +1329,8 @@ impl Browser {
             MENU_APP_HISTORY => self.open_history(),
             MENU_APP_BOOKMARKS => self.open_bookmarks(),
             MENU_APP_BOOKMARK => self.toggle_bookmark(),
+            MENU_APP_PASSWORDS => self.open_saved_passwords(),
+            MENU_APP_IMPORT_FIREFOX => self.import_firefox_logins(),
             MENU_APP_SEARCH => {
                 let mut point = POINT::default();
                 unsafe {
