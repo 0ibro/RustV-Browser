@@ -78,9 +78,13 @@ button { color: inherit; }
 .weather-current { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
 .current-main { display: flex; align-items: center; gap: 15px; min-width: 0; }
 .weather-icon { width: 64px; height: 64px; display: grid; place-items: center; filter: drop-shadow(0 5px 12px rgba(0,0,0,.18)); }
-.weather-icon img { width: 62px; height: 62px; object-fit: contain; }
-.hour-icon img, .day-icon img { width: 26px; height: 26px; object-fit: contain; display: block; }
-.hour-icon, .day-icon { display: grid; place-items: center; min-height: 28px; }
+.weather-icon-wrap { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+.weather-icon-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.weather-icon-wrap .weather-fallback { display: none; font-size: 25px; line-height: 1; }
+.weather-icon-wrap.failed img { display: none; }
+.weather-icon-wrap.failed .weather-fallback { display: block; }
+.hour-icon img, .day-icon img { width: 30px; height: 30px; object-fit: contain; display: block; }
+.hour-icon, .day-icon { display: grid; place-items: center; min-height: 32px; }
 .temperature { font-size: 54px; line-height: 1; letter-spacing: -.065em; font-weight: 560; font-variant-numeric: tabular-nums; }
 .weather-description { color: #d0d0da; font-size: 13px; margin-top: 7px; }
 .weather-details { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-top: 16px; }
@@ -220,7 +224,7 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
       </div>
       <div class="weather-current">
         <div class="current-main">
-          <div class="weather-icon" id="weather-icon"><img src="https://www.gstatic.com/weather/conditions/v4/svg/partly_cloudy_night_light.svg" alt="Погода"></div>
+          <div class="weather-icon" id="weather-icon"><span class="weather-icon-wrap"><img src="https://cdn.jsdelivr.net/gh/mrdarrengriffin/google-weather-icons@main/sets/set-4/light/partly_cloudy_night.svg" alt="Погода"><span class="weather-fallback">🌙</span></span></div>
           <div>
             <div class="temperature" id="temperature">—°</div>
             <div class="weather-description" id="weather-description">Загружаем погоду…</div>
@@ -355,27 +359,32 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
     return Math.round(unit === "fahrenheit" ? c * 9 / 5 + 32 : c) + "°";
   }
   function weatherInfo(code, isDay) {
-    if (code === 0) return [isDay ? "clear_day" : "clear_night", "Ясно"];
-    if (code === 1) return [isDay ? "mostly_clear_day" : "mostly_clear_night", "Преимущественно ясно"];
-    if (code === 2) return [isDay ? "partly_cloudy_day" : "partly_cloudy_night", "Переменная облачность"];
-    if (code === 3) return ["cloudy", "Пасмурно"];
-    if (code === 45 || code === 48) return ["fog", "Туман"];
-    if ([51, 53, 55, 56, 57].includes(code)) return ["drizzle", "Морось"];
-    if ([61, 63, 66, 67].includes(code)) return ["showers_rain", "Дождь"];
-    if (code === 65 || code === 82) return ["heavy_rain", "Сильный дождь"];
-    if ([71, 73, 75, 77].includes(code)) return ["snow", "Снег"];
-    if ([80, 81].includes(code)) return ["showers_rain", "Ливень"];
-    if ([85, 86].includes(code)) return ["snow_showers", "Снегопад"];
-    if ([95, 96, 99].includes(code)) return ["isolated_scattered_thunderstorms", "Гроза"];
-    return ["partly_cloudy_day", "Погодные условия"];
+    if (code === 0) return [isDay ? "clear_day.svg" : "clear_night.svg", "Ясно", isDay ? "☀️" : "🌙"];
+    if (code === 1) return [isDay ? "mostly_clear_day.svg" : "mostly_clear_night.svg", "Преимущественно ясно", isDay ? "🌤️" : "🌙"];
+    if (code === 2) return [isDay ? "partly_cloudy_day.svg" : "partly_cloudy_night.svg", "Переменная облачность", isDay ? "⛅" : "☁️"];
+    if (code === 3) return ["cloudy.svg", "Пасмурно", "☁️"];
+    if (code === 45 || code === 48) return ["haze_fog_dust_smoke.svg", "Туман", "🌫️"];
+    if ([51, 53, 55].includes(code)) return ["drizzle.svg", "Морось", "🌦️"];
+    if ([56, 57, 66, 67].includes(code)) return ["sleet_hail.svg", "Ледяная морось", "🌨️"];
+    if ([61, 63].includes(code)) return ["showers_rain.svg", "Дождь", "🌧️"];
+    if (code === 65 || code === 82) return ["heavy_rain.svg", "Сильный дождь", "🌧️"];
+    if ([71, 73, 75].includes(code)) return ["showers_snow.svg", "Снег", "🌨️"];
+    if (code === 77) return ["flurries.svg", "Снежная крупа", "🌨️"];
+    if ([80, 81].includes(code)) return [isDay ? "scattered_showers_day.svg" : "scattered_showers_night.svg", "Кратковременный дождь", "🌦️"];
+    if ([85, 86].includes(code)) return [isDay ? "scattered_snow_showers_day.svg" : "scattered_snow_showers_night.svg", "Снегопад", "🌨️"];
+    if (code === 95) return [isDay ? "isolated_scattered_thunderstorms_day.svg" : "isolated_scattered_thunderstorms_night.svg", "Гроза", "⛈️"];
+    if ([96, 99].includes(code)) return ["strong_thunderstorms.svg", "Сильная гроза", "⛈️"];
+    return ["partly_cloudy_day.svg", "Погодные условия", "⛅"];
   }
   function googleWeatherIcon(name) {
-    return "https://www.gstatic.com/weather/conditions/v4/svg/" + name + "_light.svg";
+    return "https://cdn.jsdelivr.net/gh/mrdarrengriffin/google-weather-icons@main/sets/set-4/light/" + name;
   }
-  function iconMarkup(name, alt) {
-    const fallback = googleWeatherIcon("partly_cloudy_night");
-    return '<img src="' + googleWeatherIcon(name) + '" alt="' + alt.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
-      '" loading="lazy" onerror="this.onerror=null;this.src=\'' + fallback + '\'">';
+  function iconMarkup(name, alt, emoji) {
+    const safeAlt = alt.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const safeEmoji = emoji || "⛅";
+    return '<span class="weather-icon-wrap"><img src="' + googleWeatherIcon(name) + '" alt="' + safeAlt +
+      '" loading="lazy" decoding="async" onerror="this.parentElement.classList.add(\'failed\')"><span class="weather-fallback" aria-hidden="true">' +
+      safeEmoji + '</span></span>';
   }
   function hourLabel(value, index) {
     if (index === 0) return "Сейчас";
@@ -397,7 +406,7 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
       const rain = hourly.precipitation_probability[index];
       pieces.push(
         '<div class="hour"><span class="hour-time">' + hourLabel(hourly.time[index], offset) +
-        '</span><span class="hour-icon">' + iconMarkup(info[0], info[1]) + '</span><span class="hour-temp">' +
+        '</span><span class="hour-icon">' + iconMarkup(info[0], info[1], info[2]) + '</span><span class="hour-temp">' +
         toDisplayTemperature(hourly.temperature_2m[index]) + '</span><span class="hour-rain">' +
         (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% дождь" : " ") + '</span></div>'
       );
@@ -412,7 +421,7 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
       const rain = daily.precipitation_probability_max[i];
       pieces.push(
         '<div class="day"><span class="day-name">' + dayLabel(daily.time[i], i) +
-        '</span><span class="day-icon">' + iconMarkup(info[0], info[1]) + '</span><span class="day-range">' +
+        '</span><span class="day-icon">' + iconMarkup(info[0], info[1], info[2]) + '</span><span class="day-range">' +
         toDisplayTemperature(daily.temperature_2m_max[i]) + ' / ' +
         toDisplayTemperature(daily.temperature_2m_min[i]) + '</span><span class="day-rain">' +
         (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% осадки" : "Без осадков") + '</span></div>'
@@ -444,7 +453,7 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
       if (!current) throw new Error("Нет текущих погодных данных");
       const info = weatherInfo(current.weather_code, current.is_day === 1);
       temperature.textContent = toDisplayTemperature(current.temperature_2m);
-      weatherIcon.innerHTML = iconMarkup(info[0], info[1]);
+      weatherIcon.innerHTML = iconMarkup(info[0], info[1], info[2]);
       weatherDescription.textContent = info[1];
       feelsLike.textContent = toDisplayTemperature(current.apparent_temperature);
       humidity.textContent = Math.round(current.relative_humidity_2m) + "%";
