@@ -58,7 +58,7 @@ const MENU_APP_PASSWORDS: usize = 6210;
 const MENU_APP_IMPORT_FIREFOX: usize = 6211;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
-const APP_MENU_HEIGHT: i32 = 558;
+const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
 const TOOLBAR_HOVER_TIMER: usize = 11;
 const EM_SETSEL: u32 = 0x00B1;
@@ -1855,9 +1855,11 @@ fn app_menu_command_for_y(y: i32) -> usize {
         182..222 => MENU_APP_HISTORY,
         222..262 => MENU_APP_BOOKMARKS,
         262..302 => MENU_APP_BOOKMARK,
-        322..362 => MENU_APP_SEARCH,
-        382..422 => MENU_APP_UNINSTALL,
-        422..462 => MENU_APP_ABOUT,
+        322..362 => MENU_APP_PASSWORDS,
+        362..402 => MENU_APP_IMPORT_FIREFOX,
+        422..462 => MENU_APP_SEARCH,
+        482..522 => MENU_APP_UNINSTALL,
+        522..562 => MENU_APP_ABOUT,
         _ => 0,
     }
 }
@@ -1886,29 +1888,20 @@ fn paint_app_menu(hdc: HDC) {
     fill_rect(hdc, RECT { left: 18, top: 38, right: APP_MENU_WIDTH - 18, bottom: 39 }, rgb(63, 65, 75));
 
     let rows = [
-        (MENU_APP_NEW_TAB, 0xE710, "Новая вкладка"),
-        (MENU_APP_HOME, 0xE80F, "Домашняя страница"),
-        (MENU_APP_DOWNLOADS, 0xE896, "Загрузки"),
-        (MENU_APP_HISTORY, 0xE81C, "История"),
-        (MENU_APP_BOOKMARKS, 0xE734, "Закладки"),
-        (MENU_APP_BOOKMARK, 0xE734, "Добавить в закладки"),
-        (MENU_APP_SEARCH, 0xE721, "Поисковая система"),
-        (MENU_APP_UNINSTALL, 0xE74D, "Удалить RustV Browser"),
-        (MENU_APP_ABOUT, 0xE946, "О RustV Browser"),
+        (MENU_APP_NEW_TAB, 0xE710, "Новая вкладка", 42, 82),
+        (MENU_APP_HOME, 0xE80F, "Домашняя страница", 82, 122),
+        (MENU_APP_DOWNLOADS, 0xE896, "Загрузки", 142, 182),
+        (MENU_APP_HISTORY, 0xE81C, "История", 182, 222),
+        (MENU_APP_BOOKMARKS, 0xE734, "Закладки", 222, 262),
+        (MENU_APP_BOOKMARK, 0xE734, "Добавить в закладки", 262, 302),
+        (MENU_APP_PASSWORDS, 0xE8D7, "Пароли для этого сайта", 322, 362),
+        (MENU_APP_IMPORT_FIREFOX, 0xE8B7, "Импорт паролей Firefox…", 362, 402),
+        (MENU_APP_SEARCH, 0xE721, "Поисковая система", 422, 462),
+        (MENU_APP_UNINSTALL, 0xE74D, "Удалить RustV Browser", 482, 522),
+        (MENU_APP_ABOUT, 0xE946, "О RustV Browser", 522, 562),
     ];
-    for (command, glyph, label) in rows {
-        let (top, bottom) = match command {
-            MENU_APP_NEW_TAB => (42, 82),
-            MENU_APP_HOME => (82, 122),
-            MENU_APP_DOWNLOADS => (142, 182),
-            MENU_APP_HISTORY => (182, 222),
-            MENU_APP_BOOKMARKS => (222, 262),
-            MENU_APP_BOOKMARK => (262, 302),
-            MENU_APP_SEARCH => (322, 362),
-            MENU_APP_UNINSTALL => (382, 422),
-            MENU_APP_ABOUT => (422, 462),
-            _ => continue,
-        };
+
+    for (command, glyph, label, top, bottom) in rows {
         let hovered = APP_MENU_HOVER.with(|value| value.get() == command as i32);
         if hovered {
             draw_round_rect(
@@ -1929,7 +1922,7 @@ fn paint_app_menu(hdc: HDC) {
         );
     }
 
-    for y in [128, 308, 368] {
+    for y in [128, 308, 408, 468] {
         fill_rect(
             hdc,
             RECT { left: 18, top: y, right: APP_MENU_WIDTH - 18, bottom: y + 1 },
@@ -2100,13 +2093,30 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let index = if y >= 54 { ((y - 54) / 48) as usize } else { usize::MAX };
             let target = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
             let action = SAVED_PAGE_ACTION.with(|value| value.get());
+            let login = if action == 2 {
+                target.as_deref()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .and_then(|selected| LOGIN_POPUP_LOGINS.with(|entries| entries.borrow().get(selected).cloned()))
+            } else {
+                None
+            };
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             let _ = DestroyWindow(hwnd);
-            if let Some(target) = target {
-                if action == 1 {
-                    let _ = Command::new("cmd.exe").arg("/C").arg("start").arg("").arg(target).spawn();
-                } else {
-                    with_app(|app| app.navigate_to_url(target));
+            match action {
+                1 => {
+                    if let Some(path) = target {
+                        let _ = Command::new(path).spawn();
+                    }
+                }
+                2 => {
+                    if let Some(login) = login {
+                        with_app(|app| app.fill_saved_login(login));
+                    }
+                }
+                _ => {
+                    if let Some(url) = target {
+                        with_app(|app| app.navigate_to_url(url));
+                    }
                 }
             }
             let _ = SetForegroundWindow(parent);
@@ -2125,6 +2135,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             SAVED_PAGE_ITEMS.with(|items| items.borrow_mut().clear());
             SAVED_PAGE_TITLE.with(|title| title.borrow_mut().clear());
             SAVED_PAGE_ACTION.with(|action| action.set(0));
+            LOGIN_POPUP_LOGINS.with(|entries| entries.borrow_mut().clear());
             let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             let _ = InvalidateRect(Some(parent), None, true);
