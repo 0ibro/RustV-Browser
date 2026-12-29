@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
+    BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW,
     EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
     RoundRect, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
@@ -711,7 +711,7 @@ impl Browser {
         let Some(tab) = self.tabs.get(self.active) else { return; };
         let path = settings_path().with_file_name("bookmarks.txt");
         if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
-        let entry = format!("{}\t{}\n", tab.title.replace(['\\r', '\\n'], " "), tab.url);
+        let entry = format!("{}\t{}\n", tab.title.replace('\r', " ").replace('\n', " "), tab.url);
         let result = fs::OpenOptions::new().create(true).append(true).open(&path)
             .and_then(|mut file| std::io::Write::write_all(&mut file, entry.as_bytes()));
         if let Err(error) = result {
