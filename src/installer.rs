@@ -504,7 +504,9 @@ fn begin_install() {
 
         let install_dir = PathBuf::from(read_control_text(state.path_edit));
         if install_dir.as_os_str().is_empty() {
-            let _ = SetWindowTextW(state.status, &HSTRING::from("Укажи папку установки."));
+            unsafe {
+                let _ = SetWindowTextW(state.status, &HSTRING::from("Укажи папку установки."));
+            }
             return None;
         }
 
