@@ -1,27 +1,44 @@
 # RustV Browser
 
-A small browser project with its own Rust application layer and Windows interface.
+RustV Browser is an independent Windows browser project. Its application layer, window, toolbar, tabs, installer, uninstaller, settings and Windows integration are written in Rust.
 
-RustV Browser is an independent project. It does not copy RustChrome source code. The reference project helped identify a useful architectural direction: keep browser chrome and application logic in Rust, and use the operating system's installed web engine to render pages.
+## Included
 
-## Current implementation
-
-- Native Win32 window and controls, created from Rust.
-- Microsoft Edge WebView2 as the page renderer.
-- Separate Rust-managed browser tabs, each with its own WebView2 controller.
-- Address field with URL and search-query handling.
-- Back, forward, reload, new-tab and tab switching controls.
-- New-window requests are redirected into a new RustV tab.
-- Browser data is stored under the current user's `%LOCALAPPDATA%\RustV\Browser\UserData` directory.
+- Native Windows browser window and toolbar.
+- Separate tabs managed by Rust.
+- Back, forward, reload, address/search and new-tab controls.
+- Default search engine selector in the toolbar. The selection is saved between launches.
+- Search providers: Google (default), DuckDuckGo, Duck.com, YouTube and Wikipedia.
+- Native graphical setup program with a selectable installation folder.
+- Optional Desktop and Start menu shortcuts.
+- Per-user installation in %LOCALAPPDATA%\Programs\RustV Browser by default. Administrator rights are not required.
+- Registration in Windows Installed apps / Apps & features, with a working uninstaller.
+- Uninstall removes the application directory and shortcuts. Browser profile data can be kept or removed during uninstall.
+- Browser data and settings are stored under %LOCALAPPDATA%\RustV\Browser.
 - No analytics, telemetry or account service is included.
 
-## Important engine note
+## Browser engine
 
-On Windows, WebView2 uses the shared Microsoft Edge WebView2 Runtime, which is based on Chromium. RustV Browser is therefore a Rust browser application, not a new Rust-written rendering engine. The runtime is a Windows component and is not bundled into the executable. This keeps the initial distribution small and avoids shipping a second browser engine.
+On Windows, web pages are rendered by the shared Microsoft Edge WebView2 Runtime, based on Chromium. The browser interface, application logic, tabs, settings, installer and uninstaller are written in Rust. RustV Browser is not a new Rust-written rendering engine and does not bundle a second browser engine.
 
-The WebView2 Runtime is normally already present on Windows 11. On systems where it is missing, install the [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+The WebView2 Runtime is normally present on Windows 11. If it is missing, install the [Evergreen WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-## Build
+## Installation
+
+1. Download and extract RustV-Browser-windows-x64.zip.
+2. Run RustV-Browser-Setup.exe.
+3. Choose the installation folder and shortcut options.
+4. Press **Установить**. RustV Browser is installed for the current Windows user.
+
+After installation, launch it from the Desktop shortcut or Start menu. It is also listed in Windows Settings → Apps → Installed apps.
+
+## Uninstallation
+
+Open Windows Settings → Apps → Installed apps → RustV Browser → Uninstall, or run uninstall.exe from the installation folder.
+
+The uninstaller removes the browser files and shortcuts. It asks separately whether to remove browser data (history, cookies, cache and settings). Choosing **No** keeps the profile for a later reinstall.
+
+## Build from source
 
 Requirements:
 
@@ -29,22 +46,21 @@ Requirements:
 - Rust stable toolchain
 - Microsoft Edge WebView2 Runtime
 
-From the repository root:
+Build the browser with:
 
-```powershell
-cargo build --release
-```
+    cargo build --release --bin rustv-browser
 
-The executable is written to `target\release\rustv-browser.exe`.
+Build the self-contained installer after building the browser:
+
+    $env:RUSTV_BROWSER_EXE = (Resolve-Path "target/release/rustv-browser.exe").Path
+    cargo build --release --bin rustv-setup
+
+The browser executable is written to target\release\rustv-browser.exe; the installer is target\release\rustv-setup.exe.
 
 ## GitHub Actions
 
-Every push to `main` and every manual workflow run builds the Windows x64 release and uploads a ZIP artifact containing the executable and this README.
-
-## Project direction
-
-The first milestone deliberately focuses on a small, real browser foundation rather than pretending to be a complete browser. Planned work includes tab closing and keyboard shortcuts, bookmarks, downloads, settings, privacy controls, custom new-tab page, installer/uninstaller, and automated WebView2 smoke tests.
+Every push to main and every manual workflow run builds the Windows x64 browser and self-contained installer, then uploads a ZIP artifact containing the setup executable, portable browser executable and README.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See LICENSE.
