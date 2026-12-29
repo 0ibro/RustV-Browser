@@ -145,6 +145,7 @@ fn run_setup() -> Result<(), String> {
             520,
             22,
             0,
+            WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0),
         );
         path_edit = create_control(
@@ -200,6 +201,7 @@ fn run_setup() -> Result<(), String> {
             536,
             38,
             0,
+            WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0),
         );
 
