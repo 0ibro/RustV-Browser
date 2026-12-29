@@ -319,6 +319,7 @@ button, input { font: inherit; }
   document.getElementById("city-save").addEventListener("click", changeCity);
   cityInput.addEventListener("keydown", event => { if (event.key === "Enter") changeCity(); });
   loadWeather();
+  window.setInterval(loadWeather, 30 * 60 * 1000);
 })();
 </script>
 </body>
