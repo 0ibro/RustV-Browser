@@ -2,7 +2,7 @@ name: Build RustV Browser
 
 on:
   push:
-    branches: [main, fix/bootstrap-installer-ui, ui/modern-dark-chrome, ui/firefox-inspired-toolbar]
+    branches: [main, fix/bootstrap-installer-ui, ui/modern-dark-chrome, ui/firefox-inspired-toolbar, ui/firefox-titlebar-uninstall]
   workflow_dispatch:
 
 permissions:
