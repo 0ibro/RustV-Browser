@@ -8,7 +8,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
 use windows::Win32::System::Com::{
@@ -328,7 +328,7 @@ unsafe extern "system" fn window_proc(
                                     let _ = Command::new(browser_path).spawn();
                                 }
                                 Err(error) => {
-                                    let _ = SetWindowTextW(state.status, &HSTRING::from(&error));
+                                    let _ = SetWindowTextW(state.status, &HSTRING::from(error.as_str()));
                                     let _ = MessageBoxW(
                                         Some(state.hwnd),
                                         &HSTRING::from(error),
@@ -487,18 +487,12 @@ fn register_uninstall_entry(
 }
 
 fn uninstall() {
-    let install_dir = registered_install_path().or_else(|| {
-        env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_path_buf))
-    });
-
-    let Some(install_dir) = install_dir else {
+    let Some(install_dir) = registered_install_path() else {
         show_message(
             None,
-            "Не удалось определить папку RustV Browser.",
+            "RustV Browser не найден в списке установленных приложений.",
             "Удаление",
-            MB_OK | MB_ICONERROR,
+            MB_OK | MB_ICONINFORMATION,
         );
         return;
     };
