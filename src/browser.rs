@@ -3,15 +3,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::SystemTime;
+use url::Url;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CreateCoreWebView2ControllerCompletedHandler, DocumentTitleChangedEventHandler,
-    NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2ExecuteScriptCompletedHandler,
+    DocumentTitleChangedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    COLORREF, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, LocalFree,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
@@ -23,7 +25,13 @@ use windows::Win32::Graphics::Gdi::{
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
     HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PS_SOLID, TRANSPARENT,
 };
+use windows::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
+};
 use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
@@ -46,9 +54,11 @@ const MENU_APP_UNINSTALL: usize = 6206;
 const MENU_APP_ABOUT: usize = 6207;
 const MENU_APP_HISTORY: usize = 6208;
 const MENU_APP_BOOKMARKS: usize = 6209;
+const MENU_APP_PASSWORDS: usize = 6210;
+const MENU_APP_IMPORT_FIREFOX: usize = 6211;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
-const APP_MENU_HEIGHT: i32 = 478;
+const APP_MENU_HEIGHT: i32 = 558;
 const SIDEBAR_WIDTH: i32 = 248;
 const TOOLBAR_HOVER_TIMER: usize = 11;
 const EM_SETSEL: u32 = 0x00B1;
@@ -68,6 +78,7 @@ thread_local! {
     static SAVED_PAGE_ITEMS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_TITLE: RefCell<String> = const { RefCell::new(String::new()) };
     static SAVED_PAGE_ACTION: Cell<i32> = const { Cell::new(0) };
+    static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
     static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(0) };
     static TOOLBAR_HOVER_PROGRESS: Cell<i32> = const { Cell::new(0) };
@@ -76,6 +87,13 @@ thread_local! {
     static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+struct LoginEntry {
+    origin: String,
+    username: String,
+    password: String,
 }
 
 #[derive(Clone, Copy)]
@@ -215,11 +233,15 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
         let window_x = work.left + (work_width - window_width) / 2;
         let window_y = work.top + (work_height - window_height) / 2;
 
+        // Keep the custom Firefox-like frame, but size it strictly to the
+        // Windows work area. This leaves the taskbar visible and clickable.
+        // WS_POPUP is intentional here: WM_NCCALCSIZE/WM_NCHITTEST provide our
+        // custom client frame and resize edges.
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
             window_x,
             window_y,
             window_width,
@@ -229,7 +251,14 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             Some(instance),
             None,
         )
-        .map_err(|error| format!("Could not create the browser window: {error}"))?;
+        .map_err(|error| {
+            let code = error.code().0 as u32;
+            if code == 0 {
+                "CreateWindowExW returned a null window handle without a Win32 error (0x00000000). The window class rejected WM_NCCREATE; restart after updating RustV Browser.".to_string()
+            } else {
+                format!("Could not create the browser window (Win32 0x{code:08X}): {error}")
+            }
+        })?;
 
         // Ask Windows 11 to use its dark caption when the OS supports it.
         let enabled: i32 = 1;
@@ -1955,6 +1984,9 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        // Explicitly accept non-client creation. Returning zero here makes
+        // CreateWindowExW fail with the misleading ERROR_SUCCESS (0x00000000).
+        WM_NCCREATE => LRESULT(1),
         WM_NCCALCSIZE => LRESULT(0),
         WM_GETMINMAXINFO => {
             let limits = &mut *(lparam.0 as *mut MINMAXINFO);
