@@ -12,15 +12,18 @@ use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse, FillRect, GetStockObject,
-    RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
+    BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
+    EndPaint, FillRect, GetStockObject, InvalidateRect, PAINTSTRUCT, RoundRect, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
-    HGDIOBJ, HPEN, PS_SOLID, TRANSPARENT,
+    HGDIOBJ, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Controls::{
-    DefSubclassProc, SetWindowSubclass, SetWindowTheme, RemoveWindowSubclass,
+use windows::Win32::UI::Controls::SetWindowTheme;
+use windows::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
@@ -578,23 +581,23 @@ impl Browser {
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
                 point.x,
                 point.y,
-                0,
+                Some(0),
                 self.hwnd,
                 None,
             );
+            let selected_id = selected.0 as usize;
             let _ = DestroyMenu(menu);
 
-            if selected >= MENU_SEARCH_BASE as u32
-                && selected < (MENU_SEARCH_BASE + 5) as u32
+            if selected_id >= MENU_SEARCH_BASE
+                && selected_id < MENU_SEARCH_BASE + 5
             {
-                let provider = SearchProvider::from_index((selected as usize - MENU_SEARCH_BASE));
+                let provider = SearchProvider::from_index(selected_id - MENU_SEARCH_BASE);
                 self.search_provider = provider;
                 let path = settings_path();
                 if let Some(parent) = path.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
                 let _ = fs::write(path, provider.key());
-                CURRENT_PROVIDER.with(|slot| *slot.borrow_mut() = provider);
                 self.invalidate();
             }
         }
@@ -639,7 +642,7 @@ impl Browser {
                 self.change_search_provider(x, y);
             } else if x >= 170 {
                 unsafe {
-                    let _ = SetFocus(self.address);
+                    let _ = SetFocus(Some(self.address));
                 }
             }
         }
@@ -828,7 +831,7 @@ impl Browser {
 
     fn invalidate(&self) {
         unsafe {
-            let _ = InvalidateRect(self.hwnd, None, true);
+            let _ = InvalidateRect(Some(self.hwnd), None, true);
         }
     }
 
