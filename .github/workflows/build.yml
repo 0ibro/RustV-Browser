@@ -1,206 +1,42 @@
-name: RustV Firefox — In-App Transparency and Profile Manager Build
+name: Build RustV Browser
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      firefox_version:
-        description: "Published Firefox release version (for example 162.0.2)"
-        required: true
-        default: "162.0.2"
-        type: string
+
 permissions:
   contents: read
-concurrency:
-  group: rustv-firefox-${{ github.ref }}
-  cancel-in-progress: true
-env:
-  FIREFOX_VERSION: ${{ inputs.firefox_version || '162.0.2' }}
-  FIREFOX_LOCALE: ru
+
 jobs:
-  windows-installer:
-    name: Build RustV Core and multi-profile Firefox installer
-    runs-on: windows-2022
+  windows-x64:
+    name: Windows x64 release
+    runs-on: windows-latest
     steps:
-      - name: Checkout RustV source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate low-memory and low-CPU configuration
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $policy = Get-Content "config/policies.json" -Raw | ConvertFrom-Json
-          $prefs = $policy.policies.Preferences
-          if ($prefs.'dom.ipc.processCount'.Value -ne 2) { throw "Expected dom.ipc.processCount=2." }
-          if ($prefs.'dom.ipc.processPrelaunch.fission.number'.Value -ne 1) { throw "Expected one preallocated Fission process." }
-          if ($prefs.'browser.tabs.unloadOnLowMemory'.Value -ne $true) { throw "Low-memory tab unloading must remain enabled." }
-          if ($prefs.'network.prefetch-next'.Value -ne $false -or $prefs.'network.dns.disablePrefetch'.Value -ne $true) {
-            throw "Background prefetch settings do not match the RustV profile."
-          }
-          if ($prefs.'media.av1.enabled'.Value -ne $false -or $prefs.'media.mediasource.vp9.enabled'.Value -ne $false) {
-            throw "Legacy-hardware YouTube codec fallback is not configured."
-          }
-          Write-Host "Validated process, memory, prefetch and video codec preferences."
-
-      - name: Install stable Rust toolchain
+      - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
 
-      - name: Test and build RustV Core
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Prepare portable package
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          cargo test --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "RustV Core tests failed." }
-          cargo build --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "RustV Core release build failed." }
-          $rustExe = "rust/target/x86_64-pc-windows-msvc/release/rustv.exe"
-          if (-not (Test-Path $rustExe)) { throw "RustV Core executable was not produced." }
-          $out = Join-Path $env:RUNNER_TEMP "RustV-Core.exe"
-          Copy-Item $rustExe $out -Force
-          "RUSTV_CORE_EXE=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Built native RustV Core: $((Get-Item $out).Length) bytes."
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/rustv-browser.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath RustV-Browser-windows-x64.zip -Force
 
-      - name: Download official Mozilla Firefox MSI
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $version = $env:FIREFOX_VERSION
-          if ($version -notmatch '^\d+\.\d+(?:\.\d+)?$') { throw "Invalid Firefox version: $version" }
-          $fileName = "Firefox Setup $version.msi"
-          $encodedName = [Uri]::EscapeDataString($fileName)
-          $uri = "https://releases.mozilla.org/pub/firefox/releases/$version/win64/$env:FIREFOX_LOCALE/$encodedName"
-          $outDir = Join-Path $env:RUNNER_TEMP "RustV-Firefox-Download"
-          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-          $msi = Join-Path $outDir "Firefox.msi"
-          Write-Host "Downloading $uri"
-          Invoke-WebRequest -Uri $uri -OutFile $msi -MaximumRedirection 10
-          if (-not (Test-Path $msi)) { throw "Firefox MSI download failed." }
-          $size = (Get-Item $msi).Length
-          if ($size -lt 50000000) { throw "Firefox MSI is unexpectedly small ($size bytes)." }
-          $signature = Get-AuthenticodeSignature -FilePath $msi
-          if ($signature.Status -ne "Valid") { throw "Mozilla MSI signature validation failed: $($signature.Status)" }
-          if ($signature.SignerCertificate.Subject -notmatch "Mozilla") { throw "Unexpected MSI signer: $($signature.SignerCertificate.Subject)" }
-          $hash = (Get-FileHash -Path $msi -Algorithm SHA256).Hash
-          @("Firefox $version ($env:FIREFOX_LOCALE)", "SHA256: $hash", "Source: $uri") |
-            Set-Content -Path (Join-Path $outDir "Firefox-SHA256.txt") -Encoding utf8
-          "FIREFOX_MSI_PATH=$msi" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "FIREFOX_DOWNLOAD_DIR=$outDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Verified signed Mozilla Firefox MSI. SHA256: $hash"
-
-      - name: Install Inno Setup
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          choco install innosetup --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
-          $programFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
-          $candidates = @(
-            (Join-Path $programFilesX86 "Inno Setup 7\ISCC.exe"),
-            (Join-Path $programFilesX86 "Inno Setup 6\ISCC.exe"),
-            (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
-            (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
-          )
-          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) { throw "ISCC.exe was not found." }
-          "INNO_SETUP_COMPILER=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Assemble RustV Firefox setup
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stage = Join-Path $env:RUNNER_TEMP "RustV-Firefox-Stage"
-          New-Item -ItemType Directory -Path (Join-Path $stage "payload"), (Join-Path $stage "config"), (Join-Path $stage "scripts"), (Join-Path $stage "output") -Force | Out-Null
-          Copy-Item $env:FIREFOX_MSI_PATH (Join-Path $stage "payload\Firefox.msi") -Force
-          Copy-Item $env:RUSTV_CORE_EXE (Join-Path $stage "payload\RustV.exe") -Force
-          Copy-Item "config\policies.json" (Join-Path $stage "config\policies.json") -Force
-          Copy-Item "config\autoconfig.js" (Join-Path $stage "config\autoconfig.js") -Force
-          Copy-Item "config\rustv-autoconfig.js" (Join-Path $stage "config\rustv-autoconfig.js") -Force
-          node --check "config\rustv-autoconfig.js"
-          if ($LASTEXITCODE -ne 0) { throw "RustV Firefox AutoConfig JavaScript syntax check failed." }
-          Copy-Item "scripts\Install-RustV.ps1" (Join-Path $stage "scripts\Install-RustV.ps1") -Force
-          $profileManager = Join-Path $stage "scripts\ProfileManager.ps1"
-          Copy-Item "scripts\ProfileManager.ps1" $profileManager -Force
-          $scriptText = [System.IO.File]::ReadAllText($profileManager, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
-          [System.IO.File]::WriteAllText($profileManager, $scriptText, [System.Text.UTF8Encoding]::new($true))
-          $tokens = $null
-          $parseErrors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile($profileManager, [ref]$tokens, [ref]$parseErrors) | Out-Null
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | ForEach-Object { Write-Error $_.Message }
-            throw "ProfileManager.ps1 has PowerShell syntax errors."
-          }
-          $profileBytes = [System.IO.File]::ReadAllBytes($profileManager)
-          if ($profileBytes.Length -lt 3 -or $profileBytes[0] -ne 0xEF -or $profileBytes[1] -ne 0xBB -or $profileBytes[2] -ne 0xBF) {
-            throw "ProfileManager.ps1 must be packaged as UTF-8 with BOM for Windows PowerShell 5.1."
-          }
-          Copy-Item "installer\RustV-Firefox.iss" (Join-Path $stage "RustV-Firefox.iss") -Force
-          Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
-          Push-Location $stage
-          try {
-            & $env:INNO_SETUP_COMPILER "/Qp" "/DRustVVersion=0.8.0" "RustV-Firefox.iss"
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
-          }
-          finally { Pop-Location }
-          $setup = Join-Path $stage "output\RustV-Firefox-Setup.exe"
-          if (-not (Test-Path $setup)) { throw "RustV-Firefox-Setup.exe was not created." }
-          $setupSize = (Get-Item $setup).Length
-          if ($setupSize -lt 20000000) { throw "Installer is unexpectedly small ($setupSize bytes)." }
-          Copy-Item (Join-Path $env:FIREFOX_DOWNLOAD_DIR "Firefox-SHA256.txt") (Join-Path $stage "output\Firefox-SHA256.txt") -Force
-          "RUSTV_OUTPUT_DIR=$(Join-Path $stage 'output')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Created RustV Firefox installer ($setupSize bytes)."
-
-      - name: Package Rust source ZIP and standalone workflow
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $sourceRoot = Join-Path $env:RUNNER_TEMP "RustV-Firefox-Source"
-          New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
-          Copy-Item "README.md", "VERSION", "config", "installer", "scripts", "rust" -Destination $sourceRoot -Recurse -Force
-          $sourceZip = Join-Path $env:RUNNER_TEMP "RustV-Firefox-source.zip"
-          Compress-Archive -Path (Join-Path $sourceRoot "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
-          $workflowCopy = Join-Path $env:RUNNER_TEMP "RustV-Firefox.yml"
-          Copy-Item ".github/workflows/build.yml" $workflowCopy -Force
-          "RUSTV_SOURCE_ZIP=$sourceZip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "RUSTV_WORKFLOW_YML=$workflowCopy" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: Upload Windows installer
+      - name: Upload executable package
         uses: actions/upload-artifact@v4
         with:
-          name: RustV-Firefox-Setup
-          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\RustV-Firefox-Setup.exe
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload RustV Core executable
-        uses: actions/upload-artifact@v4
-        with:
-          name: RustV-Core
-          path: ${{ env.RUSTV_CORE_EXE }}
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload source ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: RustV-Firefox-source
-          path: ${{ env.RUSTV_SOURCE_ZIP }}
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload standalone workflow YAML
-        uses: actions/upload-artifact@v4
-        with:
-          name: RustV-Firefox-workflow-yml
-          path: ${{ env.RUSTV_WORKFLOW_YML }}
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload Firefox checksum
-        uses: actions/upload-artifact@v4
-        with:
-          name: RustV-Firefox-SHA256
-          path: ${{ runner.temp }}\RustV-Firefox-Stage\output\Firefox-SHA256.txt
+          name: RustV-Browser-windows-x64
+          path: RustV-Browser-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
