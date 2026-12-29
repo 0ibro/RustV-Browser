@@ -224,7 +224,7 @@ impl Browser {
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |status, controller| {
                 let result = match (status, controller) {
-                    (Ok(()), Some(controller)) => match controller.CoreWebView2() {
+                    (Ok(()), Some(controller)) => match unsafe { controller.CoreWebView2() } {
                         Ok(webview) => Ok((controller, webview)),
                         Err(error) => Err(format!("Could not obtain the WebView2 view: {error}")),
                     },
@@ -449,23 +449,23 @@ impl Browser {
         }
         unsafe {
             let plus_x = 16 + self.tabs.len() as i32 * (tab_width + 6);
-            let _ = MoveWindow(self.new_tab, plus_x, 8, 30, 28, BOOL(1));
+            let _ = MoveWindow(self.new_tab, plus_x, 8, 30, 28, true);
 
-            let _ = MoveWindow(self.back, 10, 44, 36, 30, BOOL(1));
-            let _ = MoveWindow(self.forward, 50, 44, 36, 30, BOOL(1));
-            let _ = MoveWindow(self.reload, 90, 44, 36, 30, BOOL(1));
+            let _ = MoveWindow(self.back, 10, 44, 36, 30, true);
+            let _ = MoveWindow(self.forward, 50, 44, 36, 30, true);
+            let _ = MoveWindow(self.reload, 90, 44, 36, 30, true);
 
             let go_width = 72;
             let address_x = 136;
             let address_width = (width - address_x - go_width - 24).max(120);
-            let _ = MoveWindow(self.address, address_x, 44, address_width, 30, BOOL(1));
+            let _ = MoveWindow(self.address, address_x, 44, address_width, 30, true);
             let _ = MoveWindow(
                 self.go,
                 address_x + address_width + 8,
                 44,
                 go_width,
                 30,
-                BOOL(1),
+                true,
             );
         }
 
