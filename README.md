@@ -23,7 +23,7 @@ RustV Browser uses a small online bootstrap installer:
 5. It checks the downloaded file's SHA-256 against the checksum embedded at build time.
 6. Only after the checksum and Windows EXE signature header are checked does it copy and launch the browser.
 
-The browser executable is published to downloads/rustv-browser-win-x64.exe by GitHub Actions. The setup program does not embed the browser binary, does not bundle Chromium, and does not need administrator permissions. It uses the Windows 10/11 curl.exe utility for HTTPS download.
+The browser executable is published to a SHA-256-addressed file in downloads/ by GitHub Actions. The setup program does not embed the browser binary, does not bundle Chromium, and does not need administrator permissions. It uses the Windows 10/11 curl.exe utility for HTTPS download.
 
 Installation defaults to %LOCALAPPDATA%\Programs\RustV Browser. Shortcuts and the Windows Installed Apps registry entry are optional integration steps: if Windows blocks one of them, the browser installation is not rolled back. Error messages include the stage and path.
 
