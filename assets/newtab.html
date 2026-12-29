@@ -77,10 +77,13 @@ button { color: inherit; }
 .ghost-button:hover { background: rgba(255,255,255,.065); color: #fff; border-color: rgba(255,255,255,.07); }
 .weather-current { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
 .current-main { display: flex; align-items: center; gap: 15px; min-width: 0; }
-.weather-icon { font-size: 54px; line-height: 1; width: 64px; text-align: center; filter: drop-shadow(0 5px 12px rgba(0,0,0,.18)); }
+.weather-icon { width: 64px; height: 64px; display: grid; place-items: center; filter: drop-shadow(0 5px 12px rgba(0,0,0,.18)); }
+.weather-icon img { width: 62px; height: 62px; object-fit: contain; }
+.hour-icon img, .day-icon img { width: 26px; height: 26px; object-fit: contain; display: block; }
+.hour-icon, .day-icon { display: grid; place-items: center; min-height: 28px; }
 .temperature { font-size: 54px; line-height: 1; letter-spacing: -.065em; font-weight: 560; font-variant-numeric: tabular-nums; }
 .weather-description { color: #d0d0da; font-size: 13px; margin-top: 7px; }
-.weather-details { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin-top: 16px; }
+.weather-details { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-top: 16px; }
 .detail {
   min-width: 0; padding: 10px 11px; border-radius: 12px;
   background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.045);
@@ -98,10 +101,16 @@ button { color: inherit; }
   border: 0; border-radius: 10px; padding: 0 14px; background: #667fae;
   color: white; cursor: pointer; font-size: 12px; font-weight: 650;
 }
-.forecast-card { margin-top: 15px; padding: 19px 22px 18px; }
-.forecast-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+.forecast-card { margin-top: 14px; padding: 17px 20px; }
+.forecast-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
 .forecast-heading span { color: #858792; font-size: 11px; }
+details.forecast-card > summary { list-style: none; cursor: pointer; user-select: none; }
+details.forecast-card > summary::-webkit-details-marker { display: none; }
+details.forecast-card > summary::after { content: "⌄"; color: #aeb6c4; font-size: 17px; line-height: 1; margin-left: auto; transition: transform .16s; }
+details.forecast-card[open] > summary::after { transform: rotate(180deg); }
+.forecast-toggle-label { color: #8fabc9 !important; font-size: 11px; margin-left: 4px; }
+.forecast-content { padding-top: 14px; }
 .hourly-list { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px; }
 .hour {
   display: flex; align-items: center; flex-direction: column; gap: 7px;
@@ -152,7 +161,7 @@ button { color: inherit; }
   width: 43px; height: 43px; border-radius: 14px; display: grid; place-items: center;
   box-shadow: 0 6px 16px rgba(0,0,0,.16);
 }
-.tile-icon svg { width: 25px; height: 25px; display: block; }
+.tile-icon img { width: 29px; height: 29px; display: block; object-fit: contain; image-rendering: auto; }
 .tile-name { font-size: 11px; color: #d1d2da; font-weight: 550; }
 .youtube { background: #e82e43; }
 .discord { background: #5865f2; }
@@ -211,7 +220,7 @@ button { color: inherit; }
       </div>
       <div class="weather-current">
         <div class="current-main">
-          <div class="weather-icon" id="weather-icon">🌙</div>
+          <div class="weather-icon" id="weather-icon"><img src="https://www.gstatic.com/weather/conditions/v4/svg/partly_cloudy_night_light.svg" alt="Погода"></div>
           <div>
             <div class="temperature" id="temperature">—°</div>
             <div class="weather-description" id="weather-description">Загружаем погоду…</div>
@@ -223,6 +232,8 @@ button { color: inherit; }
         <div class="detail"><div class="detail-label">Влажность</div><div class="detail-value" id="humidity">—</div></div>
         <div class="detail"><div class="detail-label">Осадки</div><div class="detail-value" id="precipitation">—</div></div>
         <div class="detail"><div class="detail-label">Ветер</div><div class="detail-value" id="wind">—</div></div>
+        <div class="detail"><div class="detail-label">Давление</div><div class="detail-value" id="pressure">—</div></div>
+        <div class="detail"><div class="detail-label">УФ-индекс</div><div class="detail-value" id="uv-index">—</div></div>
       </div>
       <div class="city-editor" id="city-editor">
         <input id="city-input" type="text" placeholder="Например, Баку" autocomplete="off">
@@ -231,12 +242,20 @@ button { color: inherit; }
     </article>
   </section>
 
-  <section class="card forecast-card">
-    <div class="forecast-heading"><h2>Почасовой прогноз</h2><span id="forecast-location">Ближайшие часы</span></div>
-    <div class="hourly-list" id="hourly-list">
-      <div class="hour"><span class="hour-time">Сейчас</span><span class="hour-icon">🌙</span><span class="hour-temp">—°</span><span class="hour-rain">—</span></div>
+  <details class="card forecast-card" id="hourly-forecast">
+    <summary class="forecast-heading">
+      <h2>Почасовой прогноз</h2>
+      <span id="forecast-location">Ближайшие часы</span>
+      <span class="forecast-toggle-label" id="forecast-toggle-label">Показать</span>
+    </summary>
+    <div class="forecast-content">
+      <div class="hourly-list" id="hourly-list">
+        <div class="hour"><span class="hour-time">Сейчас</span><span class="hour-icon">—</span><span class="hour-temp">—°</span><span class="hour-rain">—</span></div>
+      </div>
     </div>
-    <div class="forecast-heading" style="margin:18px 0 8px"><h2>На 7 дней</h2><span>Минимум и максимум</span></div>
+  </details>
+  <section class="card forecast-card">
+    <div class="forecast-heading" style="margin-bottom:13px"><h2>Прогноз на 7 дней</h2><span>Температура и осадки</span></div>
     <div class="daily-list" id="daily-list"></div>
   </section>
 
@@ -254,14 +273,14 @@ button { color: inherit; }
     <span>Любимые сайты в один клик</span>
   </div>
   <section class="tiles">
-    <a class="tile" href="https://www.youtube.com/" target="_blank" rel="noopener"><span class="tile-icon youtube"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4.5" fill="#fff"/><path d="M10 8.7 16 12l-6 3.3z" fill="#e82e43"/></svg></span><span class="tile-name">YouTube</span></a>
-    <a class="tile" href="https://discord.com/app" target="_blank" rel="noopener"><span class="tile-icon discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M19.7 5.1A18 18 0 0 0 15.3 3.7l-.5 1a16.4 16.4 0 0 0-5.6 0l-.5-1a18 18 0 0 0-4.4 1.4C1.5 9.2.7 13.2 1.1 17.1a18 18 0 0 0 5.4 2.7l1.1-1.8-1.7-.8.4-.3a12.8 12.8 0 0 0 11.4 0l.4.3-1.7.8 1.1 1.8a18 18 0 0 0 5.4-2.7c.5-4.5-.8-8.4-3.7-12Zm-11 9.7c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg></span><span class="tile-name">Discord</span></a>
-    <a class="tile" href="https://www.google.com/" target="_blank" rel="noopener"><span class="tile-icon google"><span class="google-mark">G</span></span><span class="tile-name">Google</span></a>
-    <a class="tile" href="https://www.wikipedia.org/" target="_blank" rel="noopener"><span class="tile-icon wikipedia"><span class="wikipedia-mark">W</span></span><span class="tile-name">Wikipedia</span></a>
-    <a class="tile" href="https://github.com/" target="_blank" rel="noopener"><span class="tile-icon github"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#17181d" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.1c-3.1.68-3.76-1.31-3.76-1.31-.5-1.28-1.24-1.62-1.24-1.62-1.02-.7.08-.68.08-.68 1.12.08 1.7 1.15 1.7 1.15 1 1.7 2.6 1.21 3.23.92.1-.72.39-1.21.7-1.49-2.47-.28-5.06-1.24-5.06-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.29-2.6 5.24-5.08 5.51.4.35.75 1.03.75 2.08v3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/></svg></span><span class="tile-name">GitHub</span></a>
-    <a class="tile" href="https://web.telegram.org/" target="_blank" rel="noopener"><span class="tile-icon telegram"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="m21.7 4.5-3.2 15c-.24 1.06-.86 1.31-1.75.82l-4.84-3.57-2.34 2.25c-.26.26-.48.48-.98.48l.35-4.93 8.97-8.1c.39-.35-.09-.55-.6-.2L6.22 13.35l-4.75-1.48c-1.03-.32-1.05-1.03.21-1.52L20.2 3.1c.87-.32 1.64.2 1.5 1.4Z"/></svg></span><span class="tile-name">Telegram</span></a>
-    <a class="tile" href="https://www.roblox.com/" target="_blank" rel="noopener"><span class="tile-icon roblox"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#24252d" d="m6.1 1.8 16.1 4.3-4.3 16.1L1.8 17.9 6.1 1.8Zm2.1 5.8-1.5 5.5 5.5 1.5 1.5-5.5-5.5-1.5Z"/></svg></span><span class="tile-name">Roblox</span></a>
-    <a class="tile" href="https://duckduckgo.com/" target="_blank" rel="noopener"><span class="tile-icon duckduckgo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#fff"/><path fill="#de7723" d="M8 12.2c0-3.2 2.1-5.2 5-5.2 2.1 0 3.5 1.2 3.5 3.2 0 1.5-.8 2.4-2.2 2.9l2.4 3.5H9.2L11 14c-1.9-.1-3- .7-3-1.8Z"/><circle cx="14.8" cy="10.6" r=".8" fill="#333"/></svg></span><span class="tile-name">DuckDuckGo</span></a>
+    <a class="tile" href="https://www.youtube.com/"><span class="tile-icon youtube"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww.youtube.com&amp;sz=128" alt="YouTube"></span><span class="tile-name">YouTube</span></a>
+    <a class="tile" href="https://discord.com/app"><span class="tile-icon discord"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fdiscord.com&amp;sz=128" alt="Discord"></span><span class="tile-name">Discord</span></a>
+    <a class="tile" href="https://www.google.com/"><span class="tile-icon google"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww.google.com&amp;sz=128" alt="Google"></span><span class="tile-name">Google</span></a>
+    <a class="tile" href="https://www.wikipedia.org/"><span class="tile-icon wikipedia"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww.wikipedia.org&amp;sz=128" alt="Wikipedia"></span><span class="tile-name">Wikipedia</span></a>
+    <a class="tile" href="https://github.com/"><span class="tile-icon github"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fgithub.com&amp;sz=128" alt="GitHub"></span><span class="tile-name">GitHub</span></a>
+    <a class="tile" href="https://web.telegram.org/"><span class="tile-icon telegram"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Ftelegram.org&amp;sz=128" alt="Telegram"></span><span class="tile-name">Telegram</span></a>
+    <a class="tile" href="https://www.roblox.com/"><span class="tile-icon roblox"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fwww.roblox.com&amp;sz=128" alt="Roblox"></span><span class="tile-name">Roblox</span></a>
+    <a class="tile" href="https://duckduckgo.com/"><span class="tile-icon duckduckgo"><img src="https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fduckduckgo.com&amp;sz=128" alt="DuckDuckGo"></span><span class="tile-name">DuckDuckGo</span></a>
   </section>
 
   <footer class="footer">
@@ -336,16 +355,27 @@ button { color: inherit; }
     return Math.round(unit === "fahrenheit" ? c * 9 / 5 + 32 : c) + "°";
   }
   function weatherInfo(code, isDay) {
-    if (code === 0) return [isDay ? "☀️" : "🌙", "Ясно"];
-    if (code === 1) return [isDay ? "🌤️" : "🌙", "Преимущественно ясно"];
-    if (code === 2) return [isDay ? "⛅" : "☁️", "Переменная облачность"];
-    if (code === 3) return ["☁️", "Пасмурно"];
-    if (code === 45 || code === 48) return ["🌫️", "Туман"];
-    if ([51, 53, 55, 56, 57].includes(code)) return ["🌦️", "Морось"];
-    if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return ["🌧️", "Дождь"];
-    if ([71, 73, 75, 77, 85, 86].includes(code)) return ["🌨️", "Снег"];
-    if ([95, 96, 99].includes(code)) return ["⛈️", "Гроза"];
-    return ["🌤️", "Погодные условия"];
+    if (code === 0) return [isDay ? "clear_day" : "clear_night", "Ясно"];
+    if (code === 1) return [isDay ? "mostly_clear_day" : "mostly_clear_night", "Преимущественно ясно"];
+    if (code === 2) return [isDay ? "partly_cloudy_day" : "partly_cloudy_night", "Переменная облачность"];
+    if (code === 3) return ["cloudy", "Пасмурно"];
+    if (code === 45 || code === 48) return ["fog", "Туман"];
+    if ([51, 53, 55, 56, 57].includes(code)) return ["drizzle", "Морось"];
+    if ([61, 63, 66, 67].includes(code)) return ["showers_rain", "Дождь"];
+    if (code === 65 || code === 82) return ["heavy_rain", "Сильный дождь"];
+    if ([71, 73, 75, 77].includes(code)) return ["snow", "Снег"];
+    if ([80, 81].includes(code)) return ["showers_rain", "Ливень"];
+    if ([85, 86].includes(code)) return ["snow_showers", "Снегопад"];
+    if ([95, 96, 99].includes(code)) return ["isolated_scattered_thunderstorms", "Гроза"];
+    return ["partly_cloudy_day", "Погодные условия"];
+  }
+  function googleWeatherIcon(name) {
+    return "https://www.gstatic.com/weather/conditions/v4/svg/" + name + "_light.svg";
+  }
+  function iconMarkup(name, alt) {
+    const fallback = googleWeatherIcon("partly_cloudy_night");
+    return '<img src="' + googleWeatherIcon(name) + '" alt="' + alt.replace(/&/g, "&amp;").replace(/"/g, "&quot;") +
+      '" loading="lazy" onerror="this.onerror=null;this.src=\'' + fallback + '\'">';
   }
   function hourLabel(value, index) {
     if (index === 0) return "Сейчас";
@@ -367,7 +397,7 @@ button { color: inherit; }
       const rain = hourly.precipitation_probability[index];
       pieces.push(
         '<div class="hour"><span class="hour-time">' + hourLabel(hourly.time[index], offset) +
-        '</span><span class="hour-icon">' + info[0] + '</span><span class="hour-temp">' +
+        '</span><span class="hour-icon">' + iconMarkup(info[0], info[1]) + '</span><span class="hour-temp">' +
         toDisplayTemperature(hourly.temperature_2m[index]) + '</span><span class="hour-rain">' +
         (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% дождь" : " ") + '</span></div>'
       );
@@ -382,7 +412,7 @@ button { color: inherit; }
       const rain = daily.precipitation_probability_max[i];
       pieces.push(
         '<div class="day"><span class="day-name">' + dayLabel(daily.time[i], i) +
-        '</span><span class="day-icon">' + info[0] + '</span><span class="day-range">' +
+        '</span><span class="day-icon">' + iconMarkup(info[0], info[1]) + '</span><span class="day-range">' +
         toDisplayTemperature(daily.temperature_2m_max[i]) + ' / ' +
         toDisplayTemperature(daily.temperature_2m_min[i]) + '</span><span class="day-rain">' +
         (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% осадки" : "Без осадков") + '</span></div>'
@@ -401,7 +431,7 @@ button { color: inherit; }
       const params = new URLSearchParams({
         latitude: String(place.latitude),
         longitude: String(place.longitude),
-        current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m",
+        current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,pressure_msl,uv_index",
         hourly: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,weather_code,is_day,wind_speed_10m",
         daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         timezone: "auto",
@@ -414,11 +444,13 @@ button { color: inherit; }
       if (!current) throw new Error("Нет текущих погодных данных");
       const info = weatherInfo(current.weather_code, current.is_day === 1);
       temperature.textContent = toDisplayTemperature(current.temperature_2m);
-      weatherIcon.textContent = info[0];
+      weatherIcon.innerHTML = iconMarkup(info[0], info[1]);
       weatherDescription.textContent = info[1];
       feelsLike.textContent = toDisplayTemperature(current.apparent_temperature);
       humidity.textContent = Math.round(current.relative_humidity_2m) + "%";
       wind.textContent = Math.round(current.wind_speed_10m) + " км/ч";
+      document.getElementById("pressure").textContent = Math.round(current.pressure_msl) + " гПа";
+      document.getElementById("uv-index").textContent = Number(current.uv_index).toFixed(1);
       const hourly = data.hourly;
       let startIndex = 0;
       if (hourly && hourly.time && current.time) {
@@ -437,11 +469,19 @@ button { color: inherit; }
       humidity.textContent = "—";
       precipitation.textContent = "—";
       wind.textContent = "—";
-      hourlyList.innerHTML = '<div class="hour"><span class="hour-time">Нет данных</span><span class="hour-icon">🌫️</span><span class="hour-temp">—</span><span class="hour-rain">Проверьте сеть</span></div>';
+      document.getElementById("pressure").textContent = "—";
+      document.getElementById("uv-index").textContent = "—";
+      hourlyList.innerHTML = '<div class="hour"><span class="hour-time">Нет данных</span><span class="hour-icon">—</span><span class="hour-temp">—</span><span class="hour-rain">Проверьте сеть</span></div>';
       dailyList.innerHTML = "";
       status.textContent = "Не удалось получить прогноз. Проверьте интернет.";
     }
   }
+
+  const hourlyDetails = document.getElementById("hourly-forecast");
+  const hourlyToggleLabel = document.getElementById("forecast-toggle-label");
+  hourlyDetails.addEventListener("toggle", () => {
+    hourlyToggleLabel.textContent = hourlyDetails.open ? "Скрыть" : "Показать";
+  });
 
   document.getElementById("change-city").addEventListener("click", () => {
     const editor = document.getElementById("city-editor");
