@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect,
     LineTo, MonitorFromPoint, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
+    UpdateWindow,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
@@ -2071,7 +2072,7 @@ unsafe extern "system" fn window_proc(
             if hover != old_hover {
                 TOOLBAR_HOVER.with(|value| value.set(hover));
                 TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
-                let _ = SetTimer(hwnd, TOOLBAR_HOVER_TIMER, 16, None);
+                let _ = SetTimer(Some(hwnd), TOOLBAR_HOVER_TIMER, 16, None);
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             let mut tracking = TRACKMOUSEEVENT {
@@ -2108,7 +2109,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSELEAVE => {
             TOOLBAR_HOVER.with(|value| value.set(0));
             TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
-            let _ = SetTimer(hwnd, TOOLBAR_HOVER_TIMER, 16, None);
+            let _ = SetTimer(Some(hwnd), TOOLBAR_HOVER_TIMER, 16, None);
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
@@ -2120,7 +2121,7 @@ unsafe extern "system" fn window_proc(
             });
             let _ = InvalidateRect(Some(hwnd), None, false);
             if progress >= 4 {
-                let _ = KillTimer(hwnd, TOOLBAR_HOVER_TIMER);
+                let _ = KillTimer(Some(hwnd), TOOLBAR_HOVER_TIMER);
             }
             LRESULT(0)
         }
