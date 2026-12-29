@@ -1,6 +1,6 @@
 # RustV Browser
 
-An independent Windows browser project with a Rust application layer, native Windows window, tabs, toolbar, settings and installer.
+An independent Windows browser project with a Rust application layer, native Windows window, tabs, toolbar, settings and a lightweight online installer.
 
 ## Browser features
 
