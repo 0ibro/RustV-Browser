@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -13,8 +14,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FillRect, GetStockObject, InvalidateRect, PAINTSTRUCT, RoundRect, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
+    EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
+    RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
     HGDIOBJ, PS_SOLID, TRANSPARENT,
 };
@@ -30,10 +31,20 @@ const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
 const ID_ADDRESS: i32 = 106;
 const ADDRESS_SUBCLASS_ID: usize = 1;
 const MENU_SEARCH_BASE: usize = 6100;
-const TAB_TOP: i32 = 6;
-const TAB_HEIGHT: i32 = 38;
-const TOOLBAR_TOP: i32 = 53;
-const TOOLBAR_HEIGHT: i32 = 47;
+const MENU_APP_NEW_TAB: usize = 6201;
+const MENU_APP_HOME: usize = 6202;
+const MENU_APP_DOWNLOADS: usize = 6203;
+const MENU_APP_BOOKMARK: usize = 6204;
+const MENU_APP_EXTENSIONS: usize = 6205;
+const MENU_APP_UNINSTALL: usize = 6206;
+const MENU_APP_ABOUT: usize = 6207;
+const TAB_TOP: i32 = 2;
+const TAB_HEIGHT: i32 = 36;
+const TITLEBAR_HEIGHT: i32 = 40;
+const TOOLBAR_TOP: i32 = 40;
+const TOOLBAR_HEIGHT: i32 = 44;
+const WEB_TOP: i32 = 84;
+const WINDOW_BUTTON_WIDTH: i32 = 46;
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -141,7 +152,7 @@ pub fn start() {
 
 pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
     let class = WNDCLASSW {
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
@@ -163,7 +174,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             WINDOW_EX_STYLE(0),
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1320,
@@ -237,10 +248,10 @@ impl Browser {
                 hwnd,
                 w!("EDIT"),
                 "",
-                204,
-                60,
-                700,
-                32,
+                226,
+                47,
+                620,
+                30,
                 ID_ADDRESS,
                 WINDOW_EX_STYLE(0),
                 // Borderless single-line edit. Its rounded shell is painted by the parent.
@@ -606,20 +617,36 @@ impl Browser {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
-        if y >= TAB_TOP && y <= TAB_TOP + TAB_HEIGHT + 4 {
+        if (0..TITLEBAR_HEIGHT).contains(&y) {
+            if x >= width - WINDOW_BUTTON_WIDTH {
+                unsafe { let _ = DestroyWindow(self.hwnd); }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 2 {
+                unsafe {
+                    let command = if IsZoomed(self.hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                    let _ = ShowWindow(self.hwnd, command);
+                }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 3 {
+                unsafe { let _ = ShowWindow(self.hwnd, SW_MINIMIZE); }
+                return;
+            }
+
             let tab_width = tab_width_for(width, self.tabs.len());
-            let step = tab_width + 7;
-            let plus_x = 14 + self.tabs.len() as i32 * step;
-            if x >= plus_x && x <= plus_x + 36 {
+            let step = tab_width + 5;
+            let plus_x = 12 + self.tabs.len() as i32 * step;
+            if x >= plus_x && x <= plus_x + 34 {
                 self.add_tab(None);
                 return;
             }
 
             for index in 0..self.tabs.len() {
-                let left = 14 + index as i32 * step;
+                let left = 12 + index as i32 * step;
                 let right = left + tab_width;
                 if x >= left && x <= right {
-                    if x >= right - 31 {
+                    if x >= right - 34 {
                         self.close_tab(index);
                     } else {
                         self.activate_tab(index);
@@ -630,21 +657,132 @@ impl Browser {
         }
 
         if (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
-            if (12..48).contains(&x) {
+            if (10..44).contains(&x) {
+                self.show_info("Боковая панель появится в следующем обновлении.");
+            } else if (48..82).contains(&x) {
                 self.navigate_back();
-            } else if (52..88).contains(&x) {
+            } else if (84..118).contains(&x) {
                 self.navigate_forward();
-            } else if (92..128).contains(&x) {
+            } else if (120..154).contains(&x) {
                 self.reload();
-            } else if (132..166).contains(&x) {
-                self.navigate_home();
-            } else if x >= width - 145 {
-                self.change_search_provider(x, y);
-            } else if x >= 170 {
-                unsafe {
-                    let _ = SetFocus(Some(self.address));
+            } else {
+                let address_right = width - 300;
+                if x >= address_right - 94 && x <= address_right {
+                    self.change_search_provider(x, y);
+                } else if x >= 170 && x < address_right - 96 {
+                    unsafe { let _ = SetFocus(Some(self.address)); }
+                } else if x >= width - 282 && x < width - 238 {
+                    self.open_downloads();
+                } else if x >= width - 236 && x < width - 192 {
+                    self.add_bookmark();
+                } else if x >= width - 190 && x < width - 146 {
+                    self.show_info("Поддержка расширений пока не добавлена в RustV Browser.");
+                } else if x >= width - 144 {
+                    self.show_app_menu(x, y);
                 }
             }
+        }
+    }
+
+    fn caption_drag_area(&self, x: i32, y: i32) -> bool {
+        if !(0..TITLEBAR_HEIGHT).contains(&y) { return false; }
+        let width = self.client_width();
+        if x >= width - WINDOW_BUTTON_WIDTH * 3 { return false; }
+
+        let tab_width = tab_width_for(width, self.tabs.len());
+        let step = tab_width + 5;
+        for index in 0..self.tabs.len() {
+            let left = 12 + index as i32 * step;
+            if (left..=left + tab_width).contains(&x) { return false; }
+        }
+        let plus_x = 12 + self.tabs.len() as i32 * step;
+        !(plus_x..=plus_x + 34).contains(&x)
+    }
+
+    fn open_downloads(&self) {
+        let downloads = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Downloads");
+        let _ = Command::new("explorer.exe").arg(downloads).spawn();
+    }
+
+    fn add_bookmark(&self) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        let path = settings_path().with_file_name("bookmarks.txt");
+        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
+        let entry = format!("{}\t{}\n", tab.title.replace(['\\r', '\\n'], " "), tab.url);
+        let result = fs::OpenOptions::new().create(true).append(true).open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, entry.as_bytes()));
+        if let Err(error) = result {
+            self.show_error(&format!("Не удалось сохранить закладку: {error}"));
+        } else {
+            self.show_info("Страница добавлена в закладки.");
+        }
+    }
+
+    fn uninstall_browser(&self) {
+        let Ok(current_exe) = std::env::current_exe() else {
+            self.show_error("Не удалось определить расположение RustV Browser.");
+            return;
+        };
+        let Some(directory) = current_exe.parent() else {
+            self.show_error("Не удалось найти папку установки RustV Browser.");
+            return;
+        };
+        let uninstaller = directory.join("uninstall.exe");
+        if !uninstaller.is_file() {
+            self.show_info("Это Portable-версия. Чтобы удалить её, закрой браузер и удали файл RustV-Browser-Portable.exe.\n\nВ установленной версии деинсталлятор находится рядом с браузером.");
+            return;
+        }
+
+        match Command::new(&uninstaller).arg("--uninstall").spawn() {
+            Ok(_) => unsafe { let _ = DestroyWindow(self.hwnd); },
+            Err(error) => self.show_error(&format!("Не удалось запустить удаление:\n{error}")),
+        }
+    }
+
+    fn show_app_menu(&mut self, x: i32, y: i32) {
+        let menu = match unsafe { CreatePopupMenu() } { Ok(menu) => menu, Err(_) => return };
+        unsafe {
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_NEW_TAB, w!("Новая вкладка"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HOME, w!("Домашняя страница"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_DOWNLOADS, w!("Загрузки"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARK, w!("Добавить в закладки"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_EXTENSIONS, w!("Расширения"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_UNINSTALL, w!("Удалить RustV Browser"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_ABOUT, w!("О RustV Browser"));
+
+            let mut point = POINT { x, y };
+            let _ = ClientToScreen(self.hwnd, &mut point);
+            let selected = TrackPopupMenu(
+                menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                point.x, point.y, Some(0), self.hwnd, None,
+            );
+            let command = selected.0 as usize;
+            let _ = DestroyMenu(menu);
+
+            match command {
+                MENU_APP_NEW_TAB => self.add_tab(None),
+                MENU_APP_HOME => self.navigate_home(),
+                MENU_APP_DOWNLOADS => self.open_downloads(),
+                MENU_APP_BOOKMARK => self.add_bookmark(),
+                MENU_APP_EXTENSIONS => self.show_info("Поддержка расширений пока не добавлена в RustV Browser."),
+                MENU_APP_UNINSTALL => self.uninstall_browser(),
+                MENU_APP_ABOUT => self.show_info("RustV Browser 0.3\nБраузерная оболочка на Rust с движком WebView2."),
+                _ => {}
+            }
+        }
+    }
+
+    fn show_info(&self, message: &str) {
+        unsafe {
+            let _ = MessageBoxW(
+                Some(self.hwnd), &HSTRING::from(message),
+                &HSTRING::from("RustV Browser"), MB_OK | MB_ICONINFORMATION,
+            );
         }
     }
 
@@ -664,22 +802,22 @@ impl Browser {
         let width = (client.right - client.left).max(0);
         let height = (client.bottom - client.top).max(0);
 
-        let address_left = 204;
-        let address_right = (width - 164).max(address_left + 120);
+        let address_left = 226;
+        let address_right = (width - 300).max(address_left + 180);
         unsafe {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 8,
-                address_right - address_left - 4,
-                31,
+                TOOLBAR_TOP + 7,
+                address_right - address_left - 100,
+                30,
                 true,
             );
         }
 
         let web_bounds = RECT {
             left: 0,
-            top: 103,
+            top: WEB_TOP,
             right: width,
             bottom: height.max(103),
         };
