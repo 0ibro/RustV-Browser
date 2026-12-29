@@ -1,12 +1,11 @@
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, DocumentTitleChangedEventHandler,
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
-use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMENU, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -248,10 +247,6 @@ impl Browser {
         index: usize,
         result: Result<(ICoreWebView2Controller, ICoreWebView2), String>,
     ) {
-        let Some(tab) = self.tabs.get_mut(index) else {
-            return;
-        };
-
         let (controller, webview) = match result {
             Ok(created) => created,
             Err(error) => {
@@ -260,6 +255,9 @@ impl Browser {
             }
         };
 
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
         tab.controller = Some(controller);
         tab.webview = Some(webview.clone());
         self.install_events(index, &webview);
@@ -482,7 +480,7 @@ impl Browser {
             if let Some(controller) = &tab.controller {
                 unsafe {
                     let _ = controller.SetBounds(bounds);
-                    let _ = controller.SetIsVisible(BOOL((index == self.active) as i32));
+                    let _ = controller.SetIsVisible(index == self.active);
                 }
             }
         }
