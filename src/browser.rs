@@ -60,6 +60,9 @@ const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static SAVED_PAGE_ITEMS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+    static SAVED_PAGE_TITLE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 #[derive(Clone, Copy)]
@@ -834,42 +837,65 @@ impl Browser {
             return;
         }
 
-        let menu = match unsafe { CreatePopupMenu() } {
-            Ok(menu) => menu,
-            Err(_) => return,
+        let title = if file_name == "history.txt" { "История" } else { "Закладки" };
+        self.show_saved_pages_popup(title, entries);
+    }
+
+    fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>) {
+        if entries.is_empty() { return; }
+        SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+        SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
+        SAVED_PAGE_ITEMS.with(|value| *value.borrow_mut() = entries);
+
+        let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len().min(9));
+        let height = 66 + count as i32 * 48 + 12;
+        let mut point = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut point);
+        }
+        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+        let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        let left = (point.x - APP_MENU_WIDTH + 24)
+            .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8));
+        let top = (point.y + 10)
+            .clamp(8, (screen_height - height - 8).max(8));
+
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                &HSTRING::from("RustV Browser saved pages"),
+                WS_POPUP,
+                left,
+                top,
+                APP_MENU_WIDTH,
+                height,
+                Some(self.hwnd),
+                None,
+                Some(self.instance),
+                None,
+            )
         };
+        let Ok(popup) = popup else { return; };
 
         unsafe {
-            for (index, (title, url)) in entries.iter().enumerate() {
-                let display = if title.is_empty() { url.clone() } else { title.clone() };
-                let short: String = display.chars().take(52).collect();
-                let wide: Vec<u16> = short.encode_utf16().chain(std::iter::once(0)).collect();
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    id_base + index,
-                    PCWSTR::from_raw(wide.as_ptr()),
-                );
-            }
-
-            let mut point = POINT::default();
-            let _ = GetCursorPos(&mut point);
-            let selected = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                Some(0),
-                self.hwnd,
-                None,
+            let rounded: i32 = 2;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                popup,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+                &rounded as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&rounded) as u32,
             );
-            let selected_id = selected.0 as usize;
-            let _ = DestroyMenu(menu);
-
-            if selected_id >= id_base && selected_id < id_base + entries.len() {
-                let index = selected_id - id_base;
-                self.navigate_to_url(entries[index].1.clone());
-            }
+            let _ = SetWindowSubclass(
+                popup,
+                Some(saved_pages_popup_proc),
+                4,
+                self.hwnd.0 as usize,
+            );
+            let _ = ShowWindow(popup, SW_SHOW);
+            let _ = SetForegroundWindow(popup);
+            let _ = SetFocus(Some(popup));
+            let _ = InvalidateRect(Some(popup), None, true);
         }
     }
 
@@ -1507,6 +1533,129 @@ unsafe extern "system" fn app_menu_popup_proc(
         WM_NCDESTROY => {
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
+}
+
+
+fn paint_saved_pages_menu(hdc: HDC) {
+    fill_rect(
+        hdc,
+        RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: 520 },
+        rgb(34, 35, 42),
+    );
+    draw_round_rect(
+        hdc,
+        RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: 519 },
+        17,
+        rgb(34, 35, 42),
+        rgb(69, 72, 83),
+    );
+    let title = SAVED_PAGE_TITLE.with(|value| value.borrow().clone());
+    draw_text(
+        hdc,
+        &title,
+        RECT { left: 20, top: 10, right: APP_MENU_WIDTH - 18, bottom: 39 },
+        rgb(244, 245, 249),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    fill_rect(hdc, RECT { left: 18, top: 43, right: APP_MENU_WIDTH - 18, bottom: 44 }, rgb(63, 66, 77));
+
+    let items = SAVED_PAGE_ITEMS.with(|value| value.borrow().clone());
+    for (index, (title, url)) in items.iter().take(9).enumerate() {
+        let top = 54 + index as i32 * 48;
+        let bottom = top + 46;
+        let hovered = SAVED_PAGE_HOVER.with(|hover| hover.get() == index as i32);
+        if hovered {
+            draw_round_rect(
+                hdc,
+                RECT { left: 9, top: top + 1, right: APP_MENU_WIDTH - 9, bottom: bottom - 1 },
+                9,
+                rgb(55, 60, 72),
+                rgb(55, 60, 72),
+            );
+        }
+        draw_fluent_glyph(hdc, 29, top + 23, 0xE8A5, rgb(185, 196, 215), 18);
+        let label = if title.trim().is_empty() { url.as_str() } else { title.as_str() };
+        draw_text(
+            hdc,
+            label,
+            RECT { left: 55, top: top + 3, right: APP_MENU_WIDTH - 14, bottom: top + 25 },
+            rgb(235, 237, 243),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        draw_text(
+            hdc,
+            url,
+            RECT { left: 55, top: top + 24, right: APP_MENU_WIDTH - 14, bottom: bottom - 2 },
+            rgb(145, 151, 164),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+    }
+}
+
+unsafe extern "system" fn saved_pages_popup_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    reference_data: usize,
+) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            paint_saved_pages_menu(hdc);
+            let _ = EndPaint(hwnd, &paint);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_MOUSEMOVE => {
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let index = if y >= 54 { (y - 54) / 48 } else { -1 };
+            let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len()) as i32;
+            let index = if index >= 0 && index < count { index } else { -1 };
+            let changed = SAVED_PAGE_HOVER.with(|hover| {
+                if hover.get() != index {
+                    hover.set(index);
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let index = if y >= 54 { ((y - 54) / 48) as usize } else { usize::MAX };
+            let url = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = DestroyWindow(hwnd);
+            if let Some(url) = url {
+                with_app(|app| app.navigate_to_url(url));
+            }
+            let _ = SetForegroundWindow(parent);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 == 0x1B => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+            SAVED_PAGE_ITEMS.with(|items| items.borrow_mut().clear());
+            SAVED_PAGE_TITLE.with(|title| title.borrow_mut().clear());
+            let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
         _ => DefSubclassProc(hwnd, message, wparam, lparam),
