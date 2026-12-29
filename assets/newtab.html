@@ -9,130 +9,190 @@
 :root {
   color-scheme: dark;
   font-family: "Segoe UI Variable", "Segoe UI", Arial, sans-serif;
-  background: #17191f;
-  color: #f2f2f7;
+  background: #17181d;
+  color: #f4f4f6;
+  --surface: #22232a;
+  --surface-raised: #292a32;
+  --surface-border: rgba(255,255,255,.075);
+  --muted: #a3a4ad;
+  --subtle: #7f818c;
+  --accent: #8ab4f8;
 }
 * { box-sizing: border-box; }
-html, body { width: 100%; min-height: 100%; margin: 0; background: #17191f !important; }
+html, body {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  background-color: #17181d !important;
+  color: #f4f4f6;
+}
 body {
   min-height: 100vh;
   overflow-x: hidden;
   background:
-    radial-gradient(ellipse at 18% 0%, rgba(90, 74, 126, .30), transparent 42%),
-    radial-gradient(ellipse at 92% 25%, rgba(57, 91, 130, .18), transparent 34%),
-    #17191f !important;
-  color: #f2f2f7;
+    radial-gradient(ellipse at 18% 0%, rgba(85, 77, 115, .20), transparent 43%),
+    radial-gradient(ellipse at 92% 12%, rgba(57, 83, 115, .14), transparent 34%),
+    #17181d !important;
 }
 button, input { font: inherit; }
-.page { width: min(1080px, calc(100% - 64px)); margin: 0 auto; padding: 55px 0 40px; }
-.brand { display: flex; align-items: center; gap: 12px; color: #c5bfd4; font-size: 14px; letter-spacing: .03em; }
+button { color: inherit; }
+.page { width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 34px 0 48px; }
+.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 25px; }
+.brand { display: flex; align-items: center; gap: 11px; color: #ececf1; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .brand-mark {
-  width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center;
-  color: #fff; font-weight: 700; font-size: 16px;
-  background: linear-gradient(145deg, #8c72b5, #526f9d);
-  box-shadow: 0 5px 22px rgba(116, 95, 159, .22);
+  width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
+  color: #fff; font-weight: 750; font-size: 16px;
+  background: linear-gradient(145deg, #8b7bc4, #526fa2);
+  box-shadow: 0 5px 20px rgba(92, 102, 170, .20);
 }
-.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 36px; }
-.greeting { color: #aaa7b5; font-size: 14px; }
-.dashboard { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(270px, .8fr); gap: 18px; }
+.greeting { color: #a5a5af; font-size: 13px; }
+.dashboard { display: grid; grid-template-columns: minmax(230px, .78fr) minmax(0, 1.55fr); gap: 16px; }
 .card {
-  border: 1px solid rgba(255,255,255,.075);
-  background: rgba(38, 40, 49, .96);
-  border-radius: 24px;
-  box-shadow: 0 16px 44px rgba(0,0,0,.12);
+  border: 1px solid var(--surface-border);
+  background: rgba(35, 36, 44, .98);
+  border-radius: 20px;
+  box-shadow: 0 13px 36px rgba(0,0,0,.13);
 }
 .time-card {
-  padding: 30px 34px 26px;
-  min-height: 218px;
-  background: linear-gradient(135deg, rgba(73,61,94,.98), rgba(42,48,64,.98));
+  padding: 26px 28px 24px;
+  min-height: 224px;
+  background: linear-gradient(145deg, #343444, #272a35);
   position: relative; overflow: hidden;
 }
 .time-card:after {
-  content: ""; position: absolute; width: 260px; height: 260px; border-radius: 50%;
-  right: -60px; top: -112px; background: rgba(205,184,235,.07);
+  content: ""; position: absolute; width: 250px; height: 250px; border-radius: 50%;
+  right: -104px; top: -134px; background: rgba(176,165,220,.08);
 }
-.eyebrow { color: #c9c2d4; font-size: 13px; letter-spacing: .04em; }
-.clock { font-size: clamp(54px, 7vw, 76px); line-height: 1; font-weight: 550; letter-spacing: -.055em; margin: 18px 0 12px; font-variant-numeric: tabular-nums; }
-.date { color: #d5d0dd; font-size: 15px; }
-.weather-card { min-height: 218px; padding: 25px 26px; display: flex; flex-direction: column; }
-.weather-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.weather-place { color: #c8c4d1; font-size: 14px; }
+.eyebrow { color: #bcbcc8; font-size: 12px; letter-spacing: .11em; font-weight: 650; }
+.clock { font-size: clamp(52px, 6.4vw, 72px); line-height: 1; font-weight: 560; letter-spacing: -.06em; margin: 26px 0 12px; font-variant-numeric: tabular-nums; position: relative; z-index: 1; }
+.date { color: #d0cfda; font-size: 14px; position: relative; z-index: 1; }
+.weather-card { min-height: 224px; padding: 22px 25px 20px; }
+.weather-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.weather-place { color: #d5d5dd; font-size: 14px; font-weight: 600; }
+.weather-actions { display: flex; align-items: center; gap: 7px; }
 .ghost-button {
-  border: 0; background: transparent; color: #bbb4c8; border-radius: 10px;
-  padding: 6px 8px; cursor: pointer; font-size: 12px;
+  border: 1px solid transparent; background: transparent; color: #aeb0bb; border-radius: 9px;
+  padding: 6px 9px; cursor: pointer; font-size: 12px; transition: background .15s, color .15s, border-color .15s;
 }
-.ghost-button:hover { background: rgba(255,255,255,.08); color: #fff; }
-.weather-main { display: flex; align-items: center; gap: 16px; margin: 18px 0 10px; }
-.weather-icon { font-size: 42px; line-height: 1; width: 52px; text-align: center; }
-.temperature { font-size: 46px; line-height: 1; letter-spacing: -.04em; font-weight: 550; font-variant-numeric: tabular-nums; }
-.weather-description { color: #d0cbd8; font-size: 13px; margin-top: 6px; }
-.weather-meta { display: flex; gap: 18px; color: #aaa6b3; font-size: 12px; margin-top: auto; padding-top: 10px; }
-.weather-meta span { display: inline-flex; align-items: center; gap: 6px; }
-.city-editor { display: none; gap: 7px; margin-top: 10px; }
+.ghost-button:hover { background: rgba(255,255,255,.065); color: #fff; border-color: rgba(255,255,255,.07); }
+.weather-current { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
+.current-main { display: flex; align-items: center; gap: 15px; min-width: 0; }
+.weather-icon { font-size: 54px; line-height: 1; width: 64px; text-align: center; filter: drop-shadow(0 5px 12px rgba(0,0,0,.18)); }
+.temperature { font-size: 54px; line-height: 1; letter-spacing: -.065em; font-weight: 560; font-variant-numeric: tabular-nums; }
+.weather-description { color: #d0d0da; font-size: 13px; margin-top: 7px; }
+.weather-details { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin-top: 16px; }
+.detail {
+  min-width: 0; padding: 10px 11px; border-radius: 12px;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.045);
+}
+.detail-label { color: #92939e; font-size: 11px; white-space: nowrap; }
+.detail-value { color: #e6e6ed; font-size: 14px; font-weight: 620; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.city-editor { display: none; gap: 7px; margin-top: 12px; }
 .city-editor.show { display: flex; }
 .city-editor input {
-  min-width: 0; flex: 1; border: 1px solid #555365; border-radius: 10px;
-  background: #20212a; color: #fff; padding: 8px 10px; outline: none;
+  min-width: 0; flex: 1; border: 1px solid #50515f; border-radius: 10px;
+  background: #1d1e24; color: #fff; padding: 9px 11px; outline: none;
 }
-.city-editor input:focus { border-color: #9c85c6; }
+.city-editor input:focus { border-color: #8b9fca; box-shadow: 0 0 0 2px rgba(138,180,248,.12); }
 .city-editor button {
-  border: 0; border-radius: 10px; padding: 0 12px; background: #8872ad;
-  color: white; cursor: pointer;
+  border: 0; border-radius: 10px; padding: 0 14px; background: #667fae;
+  color: white; cursor: pointer; font-size: 12px; font-weight: 650;
 }
-.search { margin: 24px 0 35px; position: relative; }
+.forecast-card { margin-top: 15px; padding: 19px 22px 18px; }
+.forecast-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+.forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
+.forecast-heading span { color: #858792; font-size: 11px; }
+.hourly-list { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px; }
+.hour {
+  display: flex; align-items: center; flex-direction: column; gap: 7px;
+  padding: 10px 5px 9px; border-radius: 12px; background: rgba(255,255,255,.032);
+  min-width: 0;
+}
+.hour-time { color: #a6a7b1; font-size: 11px; }
+.hour-icon { font-size: 22px; line-height: 1.1; }
+.hour-temp { color: #ececf1; font-size: 14px; font-weight: 650; }
+.hour-rain { color: #8fb9e9; font-size: 10px; min-height: 12px; }
+.daily-list { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 7px; margin-top: 11px; }
+.day {
+  display: flex; align-items: center; flex-direction: column; gap: 6px;
+  padding: 9px 4px; border-radius: 11px; border: 1px solid rgba(255,255,255,.04);
+  min-width: 0;
+}
+.day-name { color: #a6a7b1; font-size: 10px; }
+.day-icon { font-size: 19px; line-height: 1; }
+.day-range { color: #dfdfe7; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.day-rain { color: #86b4e8; font-size: 10px; }
+.search { margin: 23px 0 27px; position: relative; }
 .search-box {
-  height: 60px; display: flex; align-items: center; gap: 14px; padding: 0 20px;
-  background: #282a33; border: 1px solid #3b3d49; border-radius: 19px;
-  box-shadow: 0 9px 28px rgba(0,0,0,.15); transition: border-color .16s, box-shadow .16s;
+  height: 58px; display: flex; align-items: center; gap: 13px; padding: 0 17px;
+  background: #24252d; border: 1px solid #3a3b46; border-radius: 17px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.15); transition: border-color .16s, box-shadow .16s, background .16s;
 }
-.search-box:focus-within { border-color: #8572aa; box-shadow: 0 0 0 3px rgba(137,116,176,.16), 0 9px 28px rgba(0,0,0,.15); }
-.search-symbol { color: #bdb7cb; font-size: 21px; }
+.search-box:focus-within { border-color: #718ebc; background: #282a32; box-shadow: 0 0 0 3px rgba(138,180,248,.11), 0 8px 24px rgba(0,0,0,.15); }
+.search-symbol { color: #b9bbc5; font-size: 22px; line-height: 1; }
 .search-box input {
-  border: 0; outline: 0; flex: 1; min-width: 0; background: transparent; color: #f7f5fb;
-  font-size: 16px;
+  border: 0; outline: 0; flex: 1; min-width: 0; background: transparent; color: #f7f7fa;
+  font-size: 15px;
 }
-.search-box input::placeholder { color: #9995a4; }
-.search-hint { color: #888493; font-size: 12px; white-space: nowrap; }
-.section-title { display: flex; justify-content: space-between; align-items: baseline; margin: 0 2px 16px; }
-.section-title h2 { font-size: 16px; font-weight: 600; margin: 0; color: #e7e4ec; }
-.section-title span { color: #898594; font-size: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.search-box input::placeholder { color: #9395a0; }
+.provider-label { color: #aeb6c4; font-size: 11px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.035); padding: 6px 9px; border-radius: 8px; white-space: nowrap; }
+.search-hint { color: #777985; font-size: 11px; white-space: nowrap; }
+.section-title { display: flex; justify-content: space-between; align-items: baseline; margin: 0 2px 13px; }
+.section-title h2 { font-size: 15px; font-weight: 650; margin: 0; color: #e7e7ed; }
+.section-title span { color: #80828d; font-size: 11px; }
+.tiles { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 10px; }
 .tile {
-  text-decoration: none; color: inherit; border: 1px solid rgba(255,255,255,.07);
-  background: #242630; border-radius: 18px; padding: 18px 10px 15px; min-height: 114px;
-  display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 12px;
-  transition: transform .16s, background .16s, border-color .16s;
+  text-decoration: none; color: inherit; border: 1px solid rgba(255,255,255,.065);
+  background: #22232a; border-radius: 16px; padding: 15px 8px 13px; min-height: 106px;
+  display: flex; align-items: center; flex-direction: column; justify-content: center; gap: 10px;
+  transition: transform .16s, background .16s, border-color .16s, box-shadow .16s;
 }
-.tile:hover { transform: translateY(-3px); background: #2d303b; border-color: rgba(183,163,218,.35); }
+.tile:hover { transform: translateY(-2px); background: #2a2c35; border-color: rgba(172,190,220,.23); box-shadow: 0 9px 20px rgba(0,0,0,.12); }
 .tile-icon {
-  width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center;
-  color: white; font-size: 17px; font-weight: 650; letter-spacing: -.03em;
-  box-shadow: 0 7px 20px rgba(0,0,0,.16);
+  width: 43px; height: 43px; border-radius: 14px; display: grid; place-items: center;
+  box-shadow: 0 6px 16px rgba(0,0,0,.16);
 }
-.tile-name { font-size: 12px; color: #d3d0da; }
-.google { background: linear-gradient(145deg, #527fd0, #4285f4); }
-.youtube { background: linear-gradient(145deg, #ec5e67, #c52e42); }
-.discord { background: linear-gradient(145deg, #8b88f4, #5b5bd6); }
-.wiki { background: linear-gradient(145deg, #59616d, #353c46); }
-.duck { background: linear-gradient(145deg, #e1a14c, #b96b28); }
-.github { background: linear-gradient(145deg, #55505e, #292630); }
-.footer { margin-top: 38px; color: #777482; font-size: 12px; display: flex; justify-content: space-between; }
-.status { color: #888493; font-size: 12px; }
-@media (max-width: 760px) {
-  .page { width: min(100% - 28px, 620px); padding-top: 28px; }
+.tile-icon svg { width: 25px; height: 25px; display: block; }
+.tile-name { font-size: 11px; color: #d1d2da; font-weight: 550; }
+.youtube { background: #e82e43; }
+.discord { background: #5865f2; }
+.google { background: #f7f7f8; }
+.google-mark { font-size: 27px; font-weight: 760; line-height: 1; background: conic-gradient(from -40deg, #4285f4 0 28%, #34a853 28% 48%, #fbbc05 48% 69%, #ea4335 69% 85%, #4285f4 85%); color: transparent; background-clip: text; -webkit-background-clip: text; }
+.wikipedia { background: #f2f2f3; color: #33343a; }
+.wikipedia-mark { font: 700 27px Georgia, serif; }
+.github { background: #f1f1f4; color: #17181d; }
+.telegram { background: #229ed9; }
+.roblox { background: #f3f3f5; }
+.duckduckgo { background: #f1a340; }
+.footer { margin-top: 21px; color: #70727c; font-size: 10px; display: flex; justify-content: space-between; gap: 10px; }
+.status { color: #777984; font-size: 10px; text-align: right; }
+@media (max-width: 900px) {
+  .page { width: min(100% - 32px, 700px); padding-top: 25px; }
   .dashboard { grid-template-columns: 1fr; }
-  .time-card, .weather-card { min-height: 0; }
-  .tiles { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .time-card { min-height: 180px; }
+  .clock { margin-top: 17px; }
+  .tiles { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .forecast-card { overflow: hidden; }
+}
+@media (max-width: 520px) {
+  .page { width: calc(100% - 22px); padding-top: 18px; }
+  .weather-card { padding: 17px; }
+  .weather-details { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .hourly-list { grid-template-columns: repeat(6, 78px); overflow-x: auto; padding-bottom: 4px; }
+  .daily-list { grid-template-columns: repeat(7, 64px); overflow-x: auto; padding-bottom: 4px; }
+  .tiles { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; }
+  .tile { min-height: 94px; }
   .search-hint { display: none; }
+  .forecast-heading span { display: none; }
 }
 </style>
 </head>
 <body>
 <main class="page">
-  <div class="top">
+  <header class="top">
     <div class="brand"><div class="brand-mark">R</div><span>RustV Browser</span></div>
     <div class="greeting" id="greeting">Хорошего дня</div>
-  </div>
+  </header>
 
   <section class="dashboard">
     <article class="card time-card">
@@ -144,67 +204,85 @@ button, input { font: inherit; }
     <article class="card weather-card">
       <div class="weather-head">
         <div class="weather-place" id="weather-place">Погода · Баку</div>
-        <button class="ghost-button" id="change-city" type="button">Изменить город</button>
-      </div>
-      <div class="weather-main">
-        <div class="weather-icon" id="weather-icon">🌤️</div>
-        <div>
-          <div class="temperature" id="temperature">—°</div>
-          <div class="weather-description" id="weather-description">Загружаем погоду…</div>
+        <div class="weather-actions">
+          <button class="ghost-button" id="change-city" type="button">Изменить город</button>
+          <button class="ghost-button" id="unit-toggle" type="button" title="Изменить единицы температуры">°C</button>
         </div>
       </div>
-      <div class="weather-meta">
-        <span id="feels-like">Ощущается —</span>
-        <span id="wind">Ветер —</span>
+      <div class="weather-current">
+        <div class="current-main">
+          <div class="weather-icon" id="weather-icon">🌙</div>
+          <div>
+            <div class="temperature" id="temperature">—°</div>
+            <div class="weather-description" id="weather-description">Загружаем погоду…</div>
+          </div>
+        </div>
+      </div>
+      <div class="weather-details">
+        <div class="detail"><div class="detail-label">Ощущается</div><div class="detail-value" id="feels-like">—</div></div>
+        <div class="detail"><div class="detail-label">Влажность</div><div class="detail-value" id="humidity">—</div></div>
+        <div class="detail"><div class="detail-label">Осадки</div><div class="detail-value" id="precipitation">—</div></div>
+        <div class="detail"><div class="detail-label">Ветер</div><div class="detail-value" id="wind">—</div></div>
       </div>
       <div class="city-editor" id="city-editor">
         <input id="city-input" type="text" placeholder="Например, Баку" autocomplete="off">
-        <button id="city-save" type="button">Ок</button>
+        <button id="city-save" type="button">Сохранить</button>
       </div>
     </article>
+  </section>
+
+  <section class="card forecast-card">
+    <div class="forecast-heading"><h2>Почасовой прогноз</h2><span id="forecast-location">Ближайшие часы</span></div>
+    <div class="hourly-list" id="hourly-list">
+      <div class="hour"><span class="hour-time">Сейчас</span><span class="hour-icon">🌙</span><span class="hour-temp">—°</span><span class="hour-rain">—</span></div>
+    </div>
+    <div class="forecast-heading" style="margin:18px 0 8px"><h2>На 7 дней</h2><span>Минимум и максимум</span></div>
+    <div class="daily-list" id="daily-list"></div>
   </section>
 
   <form class="search" id="search-form">
     <div class="search-box">
       <span class="search-symbol">⌕</span>
       <input id="search-input" type="text" placeholder="Поиск в интернете или адрес сайта…" autocomplete="off" spellcheck="false">
+      <span class="provider-label" id="provider-label">Google</span>
       <span class="search-hint">Enter ↵</span>
     </div>
   </form>
 
   <div class="section-title">
     <h2>Быстрый доступ</h2>
-    <span>Открывайте любимые сайты</span>
+    <span>Любимые сайты в один клик</span>
   </div>
   <section class="tiles">
-    <a class="tile" href="https://www.google.com/" target="_blank"><span class="tile-icon google">G</span><span class="tile-name">Google</span></a>
-    <a class="tile" href="https://www.youtube.com/" target="_blank"><span class="tile-icon youtube">▶</span><span class="tile-name">YouTube</span></a>
-    <a class="tile" href="https://discord.com/app" target="_blank"><span class="tile-icon discord">◒</span><span class="tile-name">Discord</span></a>
-    <a class="tile" href="https://www.wikipedia.org/" target="_blank"><span class="tile-icon wiki">W</span><span class="tile-name">Wikipedia</span></a>
-    <a class="tile" href="https://duckduckgo.com/" target="_blank"><span class="tile-icon duck">D</span><span class="tile-name">DuckDuckGo</span></a>
-    <a class="tile" href="https://github.com/" target="_blank"><span class="tile-icon github">⌘</span><span class="tile-name">GitHub</span></a>
+    <a class="tile" href="https://www.youtube.com/" target="_blank" rel="noopener"><span class="tile-icon youtube"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4.5" fill="#fff"/><path d="M10 8.7 16 12l-6 3.3z" fill="#e82e43"/></svg></span><span class="tile-name">YouTube</span></a>
+    <a class="tile" href="https://discord.com/app" target="_blank" rel="noopener"><span class="tile-icon discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M19.7 5.1A18 18 0 0 0 15.3 3.7l-.5 1a16.4 16.4 0 0 0-5.6 0l-.5-1a18 18 0 0 0-4.4 1.4C1.5 9.2.7 13.2 1.1 17.1a18 18 0 0 0 5.4 2.7l1.1-1.8-1.7-.8.4-.3a12.8 12.8 0 0 0 11.4 0l.4.3-1.7.8 1.1 1.8a18 18 0 0 0 5.4-2.7c.5-4.5-.8-8.4-3.7-12Zm-11 9.7c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2Z"/></svg></span><span class="tile-name">Discord</span></a>
+    <a class="tile" href="https://www.google.com/" target="_blank" rel="noopener"><span class="tile-icon google"><span class="google-mark">G</span></span><span class="tile-name">Google</span></a>
+    <a class="tile" href="https://www.wikipedia.org/" target="_blank" rel="noopener"><span class="tile-icon wikipedia"><span class="wikipedia-mark">W</span></span><span class="tile-name">Wikipedia</span></a>
+    <a class="tile" href="https://github.com/" target="_blank" rel="noopener"><span class="tile-icon github"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#17181d" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.1c-3.1.68-3.76-1.31-3.76-1.31-.5-1.28-1.24-1.62-1.24-1.62-1.02-.7.08-.68.08-.68 1.12.08 1.7 1.15 1.7 1.15 1 1.7 2.6 1.21 3.23.92.1-.72.39-1.21.7-1.49-2.47-.28-5.06-1.24-5.06-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.29-2.6 5.24-5.08 5.51.4.35.75 1.03.75 2.08v3.08c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/></svg></span><span class="tile-name">GitHub</span></a>
+    <a class="tile" href="https://web.telegram.org/" target="_blank" rel="noopener"><span class="tile-icon telegram"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="m21.7 4.5-3.2 15c-.24 1.06-.86 1.31-1.75.82l-4.84-3.57-2.34 2.25c-.26.26-.48.48-.98.48l.35-4.93 8.97-8.1c.39-.35-.09-.55-.6-.2L6.22 13.35l-4.75-1.48c-1.03-.32-1.05-1.03.21-1.52L20.2 3.1c.87-.32 1.64.2 1.5 1.4Z"/></svg></span><span class="tile-name">Telegram</span></a>
+    <a class="tile" href="https://www.roblox.com/" target="_blank" rel="noopener"><span class="tile-icon roblox"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#24252d" d="m6.1 1.8 16.1 4.3-4.3 16.1L1.8 17.9 6.1 1.8Zm2.1 5.8-1.5 5.5 5.5 1.5 1.5-5.5-5.5-1.5Z"/></svg></span><span class="tile-name">Roblox</span></a>
+    <a class="tile" href="https://duckduckgo.com/" target="_blank" rel="noopener"><span class="tile-icon duckduckgo"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#fff"/><path fill="#de7723" d="M8 12.2c0-3.2 2.1-5.2 5-5.2 2.1 0 3.5 1.2 3.5 3.2 0 1.5-.8 2.4-2.2 2.9l2.4 3.5H9.2L11 14c-1.9-.1-3- .7-3-1.8Z"/><circle cx="14.8" cy="10.6" r=".8" fill="#333"/></svg></span><span class="tile-name">DuckDuckGo</span></a>
   </section>
 
-  <div class="footer">
+  <footer class="footer">
     <span>Новая вкладка RustV</span>
     <span class="status" id="weather-status">Погода обновляется автоматически</span>
-  </div>
+  </footer>
 </main>
 <script>
 (() => {
   "use strict";
   const SEARCH_PROVIDER = "__SEARCH_PROVIDER__";
+  const providerNames = { google: "Google", duckduckgo: "DuckDuckGo", duck: "Duck.com", youtube: "YouTube", wikipedia: "Wikipedia" };
+  document.getElementById("provider-label").textContent = providerNames[SEARCH_PROVIDER] || "Google";
 
   const clock = document.getElementById("clock");
   const date = document.getElementById("date");
   const greeting = document.getElementById("greeting");
-
   function updateClock() {
     const now = new Date();
     clock.textContent = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(now);
-    date.textContent = new Intl.DateTimeFormat("ru-RU", {
-      weekday: "long", day: "numeric", month: "long", year: "numeric"
-    }).format(now);
+    date.textContent = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
     const hour = now.getHours();
     greeting.textContent = hour < 6 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Хорошего дня" : "Добрый вечер";
   }
@@ -228,24 +306,39 @@ button, input { font: inherit; }
     const query = searchInput.value.trim();
     if (!query) return;
     const looksLikeUrl = /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(query);
-    window.location.href = looksLikeUrl
-      ? (query.startsWith("http") ? query : "https://" + query)
-      : searchUrl(query);
+    window.location.href = looksLikeUrl ? (query.startsWith("http") ? query : "https://" + query) : searchUrl(query);
   });
 
   let place = { name: "Баку", latitude: 40.4093, longitude: 49.8671 };
+  let unit = "celsius";
+  try {
+    const savedPlace = JSON.parse(localStorage.getItem("rustv-weather-place") || "null");
+    if (savedPlace && typeof savedPlace.name === "string" && Number.isFinite(savedPlace.latitude) && Number.isFinite(savedPlace.longitude)) place = savedPlace;
+    const savedUnit = localStorage.getItem("rustv-weather-unit");
+    if (savedUnit === "fahrenheit") unit = savedUnit;
+  } catch (_) {}
   const weatherPlace = document.getElementById("weather-place");
   const temperature = document.getElementById("temperature");
   const weatherIcon = document.getElementById("weather-icon");
   const weatherDescription = document.getElementById("weather-description");
   const feelsLike = document.getElementById("feels-like");
+  const humidity = document.getElementById("humidity");
+  const precipitation = document.getElementById("precipitation");
   const wind = document.getElementById("wind");
   const status = document.getElementById("weather-status");
+  const hourlyList = document.getElementById("hourly-list");
+  const dailyList = document.getElementById("daily-list");
+  const unitToggle = document.getElementById("unit-toggle");
 
+  function toDisplayTemperature(value) {
+    if (!Number.isFinite(Number(value))) return "—";
+    const c = Number(value);
+    return Math.round(unit === "fahrenheit" ? c * 9 / 5 + 32 : c) + "°";
+  }
   function weatherInfo(code, isDay) {
     if (code === 0) return [isDay ? "☀️" : "🌙", "Ясно"];
     if (code === 1) return [isDay ? "🌤️" : "🌙", "Преимущественно ясно"];
-    if (code === 2) return ["⛅", "Переменная облачность"];
+    if (code === 2) return [isDay ? "⛅" : "☁️", "Переменная облачность"];
     if (code === 3) return ["☁️", "Пасмурно"];
     if (code === 45 || code === 48) return ["🌫️", "Туман"];
     if ([51, 53, 55, 56, 57].includes(code)) return ["🌦️", "Морось"];
@@ -254,18 +347,65 @@ button, input { font: inherit; }
     if ([95, 96, 99].includes(code)) return ["⛈️", "Гроза"];
     return ["🌤️", "Погодные условия"];
   }
+  function hourLabel(value, index) {
+    if (index === 0) return "Сейчас";
+    const dateValue = new Date(value + ":00");
+    return new Intl.DateTimeFormat("ru-RU", { hour: "2-digit" }).format(dateValue);
+  }
+  function dayLabel(value, index) {
+    if (index === 0) return "Сегодня";
+    const dateValue = new Date(value + "T12:00:00");
+    return new Intl.DateTimeFormat("ru-RU", { weekday: "short" }).format(dateValue);
+  }
+  function renderHourly(hourly, startIndex) {
+    if (!hourly || !hourly.time) return;
+    const pieces = [];
+    for (let offset = 0; offset < 6; offset++) {
+      const index = startIndex + offset;
+      if (!hourly.time[index]) break;
+      const info = weatherInfo(hourly.weather_code[index], hourly.is_day[index] === 1);
+      const rain = hourly.precipitation_probability[index];
+      pieces.push(
+        '<div class="hour"><span class="hour-time">' + hourLabel(hourly.time[index], offset) +
+        '</span><span class="hour-icon">' + info[0] + '</span><span class="hour-temp">' +
+        toDisplayTemperature(hourly.temperature_2m[index]) + '</span><span class="hour-rain">' +
+        (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% дождь" : " ") + '</span></div>'
+      );
+    }
+    hourlyList.innerHTML = pieces.join("");
+  }
+  function renderDaily(daily) {
+    if (!daily || !daily.time) return;
+    const pieces = [];
+    for (let i = 0; i < Math.min(7, daily.time.length); i++) {
+      const info = weatherInfo(daily.weather_code[i], true);
+      const rain = daily.precipitation_probability_max[i];
+      pieces.push(
+        '<div class="day"><span class="day-name">' + dayLabel(daily.time[i], i) +
+        '</span><span class="day-icon">' + info[0] + '</span><span class="day-range">' +
+        toDisplayTemperature(daily.temperature_2m_max[i]) + ' / ' +
+        toDisplayTemperature(daily.temperature_2m_min[i]) + '</span><span class="day-rain">' +
+        (Number.isFinite(rain) && rain > 0 ? Math.round(rain) + "% осадки" : "Без осадков") + '</span></div>'
+      );
+    }
+    dailyList.innerHTML = pieces.join("");
+  }
 
   async function loadWeather() {
     weatherPlace.textContent = "Погода · " + place.name;
+    document.getElementById("forecast-location").textContent = "Ближайшие часы · " + place.name;
     weatherDescription.textContent = "Обновляем данные…";
     status.textContent = "Подключаемся к погодному сервису";
+    unitToggle.textContent = unit === "fahrenheit" ? "°F" : "°C";
     try {
       const params = new URLSearchParams({
         latitude: String(place.latitude),
         longitude: String(place.longitude),
         current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m",
+        hourly: "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,weather_code,is_day,wind_speed_10m",
+        daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         timezone: "auto",
-        forecast_days: "1"
+        forecast_days: "7"
       });
       const response = await fetch("https://api.open-meteo.com/v1/forecast?" + params.toString(), { cache: "no-store" });
       if (!response.ok) throw new Error("HTTP " + response.status);
@@ -273,51 +413,73 @@ button, input { font: inherit; }
       const current = data.current;
       if (!current) throw new Error("Нет текущих погодных данных");
       const info = weatherInfo(current.weather_code, current.is_day === 1);
-      temperature.textContent = Math.round(current.temperature_2m) + "°";
+      temperature.textContent = toDisplayTemperature(current.temperature_2m);
       weatherIcon.textContent = info[0];
-      weatherDescription.textContent = info[1] + " · влажность " + Math.round(current.relative_humidity_2m) + "%";
-      feelsLike.textContent = "Ощущается " + Math.round(current.apparent_temperature) + "°";
-      wind.textContent = "Ветер " + Math.round(current.wind_speed_10m) + " км/ч";
-      status.textContent = "Данные погоды · Open-Meteo";
+      weatherDescription.textContent = info[1];
+      feelsLike.textContent = toDisplayTemperature(current.apparent_temperature);
+      humidity.textContent = Math.round(current.relative_humidity_2m) + "%";
+      wind.textContent = Math.round(current.wind_speed_10m) + " км/ч";
+      const hourly = data.hourly;
+      let startIndex = 0;
+      if (hourly && hourly.time && current.time) {
+        const currentHour = current.time.slice(0, 13);
+        const exact = hourly.time.findIndex(value => value.slice(0, 13) === currentHour);
+        startIndex = exact >= 0 ? exact : Math.max(0, hourly.time.findIndex(value => value >= current.time));
+      }
+      const rainChance = hourly && hourly.precipitation_probability ? hourly.precipitation_probability[startIndex] : null;
+      precipitation.textContent = Number.isFinite(rainChance) ? Math.round(rainChance) + "%" : "—";
+      renderHourly(hourly, startIndex);
+      renderDaily(data.daily);
+      status.textContent = "Погода обновлена · Open-Meteo";
     } catch (error) {
       weatherDescription.textContent = "Погода временно недоступна";
-      feelsLike.textContent = "Проверьте подключение";
-      wind.textContent = "";
-      status.textContent = "Не удалось обновить погоду";
+      feelsLike.textContent = "—";
+      humidity.textContent = "—";
+      precipitation.textContent = "—";
+      wind.textContent = "—";
+      hourlyList.innerHTML = '<div class="hour"><span class="hour-time">Нет данных</span><span class="hour-icon">🌫️</span><span class="hour-temp">—</span><span class="hour-rain">Проверьте сеть</span></div>';
+      dailyList.innerHTML = "";
+      status.textContent = "Не удалось получить прогноз. Проверьте интернет.";
     }
   }
 
-  const editor = document.getElementById("city-editor");
-  const cityInput = document.getElementById("city-input");
   document.getElementById("change-city").addEventListener("click", () => {
+    const editor = document.getElementById("city-editor");
+    const input = document.getElementById("city-input");
     editor.classList.toggle("show");
     if (editor.classList.contains("show")) {
-      cityInput.value = place.name;
-      cityInput.focus();
-      cityInput.select();
+      input.value = place.name.split(",")[0];
+      input.focus();
+      input.select();
     }
   });
-
   async function changeCity() {
-    const name = cityInput.value.trim();
+    const input = document.getElementById("city-input");
+    const name = input.value.trim();
     if (!name) return;
     status.textContent = "Ищем город…";
     try {
-      const params = new URLSearchParams({ name, count: "1", language: "ru", format: "json" });
+      const params = new URLSearchParams({ name: name, count: "1", language: "ru", format: "json" });
       const response = await fetch("https://geocoding-api.open-meteo.com/v1/search?" + params.toString());
       if (!response.ok) throw new Error("Город не найден");
       const data = await response.json();
       if (!data.results || !data.results.length) throw new Error("Город не найден");
       const result = data.results[0];
       place = { name: [result.name, result.country].filter(Boolean).join(", "), latitude: result.latitude, longitude: result.longitude };
-      editor.classList.remove("show");
+      try { localStorage.setItem("rustv-weather-place", JSON.stringify(place)); } catch (_) {}
+      document.getElementById("city-editor").classList.remove("show");
       await loadWeather();
-    } catch (error) {
+    } catch (_) {
       status.textContent = "Не удалось найти город. Проверьте название.";
     }
   }
   document.getElementById("city-save").addEventListener("click", changeCity);
-  cityInput.addEventListener("keydown", event => { if (event.key === "Enter") changeCity(); });
+  document.getElementById("city-input").addEventListener("keydown", event => { if (event.key === "Enter") changeCity(); });
+  unitToggle.addEventListener("click", () => {
+    unit = unit === "celsius" ? "fahrenheit" : "celsius";
+    try { localStorage.setItem("rustv-weather-unit", unit); } catch (_) {}
+    loadWeather();
+  });
   loadWeather();
   window.setInterval(loadWeather, 30 * 60 * 1000);
 })();
