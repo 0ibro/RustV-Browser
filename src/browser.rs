@@ -45,7 +45,7 @@ const MENU_APP_BOOKMARKS: usize = 6209;
 const MENU_BOOKMARK_BASE: usize = 7000;
 const MENU_HISTORY_BASE: usize = 7200;
 const APP_MENU_SUBCLASS_ID: usize = 3;
-const APP_MENU_WIDTH: i32 = 292;
+const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 478;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
@@ -939,16 +939,19 @@ impl Browser {
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut point);
         }
+        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let left = (point.x - APP_MENU_WIDTH + 30).max(8);
-        let top = (point.y + 10).min((screen_height - APP_MENU_HEIGHT - 8).max(8));
+        let left = (point.x - APP_MENU_WIDTH + 22)
+            .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8));
+        let top = (point.y + 10)
+            .clamp(8, (screen_height - APP_MENU_HEIGHT - 8).max(8));
 
         let popup = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser menu"),
-                WS_POPUP | WS_BORDER,
+                WS_POPUP,
                 left,
                 top,
                 APP_MENU_WIDTH,
@@ -963,6 +966,13 @@ impl Browser {
 
         unsafe {
             APP_MENU_HOVER.with(|hover| hover.set(-1));
+            let rounded: i32 = 2;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                popup,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+                &rounded as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&rounded) as u32,
+            );
             let _ = SetWindowSubclass(
                 popup,
                 Some(app_menu_popup_proc),
@@ -1335,16 +1345,16 @@ fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
         "maximize" => 0xE739,
         _ => 0xE774,
     };
-    draw_fluent_glyph(hdc, cx, cy, glyph, color, 18);
+    draw_fluent_glyph(hdc, cx, cy, glyph, color, 21);
 }
 
 fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, size: i32) {
     unsafe {
-        // Use Windows' antialiased Segoe MDL2 Assets icon font instead of one-pixel GDI strokes.
+        // Use the Windows 11 Segoe Fluent Icons font for crisp, antialiased browser controls.
         let font = CreateFontW(
             -size, 0, 0, 0, 400, 0, 0, 0,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, 0u32, w!("Segoe MDL2 Assets"),
+            CLEARTYPE_QUALITY, 0u32, w!("Segoe Fluent Icons"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(font.0));
         let _ = SetTextColor(hdc, color);
