@@ -645,38 +645,57 @@ fn default_install_path() -> PathBuf {
     local.join("Programs").join("RustV Browser")
 }
 
+
+fn ensure_writable_install_dir(requested: &Path) -> Result<PathBuf, String> {
+    let try_directory = |directory: &Path| -> Result<(), std::io::Error> {
+        fs::create_dir_all(directory)?;
+        let probe = directory.join(format!(".rustv-write-test-{}.tmp", std::process::id()));
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)?;
+        drop(file);
+        fs::remove_file(&probe)?;
+        Ok(())
+    };
+
+    match try_directory(requested) {
+        Ok(()) => return Ok(requested.to_path_buf()),
+        Err(error)
+            if error.raw_os_error() == Some(5)
+                || error.kind() == std::io::ErrorKind::PermissionDenied => {}
+        Err(error) => {
+            return Err(describe_io_error(
+                "проверить доступ к папке установки",
+                requested,
+                &error,
+            ));
+        }
+    }
+
+    let local = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let fallback = local.join("RustV").join("Browser").join("Program");
+
+    try_directory(&fallback).map_err(|error| {
+        format!(
+            "Windows запретила запись в выбранную папку и в резервную папку установки.\n\nВыбрано: {}\nРезервная папка: {}\n\nОшибка: {}",
+            requested.display(),
+            fallback.display(),
+            error
+        )
+    })?;
+
+    Ok(fallback)
+}
+
 fn install_browser(
     install_dir: &Path,
     create_desktop_shortcut: bool,
     create_start_menu_shortcut: bool,
 ) -> Result<InstallOutcome, String> {
-    let install_dir = match fs::create_dir_all(install_dir) {
-        Ok(()) => install_dir.to_path_buf(),
-        Err(error)
-            if error.raw_os_error() == Some(5)
-                || error.kind() == std::io::ErrorKind::PermissionDenied =>
-        {
-            let fallback_root = env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(env::temp_dir);
-            let fallback = fallback_root
-                .join("RustV")
-                .join("Browser")
-                .join("Program");
-            fs::create_dir_all(&fallback).map_err(|fallback_error| {
-                format!(
-                    "Windows запретила доступ к выбранной папке и к резервной папке установки.\n\nВыбрано: {}\nРезервная папка: {}\n\nОшибка: {}",
-                    install_dir.display(),
-                    fallback.display(),
-                    fallback_error
-                )
-            })?;
-            fallback
-        }
-        Err(error) => {
-            return Err(describe_io_error("создать папку установки", install_dir, &error));
-        }
-    };
+    let install_dir = ensure_writable_install_dir(install_dir)?;
 
     let download_path = env::temp_dir().join(format!(
         "rustv-browser-{}-download.exe",
