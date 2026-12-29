@@ -282,7 +282,6 @@ fn run_setup() -> Result<(), String> {
         );
 
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = UpdateWindow(hwnd);
     }
 
     SETUP.with(|slot| {
@@ -550,9 +549,11 @@ fn begin_install() {
     });
 
     if let Some((hwnd, install_dir, desktop, start_menu)) = job {
+        let hwnd_raw = hwnd.0 as isize;
         thread::spawn(move || {
             let outcome = install_browser(&install_dir, desktop, start_menu);
             let boxed = Box::new(outcome);
+            let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
             unsafe {
                 let _ = PostMessageW(
                     Some(hwnd),
@@ -573,9 +574,9 @@ fn finish_install(result: Result<InstallOutcome, String>) {
         };
 
         state.busy = false;
-        let _ = EnableWindow(state.install_button, true);
-        let _ = EnableWindow(state.close_button, true);
         unsafe {
+            let _ = EnableWindow(state.install_button, true);
+            let _ = EnableWindow(state.close_button, true);
             let _ = SendMessageW(
                 state.progress,
                 PBM_SETMARQUEE_LOCAL,
@@ -607,23 +608,27 @@ fn finish_install(result: Result<InstallOutcome, String>) {
                     }
                 }
 
-                let _ = SetWindowTextW(state.status, &HSTRING::from("Готово! Браузер установлен и проверен."));
-                let _ = MessageBoxW(
+                unsafe {
+                    let _ = SetWindowTextW(state.status, &HSTRING::from("Готово! Браузер установлен и проверен."));
+                    let _ = MessageBoxW(
                     Some(state.hwnd),
                     &HSTRING::from(message),
                     &HSTRING::from("RustV Browser"),
                     MB_OK | MB_ICONINFORMATION,
-                );
+                    );
+                }
                 let _ = Command::new(&outcome.browser_exe).spawn();
             }
             Err(error) => {
-                let _ = SetWindowTextW(state.status, &HSTRING::from("Установка не завершена. Подробности в сообщении."));
-                let _ = MessageBoxW(
+                unsafe {
+                    let _ = SetWindowTextW(state.status, &HSTRING::from("Установка не завершена. Подробности в сообщении."));
+                    let _ = MessageBoxW(
                     Some(state.hwnd),
                     &HSTRING::from(error),
                     &HSTRING::from("Не удалось установить RustV Browser"),
                     MB_OK | MB_ICONERROR,
-                );
+                    );
+                }
             }
         }
     });
