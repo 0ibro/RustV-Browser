@@ -32,10 +32,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path downloads | Out-Null
-          Copy-Item target/release/rustv-browser.exe downloads/rustv-browser-win-x64.exe -Force
+          $hash = (Get-FileHash "target/release/rustv-browser.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $binaryPath = "downloads/rustv-browser-$hash.exe"
+          Copy-Item target/release/rustv-browser.exe $binaryPath -Force
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add downloads/rustv-browser-win-x64.exe
+          git add -f $binaryPath
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Publish verified RustV Browser binary [skip ci]"
