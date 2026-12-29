@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -19,32 +21,92 @@ const ID_RELOAD: i32 = 103;
 const ID_GO: i32 = 104;
 const ID_NEW_TAB: i32 = 105;
 const ID_ADDRESS: i32 = 106;
+const ID_SEARCH_ENGINE: i32 = 107;
 const ID_TAB_BASE: i32 = 2000;
+
+const CB_ADDSTRING: u32 = 0x0143;
+const CB_SETCURSEL: u32 = 0x014E;
+const CB_GETCURSEL: u32 = 0x0147;
+const CBN_SELCHANGE: u16 = 1;
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
 }
 
-struct Tab {
-    title: String,
-    url: String,
-    button: HWND,
-    controller: Option<ICoreWebView2Controller>,
-    webview: Option<ICoreWebView2>,
+#[derive(Clone, Copy)]
+enum SearchProvider {
+    Google,
+    DuckDuckGo,
+    DuckCom,
+    YouTube,
+    Wikipedia,
 }
 
-pub struct Browser {
-    hwnd: HWND,
-    instance: HINSTANCE,
-    environment: ICoreWebView2Environment,
-    back: HWND,
-    forward: HWND,
-    reload: HWND,
-    go: HWND,
-    new_tab: HWND,
-    address: HWND,
-    tabs: Vec<Tab>,
-    active: usize,
+impl SearchProvider {
+    fn from_saved(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "duckduckgo" => Self::DuckDuckGo,
+            "duck" | "duck.com" => Self::DuckCom,
+            "youtube" => Self::YouTube,
+            "wikipedia" => Self::Wikipedia,
+            _ => Self::Google,
+        }
+    }
+
+    fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::DuckDuckGo,
+            2 => Self::DuckCom,
+            3 => Self::YouTube,
+            4 => Self::Wikipedia,
+            _ => Self::Google,
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Google => 0,
+            Self::DuckDuckGo => 1,
+            Self::DuckCom => 2,
+            Self::YouTube => 3,
+            Self::Wikipedia => 4,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::DuckDuckGo => "duckduckgo",
+            Self::DuckCom => "duck",
+            Self::YouTube => "youtube",
+            Self::Wikipedia => "wikipedia",
+        }
+    }
+
+    fn home(self) -> &'static str {
+        match self {
+            Self::Google => "https://www.google.com/",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::DuckCom => "https://duck.com/",
+            Self::YouTube => "https://www.youtube.com/",
+            Self::Wikipedia => "https://www.wikipedia.org/",
+        }
+    }
+
+    fn search_url(self, query: &str) -> String {
+        let encoded = urlencoding::encode(query);
+        match self {
+            Self::Google => format!("https://www.google.com/search?q={encoded}"),
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
+            Self::DuckCom => format!("https://duck.com/?q={encoded}"),
+            Self::YouTube => format!("https://www.youtube.com/results?search_query={encoded}"),
+            Self::Wikipedia => format!("https://www.wikipedia.org/w/index.php?search={encoded}"),
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT_PROVIDER: RefCell<SearchProvider> = const { RefCell::new(SearchProvider::Google) };
 }
 
 pub fn install(app: Browser) {
@@ -145,6 +207,8 @@ impl Browser {
         let go;
         let new_tab;
         let address;
+        let search_combo;
+        let provider = load_search_provider();
 
         unsafe {
             back = create_control(
@@ -160,18 +224,55 @@ impl Browser {
                 WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
             );
             address = create_control(
-                instance, hwnd, w!("EDIT"), "", 136, 44, 980, 30, ID_ADDRESS,
+                instance, hwnd, w!("EDIT"), "", 136, 44, 820, 30, ID_ADDRESS,
                 WS_EX_CLIENTEDGE, WINDOW_STYLE(0x0080),
             );
             go = create_control(
-                instance, hwnd, w!("BUTTON"), "Open", 1124, 44, 72, 30, ID_GO,
+                instance, hwnd, w!("BUTTON"), "Перейти", 964, 44, 86, 30, ID_GO,
                 WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
             );
             new_tab = create_control(
                 instance, hwnd, w!("BUTTON"), "+", 10, 8, 34, 28, ID_NEW_TAB,
                 WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
             );
+            search_combo = create_control(
+                instance,
+                hwnd,
+                w!("COMBOBOX"),
+                "",
+                1060,
+                44,
+                200,
+                180,
+                ID_SEARCH_ENGINE,
+                WINDOW_EX_STYLE(0),
+                WINDOW_STYLE(0x0020_0003),
+            );
+
+            for label in [
+                "Google",
+                "DuckDuckGo",
+                "Duck.com",
+                "YouTube",
+                "Wikipedia",
+            ] {
+                let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+                let _ = SendMessageW(
+                    search_combo,
+                    CB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(wide.as_ptr() as isize),
+                );
+            }
+            let _ = SendMessageW(
+                search_combo,
+                CB_SETCURSEL,
+                WPARAM(provider.index()),
+                LPARAM(0),
+            );
         }
+
+        CURRENT_PROVIDER.with(|slot| *slot.borrow_mut() = provider);
 
         Self {
             hwnd,
@@ -183,8 +284,10 @@ impl Browser {
             go,
             new_tab,
             address,
+            search_combo,
             tabs: Vec::new(),
             active: 0,
+            search_provider: provider,
         }
     }
 
@@ -196,7 +299,7 @@ impl Browser {
                 self.instance,
                 self.hwnd,
                 w!("BUTTON"),
-                "New tab",
+                "Новая вкладка",
                 50 + (index as i32 * 142),
                 8,
                 136,
@@ -207,9 +310,9 @@ impl Browser {
             )
         };
 
-        let start_url = initial_url.unwrap_or_else(|| "https://duckduckgo.com/".to_string());
+        let start_url = initial_url.unwrap_or_else(|| self.search_provider.home().to_string());
         self.tabs.push(Tab {
-            title: "New tab".to_string(),
+            title: "Новая вкладка".to_string(),
             url: start_url,
             button: tab_button,
             controller: None,
@@ -325,7 +428,7 @@ impl Browser {
     fn update_title(&mut self, index: usize, title: String) {
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.title = if title.trim().is_empty() {
-                "New tab".to_string()
+                "Новая вкладка".to_string()
             } else {
                 title
             };
@@ -379,7 +482,7 @@ impl Browser {
 
     fn navigate_from_address(&mut self) {
         let text = read_control_text(self.address);
-        let url = normalize_address(&text);
+        let url = normalize_address(&text, self.search_provider);
         if url.is_empty() {
             return;
         }
@@ -417,13 +520,33 @@ impl Browser {
         }
     }
 
-    fn on_command(&mut self, command_id: i32) {
+    fn change_search_provider(&mut self) {
+        let selected = unsafe {
+            SendMessageW(self.search_combo, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0
+        };
+        if selected < 0 {
+            return;
+        }
+        let provider = SearchProvider::from_index(selected as usize);
+        self.search_provider = provider;
+        CURRENT_PROVIDER.with(|slot| *slot.borrow_mut() = provider);
+        let path = settings_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(path, provider.key());
+    }
+
+    fn on_command(&mut self, command_id: i32, notification: u16) {
         match command_id {
             ID_BACK => self.navigate_back(),
             ID_FORWARD => self.navigate_forward(),
             ID_RELOAD => self.reload(),
             ID_GO => self.navigate_from_address(),
             ID_NEW_TAB => self.add_tab(None),
+            ID_SEARCH_ENGINE if notification == CBN_SELCHANGE => {
+                self.change_search_provider();
+            }
             _ if command_id >= ID_TAB_BASE => {
                 self.activate_tab((command_id - ID_TAB_BASE) as usize);
             }
@@ -455,9 +578,12 @@ impl Browser {
             let _ = MoveWindow(self.forward, 50, 44, 36, 30, true);
             let _ = MoveWindow(self.reload, 90, 44, 36, 30, true);
 
-            let go_width = 72;
+            let search_width = 188;
+            let search_x = (width - search_width - 12).max(360);
+            let go_width = 78;
             let address_x = 136;
-            let address_width = (width - address_x - go_width - 24).max(120);
+            let address_width = (search_x - address_x - go_width - 18).max(120);
+
             let _ = MoveWindow(self.address, address_x, 44, address_width, 30, true);
             let _ = MoveWindow(
                 self.go,
@@ -467,6 +593,7 @@ impl Browser {
                 30,
                 true,
             );
+            let _ = MoveWindow(self.search_combo, search_x, 44, search_width, 210, true);
         }
 
         let bounds = RECT {
@@ -497,7 +624,47 @@ impl Browser {
     }
 }
 
-fn normalize_address(input: &str) -> String {
+struct Tab {
+    title: String,
+    url: String,
+    button: HWND,
+    controller: Option<ICoreWebView2Controller>,
+    webview: Option<ICoreWebView2>,
+}
+
+pub struct Browser {
+    hwnd: HWND,
+    instance: HINSTANCE,
+    environment: ICoreWebView2Environment,
+    back: HWND,
+    forward: HWND,
+    reload: HWND,
+    go: HWND,
+    new_tab: HWND,
+    address: HWND,
+    search_combo: HWND,
+    tabs: Vec<Tab>,
+    active: usize,
+    search_provider: SearchProvider,
+}
+
+fn settings_path() -> PathBuf {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    root.join("RustV").join("Browser").join("search-provider.txt")
+}
+
+fn load_search_provider() -> SearchProvider {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let saved = fs::read_to_string(path).unwrap_or_else(|_| "google".to_string());
+    SearchProvider::from_saved(&saved)
+}
+
+fn normalize_address(input: &str, provider: SearchProvider) -> String {
     let value = input.trim();
     if value.is_empty() {
         return String::new();
@@ -508,10 +675,7 @@ fn normalize_address(input: &str) -> String {
     }
 
     if value.contains(char::is_whitespace) || !value.contains('.') {
-        return format!(
-            "https://duckduckgo.com/?q={}",
-            urlencoding::encode(value)
-        );
+        return provider.search_url(value);
     }
 
     format!("https://{value}")
@@ -548,7 +712,8 @@ unsafe extern "system" fn window_proc(
         }
         WM_COMMAND => {
             let command_id = (wparam.0 & 0xFFFF) as i32;
-            with_app(|app| app.on_command(command_id));
+            let notification = ((wparam.0 >> 16) & 0xFFFF) as u16;
+            with_app(|app| app.on_command(command_id, notification));
             LRESULT(0)
         }
         WM_DESTROY => {
