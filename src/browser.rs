@@ -8,7 +8,7 @@ use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, DocumentTitleChangedEventHandler,
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -38,6 +38,7 @@ const MENU_APP_BOOKMARK: usize = 6204;
 const MENU_APP_EXTENSIONS: usize = 6205;
 const MENU_APP_UNINSTALL: usize = 6206;
 const MENU_APP_ABOUT: usize = 6207;
+const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
 const TITLEBAR_HEIGHT: i32 = 40;
@@ -45,6 +46,7 @@ const TOOLBAR_TOP: i32 = 40;
 const TOOLBAR_HEIGHT: i32 = 44;
 const WEB_TOP: i32 = 84;
 const WINDOW_BUTTON_WIDTH: i32 = 46;
+const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -281,7 +283,7 @@ impl Browser {
             instance,
             environment,
             address,
-            input_brush: unsafe { CreateSolidBrush(rgb(43, 42, 51)) },
+            input_brush: unsafe { CreateSolidBrush(rgb(57, 55, 65)) },
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 1,
@@ -293,11 +295,13 @@ impl Browser {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
-        let start_url = initial_url.unwrap_or_else(|| self.search_provider.home().to_string());
+        let is_newtab = initial_url.is_none();
+        let start_url = initial_url.unwrap_or_else(|| "rustv://newtab".to_string());
         self.tabs.push(Tab {
             id,
             title: "Новая вкладка".to_string(),
             url: start_url,
+            is_newtab,
             controller: None,
             webview: None,
         });
@@ -328,6 +332,10 @@ impl Browser {
         }
     }
 
+    fn new_tab_document(&self) -> String {
+        NEW_TAB_HTML.replace("__SEARCH_PROVIDER__", self.search_provider.key())
+    }
+
     fn tab_index(&self, id: usize) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
     }
@@ -348,13 +356,35 @@ impl Browser {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
+        // Force an opaque, dark WebView2 backing surface. This prevents the
+        // browser window and desktop from showing through between page paints.
+        if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
+            let background = COREWEBVIEW2_COLOR {
+                A: 255,
+                R: 23,
+                G: 25,
+                B: 31,
+            };
+            unsafe {
+                let _ = controller2.SetDefaultBackgroundColor(background);
+            }
+        }
+
         self.tabs[index].controller = Some(controller);
         self.tabs[index].webview = Some(webview.clone());
         self.install_events(tab_id, &webview);
 
-        let url = self.tabs[index].url.clone();
-        unsafe {
-            let _ = webview.Navigate(&HSTRING::from(url));
+        let is_newtab = self.tabs[index].is_newtab;
+        if is_newtab {
+            let html = self.new_tab_document();
+            unsafe {
+                let _ = webview.NavigateToString(&HSTRING::from(html));
+            }
+        } else {
+            let url = self.tabs[index].url.clone();
+            unsafe {
+                let _ = webview.Navigate(&HSTRING::from(url));
+            }
         }
         self.layout();
     }
@@ -436,8 +466,12 @@ impl Browser {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
+        if self.tabs[index].is_newtab && source.eq_ignore_ascii_case("about:blank") {
+            return;
+        }
         if !source.is_empty() {
             self.tabs[index].url = source.clone();
+            self.tabs[index].is_newtab = false;
         }
         if index == self.active {
             unsafe {
@@ -448,8 +482,9 @@ impl Browser {
 
     fn refresh_address(&self) {
         if let Some(tab) = self.tabs.get(self.active) {
+            let value = if tab.is_newtab { "" } else { tab.url.as_str() };
             unsafe {
-                let _ = SetWindowTextW(self.address, &HSTRING::from(tab.url.as_str()));
+                let _ = SetWindowTextW(self.address, &HSTRING::from(value));
             }
         }
     }
@@ -475,11 +510,13 @@ impl Browser {
 
         if self.tabs.len() == 1 {
             let home = self.search_provider.home().to_string();
-            self.tabs[0].url = home.clone();
+            self.tabs[0].url = "rustv://newtab".to_string();
             self.tabs[0].title = "Новая вкладка".to_string();
+            self.tabs[0].is_newtab = true;
             if let Some(webview) = self.tabs[0].webview.as_ref() {
+                let html = self.new_tab_document();
                 unsafe {
-                    let _ = webview.Navigate(&HSTRING::from(home));
+                    let _ = webview.NavigateToString(&HSTRING::from(html));
                 }
             }
             self.refresh_address();
@@ -519,6 +556,7 @@ impl Browser {
         }
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.url = url.clone();
+            tab.is_newtab = false;
         }
         if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.clone()) {
             unsafe {
@@ -610,6 +648,8 @@ impl Browser {
                 }
                 let _ = fs::write(path, provider.key());
                 self.invalidate();
+                // Choosing a service immediately opens it, e.g. YouTube opens YouTube.
+                self.navigate_home();
             }
         }
     }
@@ -670,7 +710,7 @@ impl Browser {
                 if x >= address_right - 94 && x <= address_right {
                     self.change_search_provider(x, y);
                 } else if x >= 170 && x < address_right - 96 {
-                    unsafe { let _ = SetFocus(Some(self.address)); }
+                    self.focus_address_select_all();
                 } else if x >= width - 282 && x < width - 238 {
                     self.open_downloads();
                 } else if x >= width - 236 && x < width - 192 {
@@ -681,6 +721,18 @@ impl Browser {
                     self.show_app_menu(x, y);
                 }
             }
+        }
+    }
+
+    fn focus_address_select_all(&self) {
+        unsafe {
+            let _ = SetFocus(Some(self.address));
+            let _ = SendMessageW(
+                self.address,
+                EM_SETSEL,
+                Some(WPARAM(0)),
+                Some(LPARAM(-1)),
+            );
         }
     }
 
@@ -819,7 +871,7 @@ impl Browser {
             left: 0,
             top: WEB_TOP,
             right: width,
-            bottom: height.max(103),
+            bottom: height.max(WEB_TOP),
         };
         for (index, tab) in self.tabs.iter().enumerate() {
             if let Some(controller) = &tab.controller {
@@ -953,6 +1005,7 @@ struct Tab {
     id: usize,
     title: String,
     url: String,
+    is_newtab: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
 }
@@ -1229,6 +1282,26 @@ unsafe extern "system" fn address_subclass_proc(
         with_app(|app| app.navigate_from_address());
         return LRESULT(0);
     }
+    if message == WM_SETFOCUS {
+        let result = DefSubclassProc(hwnd, message, wparam, lparam);
+        let _ = SendMessageW(
+            hwnd,
+            EM_SETSEL,
+            Some(WPARAM(0)),
+            Some(LPARAM(-1)),
+        );
+        return result;
+    }
+    if message == WM_LBUTTONUP {
+        let result = DefSubclassProc(hwnd, message, wparam, lparam);
+        let _ = SendMessageW(
+            hwnd,
+            EM_SETSEL,
+            Some(WPARAM(0)),
+            Some(LPARAM(-1)),
+        );
+        return result;
+    }
     if message == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(address_subclass_proc), subclass_id);
     }
@@ -1316,7 +1389,7 @@ unsafe extern "system" fn window_proc(
                     if let Some(app) = value.as_mut() {
                         let dc = HDC(wparam.0 as *mut core::ffi::c_void);
                         let _ = SetTextColor(dc, rgb(239, 237, 245));
-                        let _ = SetBkColor(dc, rgb(43, 42, 51));
+                        let _ = SetBkColor(dc, rgb(57, 55, 65));
                         return app.input_brush;
                     }
                 }
