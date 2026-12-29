@@ -285,7 +285,7 @@ impl Browser {
             instance,
             environment,
             address,
-            input_brush: unsafe { CreateSolidBrush(rgb(57, 55, 65)) },
+            input_brush: unsafe { CreateSolidBrush(rgb(43, 43, 51)) },
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 1,
@@ -666,9 +666,15 @@ impl Browser {
                     let _ = fs::create_dir_all(parent);
                 }
                 let _ = fs::write(path, provider.key());
+                // Changing the provider changes only the search target. It must not
+                // navigate away from the current page or open the provider homepage.
+                let document = self.new_tab_document();
+                for tab in self.tabs.iter().filter(|tab| tab.is_newtab) {
+                    if let Some(webview) = tab.webview.as_ref() {
+                        let _ = webview.NavigateToString(&HSTRING::from(document.clone()));
+                    }
+                }
                 self.invalidate();
-                // Choosing a service immediately opens it, e.g. YouTube opens YouTube.
-                self.navigate_home();
             }
         }
     }
@@ -929,11 +935,17 @@ impl Browser {
         let mut client = RECT::default();
         unsafe { let _ = GetClientRect(self.hwnd, &mut client); }
         let width = client.right - client.left;
+        let height = client.bottom - client.top;
 
-        // Compact Firefox-like layout: tabs in the top row, navigation beneath.
-        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: TITLEBAR_HEIGHT }, rgb(49, 42, 61));
-        fill_rect(hdc, RECT { left: 0, top: TITLEBAR_HEIGHT, right: width, bottom: WEB_TOP }, rgb(38, 37, 44));
-        fill_rect(hdc, RECT { left: 0, top: WEB_TOP - 1, right: width, bottom: WEB_TOP }, rgb(54, 51, 61));
+        // Paint the entire client area first. WebView2 can be momentarily transparent
+        // while a fresh tab is created or its first document is being rendered.
+        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: height }, rgb(24, 25, 31));
+
+        // Firefox-inspired neutral dark chrome: quiet tab strip, clear active tab,
+        // balanced controls and a single continuous toolbar surface.
+        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: TITLEBAR_HEIGHT }, rgb(30, 30, 36));
+        fill_rect(hdc, RECT { left: 0, top: TITLEBAR_HEIGHT, right: width, bottom: WEB_TOP }, rgb(36, 36, 43));
+        fill_rect(hdc, RECT { left: 0, top: WEB_TOP - 1, right: width, bottom: WEB_TOP }, rgb(55, 56, 65));
 
         let tab_width = tab_width_for(width, self.tabs.len());
         let step = tab_width + 5;
@@ -947,11 +959,11 @@ impl Browser {
             };
 
             if index == self.active {
-                draw_round_rect(hdc, rect, 13, rgb(65, 57, 77), rgb(112, 96, 126));
+                draw_round_rect(hdc, rect, 13, rgb(52, 53, 62), rgb(72, 74, 85));
                 fill_rect(
                     hdc,
                     RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 2 },
-                    rgb(177, 148, 190),
+                    rgb(92, 158, 224),
                 );
             }
 
@@ -998,7 +1010,7 @@ impl Browser {
             right: address_right,
             bottom: 80,
         };
-        draw_round_rect(hdc, address_rect, 16, rgb(57, 55, 65), rgb(76, 73, 85));
+        draw_round_rect(hdc, address_rect, 16, rgb(43, 44, 52), rgb(66, 68, 78));
 
         draw_vector_icon(hdc, 184, 63, "shield", rgb(222, 219, 232));
         draw_vector_icon(hdc, 205, 63, "sliders", rgb(201, 197, 214));
@@ -1173,7 +1185,7 @@ unsafe fn gdi_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
 
 fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
     unsafe {
-        let pen = CreatePen(PS_SOLID, 1, color);
+        let pen = CreatePen(PS_SOLID, 2, color);
         let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
         match kind {
             "back" => {
@@ -1253,8 +1265,8 @@ fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
                 gdi_line(hdc, cx - 7, cy + 5, cx + 7, cy + 5);
             }
             "close" => {
-                gdi_line(hdc, cx - 4, cy - 4, cx + 4, cy + 4);
-                gdi_line(hdc, cx - 4, cy + 4, cx + 4, cy - 4);
+                gdi_line(hdc, cx - 5, cy - 5, cx + 5, cy + 5);
+                gdi_line(hdc, cx - 5, cy + 5, cx + 5, cy - 5);
             }
             "plus" => {
                 gdi_line(hdc, cx - 5, cy, cx + 5, cy);
@@ -1430,7 +1442,7 @@ unsafe extern "system" fn window_proc(
                     if let Some(app) = value.as_mut() {
                         let dc = HDC(wparam.0 as *mut core::ffi::c_void);
                         let _ = SetTextColor(dc, rgb(239, 237, 245));
-                        let _ = SetBkColor(dc, rgb(57, 55, 65));
+                        let _ = SetBkColor(dc, rgb(43, 44, 52));
                         return app.input_brush;
                     }
                 }
