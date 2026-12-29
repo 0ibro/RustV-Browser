@@ -456,7 +456,7 @@ fn paint_window(hwnd: HWND) {
         let normal = CreateFontW(
             16, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+            0, w!("Segoe UI"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(normal.0));
         let _ = SetTextColor(hdc, COLORREF(0x00DCD9E8));
@@ -475,7 +475,7 @@ fn paint_window(hwnd: HWND) {
         let small = CreateFontW(
             14, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+            0, w!("Segoe UI"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(small.0));
         let _ = SetTextColor(hdc, COLORREF(0x00545B70));
