@@ -260,15 +260,15 @@ impl Browser {
                 let _ = SendMessageW(
                     search_combo,
                     CB_ADDSTRING,
-                    WPARAM(0),
-                    LPARAM(wide.as_ptr() as isize),
+                    Some(WPARAM(0)),
+                    Some(LPARAM(wide.as_ptr() as isize)),
                 );
             }
             let _ = SendMessageW(
                 search_combo,
                 CB_SETCURSEL,
-                WPARAM(provider.index()),
-                LPARAM(0),
+                Some(WPARAM(provider.index())),
+                Some(LPARAM(0)),
             );
         }
 
@@ -522,7 +522,7 @@ impl Browser {
 
     fn change_search_provider(&mut self) {
         let selected = unsafe {
-            SendMessageW(self.search_combo, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0
+            SendMessageW(self.search_combo, CB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0
         };
         if selected < 0 {
             return;
