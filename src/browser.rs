@@ -742,7 +742,7 @@ impl Browser {
                 } else if x >= width - 236 && x < width - 192 {
                     self.add_bookmark();
                 } else if x >= width - 190 && x < width - 146 {
-                    self.show_info("Поддержка расширений пока не добавлена в RustV Browser.");
+                    self.open_bookmarks();
                 } else if x >= width - 144 {
                     self.show_app_menu(x, y);
                 }
@@ -1110,7 +1110,7 @@ impl Browser {
         // Downloads, bookmarks, add-ons and the main application menu.
         draw_toolbar_button(hdc, width - 260, 62, "download");
         draw_toolbar_button(hdc, width - 215, 62, "bookmark");
-        draw_toolbar_button(hdc, width - 171, 62, "extensions");
+        draw_toolbar_button(hdc, width - 171, 62, "bookmark");
         draw_toolbar_button(hdc, width - 126, 62, "menu");
     }
 
