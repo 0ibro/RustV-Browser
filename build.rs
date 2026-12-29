@@ -1,14 +1,9 @@
-use std::{env, fs, path::PathBuf};
+use std::env;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=RUSTV_BROWSER_EXE");
+    println!("cargo:rerun-if-env-changed=RUSTV_BROWSER_SHA256");
 
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is not set"));
-    let embedded = out_dir.join("rustv-browser.exe");
-
-    if let Some(source) = env::var_os("RUSTV_BROWSER_EXE") {
-        fs::copy(source, &embedded).expect("Could not embed rustv-browser.exe");
-    } else if !embedded.exists() {
-        fs::write(&embedded, []).expect("Could not create empty browser placeholder");
+    if let Ok(hash) = env::var("RUSTV_BROWSER_SHA256") {
+        println!("cargo:rustc-env=RUSTV_BROWSER_SHA256={hash}");
     }
 }
