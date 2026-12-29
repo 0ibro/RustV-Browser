@@ -34,7 +34,7 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
+    DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE,
@@ -2292,7 +2292,20 @@ unsafe extern "system" fn saved_pages_popup_proc(
             match action {
                 1 => {
                     if let Some(path) = target {
-                        let _ = Command::new(path).spawn();
+                        let path = HSTRING::from(path);
+                        let result = unsafe {
+                            ShellExecuteW(
+                                Some(parent),
+                                w!("open"),
+                                &path,
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                SW_SHOWNORMAL,
+                            )
+                        };
+                        if result.0 as isize <= 32 {
+                            with_app(|app| app.show_error("Windows не смог открыть выбранный файл загрузки."));
+                        }
                     }
                 }
                 2 => {
