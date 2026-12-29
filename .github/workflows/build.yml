@@ -6,15 +6,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-x64:
-    name: Windows x64 browser and installer
+    name: Windows x64 browser and bootstrap installer
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
@@ -25,10 +27,26 @@ jobs:
       - name: Build browser
         run: cargo build --release --bin rustv-browser
 
-      - name: Build self-contained installer
+      - name: Publish verified browser download
         shell: pwsh
         run: |
-          $env:RUSTV_BROWSER_EXE = (Resolve-Path "target/release/rustv-browser.exe").Path
+          New-Item -ItemType Directory -Force -Path downloads | Out-Null
+          Copy-Item target/release/rustv-browser.exe downloads/rustv-browser-win-x64.exe -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add downloads/rustv-browser-win-x64.exe
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Publish verified RustV Browser binary [skip ci]"
+            git push origin HEAD:main
+          }
+
+      - name: Build small online installer
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "target/release/rustv-browser.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:RUSTV_BROWSER_SHA256 = $hash
+          Write-Host "Browser SHA-256: $hash"
           cargo build --release --bin rustv-setup
 
       - name: Prepare distribution
@@ -38,6 +56,8 @@ jobs:
           Copy-Item target/release/rustv-browser.exe dist/RustV-Browser-Portable.exe
           Copy-Item target/release/rustv-setup.exe dist/RustV-Browser-Setup.exe
           Copy-Item README.md dist/
+          $hash = (Get-FileHash "target/release/rustv-browser.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path dist/RustV-Browser-SHA256.txt -Value $hash
           Compress-Archive -Path dist/* -DestinationPath RustV-Browser-windows-x64.zip -Force
 
       - name: Upload Windows package
