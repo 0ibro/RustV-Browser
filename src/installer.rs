@@ -52,7 +52,8 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
     if args.first().map(String::as_str) == Some("--remove-folder") {
-        finalize_uninstall(args.get(1).map(PathBuf::from));
+        let remove_profile = args.iter().any(|arg| arg == "--remove-data");
+        finalize_uninstall(args.get(1).map(PathBuf::from), remove_profile);
         return;
     }
 
@@ -521,13 +522,6 @@ fn uninstall() {
         "Пользовательские данные",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
     );
-    if data_answer == IDYES {
-        let local = env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(env::temp_dir);
-        let _ = fs::remove_dir_all(local.join("RustV").join("Browser"));
-    }
-
     remove_shortcuts();
     remove_uninstall_entry();
 
@@ -555,10 +549,13 @@ fn uninstall() {
         return;
     }
 
-    match Command::new(&helper)
-        .arg("--remove-folder")
-        .arg(&install_dir)
-        .spawn()
+    let mut helper_command = Command::new(&helper);
+    helper_command.arg("--remove-folder").arg(&install_dir);
+    if data_answer == IDYES {
+        helper_command.arg("--remove-data");
+    }
+
+    match helper_command.spawn()
     {
         Ok(_) => {
             show_message(
@@ -578,7 +575,7 @@ fn uninstall() {
     };
 }
 
-fn finalize_uninstall(install_dir: Option<PathBuf>) {
+fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
     let Some(install_dir) = install_dir else {
         return;
     };
@@ -602,6 +599,21 @@ fn finalize_uninstall(install_dir: Option<PathBuf>) {
             "Удаление не завершено",
             MB_OK | MB_ICONERROR,
         );
+    }
+
+    if removed && remove_profile {
+        let local = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir);
+        let profile = local.join("RustV").join("Browser");
+        if let Err(error) = fs::remove_dir_all(&profile) {
+            show_message(
+                None,
+                &format!("Браузер удалён, но профиль не удалось очистить: {error}"),
+                "Очистка профиля",
+                MB_OK | MB_ICONWARNING,
+            );
+        }
     }
 
     if let Ok(helper_path) = env::current_exe() {
