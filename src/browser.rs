@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Gdi::{
     DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect,
     LineTo, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
-    DEFAULT_PITCH, FW_NORMAL, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
+    FW_NORMAL, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
     HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, PS_SOLID, TRANSPARENT,
 };
@@ -1316,9 +1316,9 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     unsafe {
         // Use Windows' antialiased Segoe MDL2 Assets icon font instead of one-pixel GDI strokes.
         let font = CreateFontW(
-            -size, 0, 0, 0, FW_NORMAL.0, 0, 0, 0,
+            -size, 0, 0, 0, 400, 0, 0, 0,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH.0, w!("Segoe MDL2 Assets"),
+            CLEARTYPE_QUALITY, FW_NORMAL.0, w!("Segoe MDL2 Assets"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(font.0));
         let _ = SetTextColor(hdc, color);
