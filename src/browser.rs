@@ -8,10 +8,10 @@ use webview2_com::{
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, DrawTextW, FillRect, SetBkColor, SetBkMode,
-    SetTextColor, COLORREF, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
+    SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
     DT_VCENTER, HBRUSH, HDC, HGDIOBJ, TRANSPARENT,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -171,7 +171,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
         .map_err(|error| format!("Could not create the browser window: {error}"))?;
 
         // Use the Windows dark title bar where the OS supports it.
-        let enabled = windows::Win32::Foundation::BOOL(1);
+        let enabled: i32 = 1;
         let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
             hwnd,
             windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20),
@@ -653,8 +653,8 @@ impl Browser {
 
     fn draw_item(&self, item: &DRAWITEMSTRUCT) {
         let control_id = item.CtlID as i32;
-        let pressed = (item.itemState & 0x0001) != 0;
-        let disabled = (item.itemState & 0x0004) != 0;
+        let pressed = (item.itemState.0 & 0x0001) != 0;
+        let disabled = (item.itemState.0 & 0x0004) != 0;
 
         let (label, background, foreground, left_align, active_tab) =
             if control_id == ID_BACK {
@@ -712,13 +712,13 @@ impl Browser {
                 text_rect.left += 12;
                 text_rect.right -= 10;
             }
-            let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
             let flags = if left_align {
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
             } else {
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
             };
-            let _ = DrawTextW(item.hDC, PCWSTR(wide.as_ptr()), -1, &mut text_rect, flags);
+            let _ = DrawTextW(item.hDC, &mut wide, &mut text_rect, flags);
 
             if active_tab {
                 let underline = RECT {
