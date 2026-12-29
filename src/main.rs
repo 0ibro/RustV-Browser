@@ -9,9 +9,10 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, MessageBoxW, TranslateMessage, DispatchMessageW, MB_ICONERROR, MB_OK, SW_SHOW,
-    ShowWindow, UpdateWindow,
+    ShowWindow,
 };
 
 fn main() {
