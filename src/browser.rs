@@ -42,8 +42,6 @@ const MENU_APP_UNINSTALL: usize = 6206;
 const MENU_APP_ABOUT: usize = 6207;
 const MENU_APP_HISTORY: usize = 6208;
 const MENU_APP_BOOKMARKS: usize = 6209;
-const MENU_BOOKMARK_BASE: usize = 7000;
-const MENU_HISTORY_BASE: usize = 7200;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 478;
@@ -796,7 +794,6 @@ impl Browser {
         self.open_saved_pages(
             "history.txt",
             "История пока пуста.",
-            MENU_HISTORY_BASE,
         );
     }
 
@@ -804,11 +801,10 @@ impl Browser {
         self.open_saved_pages(
             "bookmarks.txt",
             "Закладок пока нет. Нажми звёздочку справа от адресной строки, чтобы сохранить страницу.",
-            MENU_BOOKMARK_BASE,
         );
     }
 
-    fn open_saved_pages(&mut self, file_name: &str, empty_message: &str, id_base: usize) {
+    fn open_saved_pages(&mut self, file_name: &str, empty_message: &str) {
         let path = settings_path().with_file_name(file_name);
         let content = match fs::read_to_string(path) {
             Ok(content) => content,
