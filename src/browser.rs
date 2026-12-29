@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -12,9 +13,9 @@ use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FillRect, GetStockObject, InvalidateRect, PAINTSTRUCT, RoundRect, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
+    BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW,
+    EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
+    RoundRect, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
     HGDIOBJ, PS_SOLID, TRANSPARENT,
 };
@@ -30,10 +31,20 @@ const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
 const ID_ADDRESS: i32 = 106;
 const ADDRESS_SUBCLASS_ID: usize = 1;
 const MENU_SEARCH_BASE: usize = 6100;
-const TAB_TOP: i32 = 6;
-const TAB_HEIGHT: i32 = 38;
-const TOOLBAR_TOP: i32 = 53;
-const TOOLBAR_HEIGHT: i32 = 47;
+const MENU_APP_NEW_TAB: usize = 6201;
+const MENU_APP_HOME: usize = 6202;
+const MENU_APP_DOWNLOADS: usize = 6203;
+const MENU_APP_BOOKMARK: usize = 6204;
+const MENU_APP_EXTENSIONS: usize = 6205;
+const MENU_APP_UNINSTALL: usize = 6206;
+const MENU_APP_ABOUT: usize = 6207;
+const TAB_TOP: i32 = 2;
+const TAB_HEIGHT: i32 = 36;
+const TITLEBAR_HEIGHT: i32 = 40;
+const TOOLBAR_TOP: i32 = 40;
+const TOOLBAR_HEIGHT: i32 = 44;
+const WEB_TOP: i32 = 84;
+const WINDOW_BUTTON_WIDTH: i32 = 46;
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -141,7 +152,7 @@ pub fn start() {
 
 pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
     let class = WNDCLASSW {
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
@@ -163,7 +174,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             WINDOW_EX_STYLE(0),
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1320,
@@ -237,10 +248,10 @@ impl Browser {
                 hwnd,
                 w!("EDIT"),
                 "",
-                204,
-                60,
-                700,
-                32,
+                226,
+                47,
+                620,
+                30,
                 ID_ADDRESS,
                 WINDOW_EX_STYLE(0),
                 // Borderless single-line edit. Its rounded shell is painted by the parent.
@@ -606,20 +617,36 @@ impl Browser {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
-        if y >= TAB_TOP && y <= TAB_TOP + TAB_HEIGHT + 4 {
+        if (0..TITLEBAR_HEIGHT).contains(&y) {
+            if x >= width - WINDOW_BUTTON_WIDTH {
+                unsafe { let _ = DestroyWindow(self.hwnd); }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 2 {
+                unsafe {
+                    let command = if IsZoomed(self.hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                    let _ = ShowWindow(self.hwnd, command);
+                }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 3 {
+                unsafe { let _ = ShowWindow(self.hwnd, SW_MINIMIZE); }
+                return;
+            }
+
             let tab_width = tab_width_for(width, self.tabs.len());
-            let step = tab_width + 7;
-            let plus_x = 14 + self.tabs.len() as i32 * step;
-            if x >= plus_x && x <= plus_x + 36 {
+            let step = tab_width + 5;
+            let plus_x = 12 + self.tabs.len() as i32 * step;
+            if x >= plus_x && x <= plus_x + 34 {
                 self.add_tab(None);
                 return;
             }
 
             for index in 0..self.tabs.len() {
-                let left = 14 + index as i32 * step;
+                let left = 12 + index as i32 * step;
                 let right = left + tab_width;
                 if x >= left && x <= right {
-                    if x >= right - 31 {
+                    if x >= right - 34 {
                         self.close_tab(index);
                     } else {
                         self.activate_tab(index);
@@ -630,21 +657,132 @@ impl Browser {
         }
 
         if (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
-            if (12..48).contains(&x) {
+            if (10..44).contains(&x) {
+                self.show_info("Боковая панель появится в следующем обновлении.");
+            } else if (48..82).contains(&x) {
                 self.navigate_back();
-            } else if (52..88).contains(&x) {
+            } else if (84..118).contains(&x) {
                 self.navigate_forward();
-            } else if (92..128).contains(&x) {
+            } else if (120..154).contains(&x) {
                 self.reload();
-            } else if (132..166).contains(&x) {
-                self.navigate_home();
-            } else if x >= width - 145 {
-                self.change_search_provider(x, y);
-            } else if x >= 170 {
-                unsafe {
-                    let _ = SetFocus(Some(self.address));
+            } else {
+                let address_right = width - 300;
+                if x >= address_right - 94 && x <= address_right {
+                    self.change_search_provider(x, y);
+                } else if x >= 170 && x < address_right - 96 {
+                    unsafe { let _ = SetFocus(Some(self.address)); }
+                } else if x >= width - 282 && x < width - 238 {
+                    self.open_downloads();
+                } else if x >= width - 236 && x < width - 192 {
+                    self.add_bookmark();
+                } else if x >= width - 190 && x < width - 146 {
+                    self.show_info("Поддержка расширений пока не добавлена в RustV Browser.");
+                } else if x >= width - 144 {
+                    self.show_app_menu(x, y);
                 }
             }
+        }
+    }
+
+    fn caption_drag_area(&self, x: i32, y: i32) -> bool {
+        if !(0..TITLEBAR_HEIGHT).contains(&y) { return false; }
+        let width = self.client_width();
+        if x >= width - WINDOW_BUTTON_WIDTH * 3 { return false; }
+
+        let tab_width = tab_width_for(width, self.tabs.len());
+        let step = tab_width + 5;
+        for index in 0..self.tabs.len() {
+            let left = 12 + index as i32 * step;
+            if (left..=left + tab_width).contains(&x) { return false; }
+        }
+        let plus_x = 12 + self.tabs.len() as i32 * step;
+        !(plus_x..=plus_x + 34).contains(&x)
+    }
+
+    fn open_downloads(&self) {
+        let downloads = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Downloads");
+        let _ = Command::new("explorer.exe").arg(downloads).spawn();
+    }
+
+    fn add_bookmark(&self) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        let path = settings_path().with_file_name("bookmarks.txt");
+        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
+        let entry = format!("{}\t{}\n", tab.title.replace('\r', " ").replace('\n', " "), tab.url);
+        let result = fs::OpenOptions::new().create(true).append(true).open(&path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, entry.as_bytes()));
+        if let Err(error) = result {
+            self.show_error(&format!("Не удалось сохранить закладку: {error}"));
+        } else {
+            self.show_info("Страница добавлена в закладки.");
+        }
+    }
+
+    fn uninstall_browser(&self) {
+        let Ok(current_exe) = std::env::current_exe() else {
+            self.show_error("Не удалось определить расположение RustV Browser.");
+            return;
+        };
+        let Some(directory) = current_exe.parent() else {
+            self.show_error("Не удалось найти папку установки RustV Browser.");
+            return;
+        };
+        let uninstaller = directory.join("uninstall.exe");
+        if !uninstaller.is_file() {
+            self.show_info("Это Portable-версия. Чтобы удалить её, закрой браузер и удали файл RustV-Browser-Portable.exe.\n\nВ установленной версии деинсталлятор находится рядом с браузером.");
+            return;
+        }
+
+        match Command::new(&uninstaller).arg("--uninstall").spawn() {
+            Ok(_) => unsafe { let _ = DestroyWindow(self.hwnd); },
+            Err(error) => self.show_error(&format!("Не удалось запустить удаление:\n{error}")),
+        }
+    }
+
+    fn show_app_menu(&mut self, x: i32, y: i32) {
+        let menu = match unsafe { CreatePopupMenu() } { Ok(menu) => menu, Err(_) => return };
+        unsafe {
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_NEW_TAB, w!("Новая вкладка"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HOME, w!("Домашняя страница"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_DOWNLOADS, w!("Загрузки"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARK, w!("Добавить в закладки"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_EXTENSIONS, w!("Расширения"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_UNINSTALL, w!("Удалить RustV Browser"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_ABOUT, w!("О RustV Browser"));
+
+            let mut point = POINT { x, y };
+            let _ = ClientToScreen(self.hwnd, &mut point);
+            let selected = TrackPopupMenu(
+                menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                point.x, point.y, Some(0), self.hwnd, None,
+            );
+            let command = selected.0 as usize;
+            let _ = DestroyMenu(menu);
+
+            match command {
+                MENU_APP_NEW_TAB => self.add_tab(None),
+                MENU_APP_HOME => self.navigate_home(),
+                MENU_APP_DOWNLOADS => self.open_downloads(),
+                MENU_APP_BOOKMARK => self.add_bookmark(),
+                MENU_APP_EXTENSIONS => self.show_info("Поддержка расширений пока не добавлена в RustV Browser."),
+                MENU_APP_UNINSTALL => self.uninstall_browser(),
+                MENU_APP_ABOUT => self.show_info("RustV Browser 0.3\nБраузерная оболочка на Rust с движком WebView2."),
+                _ => {}
+            }
+        }
+    }
+
+    fn show_info(&self, message: &str) {
+        unsafe {
+            let _ = MessageBoxW(
+                Some(self.hwnd), &HSTRING::from(message),
+                &HSTRING::from("RustV Browser"), MB_OK | MB_ICONINFORMATION,
+            );
         }
     }
 
@@ -664,22 +802,22 @@ impl Browser {
         let width = (client.right - client.left).max(0);
         let height = (client.bottom - client.top).max(0);
 
-        let address_left = 204;
-        let address_right = (width - 164).max(address_left + 120);
+        let address_left = 226;
+        let address_right = (width - 300).max(address_left + 180);
         unsafe {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 8,
-                address_right - address_left - 4,
-                31,
+                TOOLBAR_TOP + 7,
+                address_right - address_left - 100,
+                30,
                 true,
             );
         }
 
         let web_bounds = RECT {
             left: 0,
-            top: 103,
+            top: WEB_TOP,
             right: width,
             bottom: height.max(103),
         };
@@ -696,137 +834,101 @@ impl Browser {
 
     fn paint(&self, hdc: HDC) {
         let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut client);
-        }
+        unsafe { let _ = GetClientRect(self.hwnd, &mut client); }
         let width = client.right - client.left;
-        let height = client.bottom - client.top;
 
-        // Firefox-inspired chrome: charcoal tab strip, softer active tab,
-        // a single rounded URL field, and quiet monochrome navigation glyphs.
-        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: 103 }, rgb(28, 27, 34));
-        fill_rect(hdc, RECT { left: 0, top: 48, right: width, bottom: 49 }, rgb(47, 45, 55));
-        fill_rect(hdc, RECT { left: 0, top: 102, right: width, bottom: 103 }, rgb(47, 45, 55));
+        // Compact Firefox-like layout: tabs in the top row, navigation beneath.
+        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: TITLEBAR_HEIGHT }, rgb(49, 42, 61));
+        fill_rect(hdc, RECT { left: 0, top: TITLEBAR_HEIGHT, right: width, bottom: WEB_TOP }, rgb(38, 37, 44));
+        fill_rect(hdc, RECT { left: 0, top: WEB_TOP - 1, right: width, bottom: WEB_TOP }, rgb(54, 51, 61));
 
         let tab_width = tab_width_for(width, self.tabs.len());
-        let step = tab_width + 7;
+        let step = tab_width + 5;
         for (index, tab) in self.tabs.iter().enumerate() {
-            let left = 14 + index as i32 * step;
+            let left = 12 + index as i32 * step;
             let rect = RECT {
                 left,
                 top: TAB_TOP,
                 right: left + tab_width,
                 bottom: TAB_TOP + TAB_HEIGHT,
             };
+
             if index == self.active {
-                draw_round_rect(hdc, rect, 11, rgb(55, 53, 64), rgb(55, 53, 64));
-                // A fine top highlight gives the active tab a separate surface.
+                draw_round_rect(hdc, rect, 13, rgb(65, 57, 77), rgb(112, 96, 126));
                 fill_rect(
                     hdc,
-                    RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 3 },
-                    rgb(111, 145, 224),
+                    RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 2 },
+                    rgb(177, 148, 190),
                 );
             }
 
-            unsafe {
-                let favicon_brush = CreateSolidBrush(if index == self.active {
-                    rgb(123, 151, 223)
-                } else {
-                    rgb(72, 78, 96)
-                });
-                let old = SelectObject(hdc, HGDIOBJ(favicon_brush.0));
-                let _ = Ellipse(hdc, left + 13, TAB_TOP + 12, left + 27, TAB_TOP + 26);
-                let _ = SelectObject(hdc, old);
-                let _ = DeleteObject(HGDIOBJ(favicon_brush.0));
-            }
-
-            draw_text(
+            draw_site_mark(
                 hdc,
-                "R",
-                RECT { left: left + 13, top: TAB_TOP + 9, right: left + 27, bottom: TAB_TOP + 28 },
-                rgb(255, 255, 255),
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                left + 20,
+                TAB_TOP + 18,
+                if index == self.active { rgb(231, 218, 240) } else { rgb(167, 158, 180) },
             );
-
             draw_text(
                 hdc,
                 &tab.title,
-                RECT { left: left + 37, top: TAB_TOP + 6, right: left + tab_width - 43, bottom: TAB_TOP + 32 },
-                if index == self.active { rgb(245, 244, 249) } else { rgb(176, 173, 187) },
+                RECT { left: left + 37, top: TAB_TOP + 4, right: left + tab_width - 45, bottom: TAB_TOP + 32 },
+                if index == self.active { rgb(250, 248, 252) } else { rgb(190, 183, 201) },
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
-
-            draw_text(
+            draw_vector_icon(
                 hdc,
-                "×",
-                RECT { left: left + tab_width - 32, top: TAB_TOP + 6, right: left + tab_width - 7, bottom: TAB_TOP + 31 },
-                if index == self.active { rgb(204, 202, 213) } else { rgb(130, 127, 141) },
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                left + tab_width - 20,
+                TAB_TOP + 18,
+                "close",
+                if index == self.active { rgb(220, 211, 229) } else { rgb(149, 141, 161) },
             );
         }
 
-        let plus_x = 14 + self.tabs.len() as i32 * step;
-        let plus_rect = RECT {
-            left: plus_x,
-            top: TAB_TOP + 2,
-            right: plus_x + 34,
-            bottom: TAB_TOP + TAB_HEIGHT - 2,
-        };
-        draw_round_rect(hdc, plus_rect, 9, rgb(42, 40, 49), rgb(42, 40, 49));
-        draw_text(
-            hdc,
-            "+",
-            plus_rect,
-            rgb(213, 211, 220),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        let plus_x = 12 + self.tabs.len() as i32 * step + 18;
+        draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
 
-        // Navigation controls.
-        draw_icon_button(hdc, RECT { left: 12, top: 60, right: 47, bottom: 93 }, "‹");
-        draw_icon_button(hdc, RECT { left: 52, top: 60, right: 87, bottom: 93 }, "›");
-        draw_icon_button(hdc, RECT { left: 92, top: 60, right: 127, bottom: 93 }, "↻");
-        draw_icon_button(hdc, RECT { left: 132, top: 60, right: 166, bottom: 93 }, "⌂");
+        // Custom caption buttons live in the tab strip, matching Firefox on Windows.
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225));
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, "maximize", rgb(218, 213, 225));
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229));
 
+        // Toolbar icons are thin vector strokes, not raised stock Win32 buttons.
+        draw_toolbar_button(hdc, 27, 62, "sidebar");
+        draw_toolbar_button(hdc, 65, 62, "back");
+        draw_toolbar_button(hdc, 101, 62, "forward");
+        draw_toolbar_button(hdc, 137, 62, "reload");
+
+        let address_right = width - 300;
         let address_rect = RECT {
-            left: 172,
-            top: 58,
-            right: width - 14,
-            bottom: 95,
+            left: 168,
+            top: 47,
+            right: address_right,
+            bottom: 80,
         };
-        draw_round_rect(hdc, address_rect, 17, rgb(43, 42, 51), rgb(68, 66, 78));
+        draw_round_rect(hdc, address_rect, 16, rgb(57, 55, 65), rgb(76, 73, 85));
 
-        // Subtle site/security indicator.
-        draw_text(
-            hdc,
-            "◈",
-            RECT { left: 183, top: 62, right: 202, bottom: 91 },
-            rgb(169, 178, 199),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        draw_vector_icon(hdc, 184, 63, "shield", rgb(222, 219, 232));
+        draw_vector_icon(hdc, 205, 63, "sliders", rgb(201, 197, 214));
 
-        let provider_left = width - 145;
         fill_rect(
             hdc,
-            RECT { left: provider_left, top: 66, right: provider_left + 1, bottom: 87 },
-            rgb(73, 71, 83),
+            RECT { left: address_right - 91, top: 54, right: address_right - 90, bottom: 73 },
+            rgb(91, 87, 101),
         );
         draw_text(
             hdc,
             self.search_provider.label(),
-            RECT { left: provider_left + 10, top: 62, right: width - 42, bottom: 91 },
-            rgb(216, 214, 224),
+            RECT { left: address_right - 84, top: 49, right: address_right - 23, bottom: 78 },
+            rgb(224, 220, 232),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        draw_text(
-            hdc,
-            "⌄",
-            RECT { left: width - 43, top: 61, right: width - 20, bottom: 92 },
-            rgb(183, 181, 192),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
 
-        // Keep the page viewport below the browser chrome.
-        let _ = height;
+        // Downloads, bookmarks, add-ons and the main application menu.
+        draw_toolbar_button(hdc, width - 260, 62, "download");
+        draw_toolbar_button(hdc, width - 215, 62, "bookmark");
+        draw_toolbar_button(hdc, width - 171, 62, "extensions");
+        draw_toolbar_button(hdc, width - 126, 62, "menu");
     }
 
     fn invalidate(&self) {
@@ -868,10 +970,8 @@ pub struct Browser {
 }
 
 fn tab_width_for(width: i32, count: usize) -> i32 {
-    if count == 0 {
-        return 180;
-    }
-    ((width - 100).max(360) / count as i32).clamp(150, 238)
+    let visible_count = count.max(1) as i32;
+    ((width - 184).max(260) / visible_count).clamp(116, 230)
 }
 
 fn settings_path() -> PathBuf {
@@ -972,6 +1072,142 @@ fn draw_icon_button(hdc: HDC, rect: RECT, glyph: &str) {
     );
 }
 
+unsafe fn gdi_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
+    let _ = MoveToEx(hdc, x1, y1, None);
+    let _ = LineTo(hdc, x2, y2);
+}
+
+fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        match kind {
+            "back" => {
+                gdi_line(hdc, cx + 5, cy, cx - 5, cy);
+                gdi_line(hdc, cx - 5, cy, cx + 1, cy - 6);
+                gdi_line(hdc, cx - 5, cy, cx + 1, cy + 6);
+            }
+            "forward" => {
+                gdi_line(hdc, cx - 5, cy, cx + 5, cy);
+                gdi_line(hdc, cx + 5, cy, cx - 1, cy - 6);
+                gdi_line(hdc, cx + 5, cy, cx - 1, cy + 6);
+            }
+            "reload" => {
+                gdi_line(hdc, cx - 6, cy + 1, cx - 6, cy - 3);
+                gdi_line(hdc, cx - 6, cy - 3, cx - 2, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 7, cx + 4, cy - 7);
+                gdi_line(hdc, cx + 4, cy - 7, cx + 7, cy - 3);
+                gdi_line(hdc, cx + 7, cy - 3, cx + 3, cy - 3);
+                gdi_line(hdc, cx + 7, cy - 3, cx + 7, cy - 7);
+                gdi_line(hdc, cx + 6, cy + 1, cx + 5, cy + 5);
+                gdi_line(hdc, cx + 5, cy + 5, cx, cy + 7);
+                gdi_line(hdc, cx, cy + 7, cx - 5, cy + 4);
+            }
+            "sidebar" => {
+                gdi_line(hdc, cx - 8, cy - 7, cx + 8, cy - 7);
+                gdi_line(hdc, cx + 8, cy - 7, cx + 8, cy + 7);
+                gdi_line(hdc, cx + 8, cy + 7, cx - 8, cy + 7);
+                gdi_line(hdc, cx - 8, cy + 7, cx - 8, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 6, cx - 2, cy + 6);
+            }
+            "shield" => {
+                gdi_line(hdc, cx, cy - 8, cx + 7, cy - 5);
+                gdi_line(hdc, cx + 7, cy - 5, cx + 6, cy + 2);
+                gdi_line(hdc, cx + 6, cy + 2, cx, cy + 8);
+                gdi_line(hdc, cx, cy + 8, cx - 6, cy + 2);
+                gdi_line(hdc, cx - 6, cy + 2, cx - 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy - 5, cx, cy - 8);
+            }
+            "sliders" => {
+                gdi_line(hdc, cx - 7, cy - 5, cx + 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy + 5, cx + 7, cy + 5);
+                gdi_line(hdc, cx - 2, cy - 8, cx - 2, cy - 2);
+                gdi_line(hdc, cx + 4, cy + 2, cx + 4, cy + 8);
+            }
+            "download" => {
+                gdi_line(hdc, cx, cy - 8, cx, cy + 3);
+                gdi_line(hdc, cx, cy + 3, cx - 5, cy - 2);
+                gdi_line(hdc, cx, cy + 3, cx + 5, cy - 2);
+                gdi_line(hdc, cx - 7, cy + 6, cx - 7, cy + 8);
+                gdi_line(hdc, cx - 7, cy + 8, cx + 7, cy + 8);
+                gdi_line(hdc, cx + 7, cy + 8, cx + 7, cy + 6);
+            }
+            "bookmark" => {
+                gdi_line(hdc, cx - 5, cy - 8, cx + 5, cy - 8);
+                gdi_line(hdc, cx + 5, cy - 8, cx + 5, cy + 8);
+                gdi_line(hdc, cx + 5, cy + 8, cx, cy + 4);
+                gdi_line(hdc, cx, cy + 4, cx - 5, cy + 8);
+                gdi_line(hdc, cx - 5, cy + 8, cx - 5, cy - 8);
+            }
+            "extensions" => {
+                gdi_line(hdc, cx - 7, cy - 7, cx - 2, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 7, cx - 2, cy - 3);
+                gdi_line(hdc, cx - 2, cy - 3, cx + 2, cy - 3);
+                gdi_line(hdc, cx + 2, cy - 3, cx + 2, cy - 7);
+                gdi_line(hdc, cx + 2, cy - 7, cx + 7, cy - 7);
+                gdi_line(hdc, cx + 7, cy - 7, cx + 7, cy + 7);
+                gdi_line(hdc, cx + 7, cy + 7, cx + 2, cy + 7);
+                gdi_line(hdc, cx + 2, cy + 7, cx + 2, cy + 3);
+                gdi_line(hdc, cx + 2, cy + 3, cx - 2, cy + 3);
+                gdi_line(hdc, cx - 2, cy + 3, cx - 2, cy + 7);
+                gdi_line(hdc, cx - 2, cy + 7, cx - 7, cy + 7);
+                gdi_line(hdc, cx - 7, cy + 7, cx - 7, cy - 7);
+            }
+            "menu" => {
+                gdi_line(hdc, cx - 7, cy - 5, cx + 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy, cx + 7, cy);
+                gdi_line(hdc, cx - 7, cy + 5, cx + 7, cy + 5);
+            }
+            "close" => {
+                gdi_line(hdc, cx - 4, cy - 4, cx + 4, cy + 4);
+                gdi_line(hdc, cx - 4, cy + 4, cx + 4, cy - 4);
+            }
+            "plus" => {
+                gdi_line(hdc, cx - 5, cy, cx + 5, cy);
+                gdi_line(hdc, cx, cy - 5, cx, cy + 5);
+            }
+            "chevron" => {
+                gdi_line(hdc, cx - 3, cy - 2, cx, cy + 2);
+                gdi_line(hdc, cx, cy + 2, cx + 3, cy - 2);
+            }
+            _ => {}
+        }
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
+    draw_vector_icon(hdc, cx, cy, "shield", color);
+}
+
+fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str) {
+    draw_vector_icon(hdc, cx, cy, kind, rgb(216, 213, 226));
+}
+
+fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
+    let cx = left + WINDOW_BUTTON_WIDTH / 2;
+    let cy = TITLEBAR_HEIGHT / 2;
+    match kind {
+        "minimize" => fill_rect(hdc, RECT { left: cx - 5, top: cy, right: cx + 5, bottom: cy + 1 }, color),
+        "maximize" => {
+            unsafe {
+                let pen = CreatePen(PS_SOLID, 1, color);
+                let old = SelectObject(hdc, HGDIOBJ(pen.0));
+                let _ = MoveToEx(hdc, cx - 5, cy - 5, None);
+                let _ = LineTo(hdc, cx + 5, cy - 5);
+                let _ = LineTo(hdc, cx + 5, cy + 5);
+                let _ = LineTo(hdc, cx - 5, cy + 5);
+                let _ = LineTo(hdc, cx - 5, cy - 5);
+                let _ = SelectObject(hdc, old);
+                let _ = DeleteObject(HGDIOBJ(pen.0));
+            }
+        }
+        "close" => draw_vector_icon(hdc, cx, cy, "close", color),
+        _ => {}
+    }
+}
+
 unsafe fn take_wide_string(value: PWSTR) -> String {
     if value.is_null() {
         return String::new();
@@ -1006,6 +1242,49 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_NCCALCSIZE => LRESULT(0),
+        WM_NCHITTEST => {
+            let screen_x = (lparam.0 as u16 as i16) as i32;
+            let screen_y = ((lparam.0 >> 16) as u16 as i16) as i32;
+
+            let mut window_rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut window_rect);
+            if !IsZoomed(hwnd).as_bool() {
+                let border = 8;
+                let left = screen_x < window_rect.left + border;
+                let right = screen_x >= window_rect.right - border;
+                let top = screen_y < window_rect.top + border;
+                let bottom = screen_y >= window_rect.bottom - border;
+
+                if top && left { return LRESULT(13); }
+                if top && right { return LRESULT(14); }
+                if bottom && left { return LRESULT(16); }
+                if bottom && right { return LRESULT(17); }
+                if left { return LRESULT(10); }
+                if right { return LRESULT(11); }
+                if top { return LRESULT(12); }
+                if bottom { return LRESULT(15); }
+            }
+
+            let mut client_point = POINT { x: screen_x, y: screen_y };
+            let _ = ScreenToClient(hwnd, &mut client_point);
+            let drag_area = APP.with(|slot| {
+                slot.try_borrow()
+                    .ok()
+                    .and_then(|value| value.as_ref().map(|app| app.caption_drag_area(client_point.x, client_point.y)))
+                    .unwrap_or(false)
+            });
+            if drag_area { LRESULT(2) } else { LRESULT(1) }
+        }
+        WM_NCLBUTTONDBLCLK => {
+            if wparam.0 as i32 == 2 {
+                let command = if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                let _ = ShowWindow(hwnd, command);
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+        }
         WM_SIZE => {
             with_app(|app| app.layout());
             LRESULT(0)
