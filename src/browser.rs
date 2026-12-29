@@ -1316,9 +1316,9 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     unsafe {
         // Use Windows' antialiased Segoe MDL2 Assets icon font instead of one-pixel GDI strokes.
         let font = CreateFontW(
-            -size, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+            -size, 0, 0, 0, FW_NORMAL.0, 0, 0, 0,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH, w!("Segoe MDL2 Assets"),
+            CLEARTYPE_QUALITY, DEFAULT_PITCH.0, w!("Segoe MDL2 Assets"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(font.0));
         let _ = SetTextColor(hdc, color);
