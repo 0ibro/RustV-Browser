@@ -520,6 +520,7 @@ impl Browser {
             unsafe {
                 let _ = SetWindowTextW(self.address, &HSTRING::from(source));
             }
+            self.invalidate();
         }
     }
 
@@ -1257,12 +1258,6 @@ impl Browser {
         draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225));
         draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, "maximize", rgb(218, 213, 225));
         draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229));
-
-        // Toolbar icons are thin vector strokes, not raised stock Win32 buttons.
-        draw_toolbar_button(hdc, 27, 62, "sidebar");
-        draw_toolbar_button(hdc, 65, 62, "back");
-        draw_toolbar_button(hdc, 101, 62, "forward");
-        draw_toolbar_button(hdc, 137, 62, "reload");
 
         let address_right = width - 300;
         let address_rect = RECT {
