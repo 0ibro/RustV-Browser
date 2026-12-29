@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::SystemTime;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -15,18 +16,20 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect,
-    LineTo, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
+    LineTo, MonitorFromPoint, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
-    HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, PS_SOLID, TRANSPARENT,
+    HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
@@ -45,6 +48,8 @@ const MENU_APP_BOOKMARKS: usize = 6209;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 478;
+const SIDEBAR_WIDTH: i32 = 248;
+const TOOLBAR_HOVER_TIMER: usize = 11;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -61,6 +66,15 @@ thread_local! {
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SAVED_PAGE_ITEMS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_TITLE: RefCell<String> = const { RefCell::new(String::new()) };
+    static SAVED_PAGE_ACTION: Cell<i32> = const { Cell::new(0) };
+    static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
+    static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(0) };
+    static TOOLBAR_HOVER_PROGRESS: Cell<i32> = const { Cell::new(0) };
+    static TAB_DRAG_FROM: Cell<i32> = const { Cell::new(-1) };
+    static TAB_DRAG_TO: Cell<i32> = const { Cell::new(-1) };
+    static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
+    static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Clone, Copy)]
@@ -183,15 +197,32 @@ pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
 
 pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
     unsafe {
+        let monitor = MonitorFromPoint(
+            POINT { x: 0, y: 0 },
+            MONITOR_DEFAULTTOPRIMARY,
+        );
+        let mut monitor_info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(monitor, &mut monitor_info);
+        let work = monitor_info.rcWork;
+        let work_width = (work.right - work.left).max(800);
+        let work_height = (work.bottom - work.top).max(600);
+        let window_width = 1320.min(work_width - 48).max(760);
+        let window_height = 860.min(work_height - 48).max(520);
+        let window_x = work.left + (work_width - window_width) / 2;
+        let window_y = work.top + (work_height - window_height) / 2;
+
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            WS_EX_APPWINDOW,
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
-            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            1320,
-            860,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            window_x,
+            window_y,
+            window_width,
+            window_height,
             None,
             None,
             Some(instance),
@@ -261,7 +292,7 @@ impl Browser {
                 hwnd,
                 w!("EDIT"),
                 "",
-                226,
+                184,
                 47,
                 620,
                 30,
@@ -531,6 +562,22 @@ impl Browser {
         self.invalidate();
     }
 
+    fn reorder_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to { return; }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+
+        if self.active == from {
+            self.active = to;
+        } else if from < self.active && to >= self.active {
+            self.active -= 1;
+        } else if from > self.active && to <= self.active {
+            self.active += 1;
+        }
+        self.layout();
+        self.invalidate();
+    }
+
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -688,6 +735,17 @@ impl Browser {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
+        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < SIDEBAR_WIDTH {
+            match y {
+                124..170 => self.open_bookmarks(),
+                170..216 => self.open_history(),
+                216..262 => self.open_downloads(),
+                262..308 => self.toggle_sidebar(),
+                _ => {}
+            }
+            return;
+        }
+
         if (0..TITLEBAR_HEIGHT).contains(&y) {
             if x >= width - WINDOW_BUTTON_WIDTH {
                 unsafe { let _ = DestroyWindow(self.hwnd); }
@@ -729,7 +787,7 @@ impl Browser {
 
         if (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
             if (10..44).contains(&x) {
-                self.show_info("Боковая панель появится в следующем обновлении.");
+                self.toggle_sidebar();
             } else if (48..82).contains(&x) {
                 self.navigate_back();
             } else if (84..118).contains(&x) {
@@ -745,14 +803,18 @@ impl Browser {
                 } else if x >= width - 282 && x < width - 238 {
                     self.open_downloads();
                 } else if x >= width - 236 && x < width - 192 {
-                    self.add_bookmark();
-                } else if x >= width - 190 && x < width - 146 {
-                    self.open_bookmarks();
-                } else if x >= width - 144 {
+                    self.toggle_bookmark();
+                } else if x >= width - 148 && x < width - 104 {
                     self.show_app_menu(x, y);
                 }
             }
         }
+    }
+
+    fn toggle_sidebar(&mut self) {
+        SIDEBAR_VISIBLE.with(|value| value.set(!value.get()));
+        self.layout();
+        self.invalidate();
     }
 
     fn focus_address_select_all(&self) {
@@ -783,11 +845,35 @@ impl Browser {
     }
 
     fn open_downloads(&self) {
-        let downloads = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Downloads");
-        let _ = Command::new("explorer.exe").arg(downloads).spawn();
+        let downloads = downloads_directory();
+        let mut files: Vec<(SystemTime, String, String)> = fs::read_dir(&downloads)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let metadata = entry.metadata().ok()?;
+                if !metadata.is_file() { return None; }
+                let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let path = entry.path().to_string_lossy().into_owned();
+                let size = format_file_size(metadata.len());
+                Some((modified, format!("{name}  ·  {size}"), path))
+            })
+            .collect();
+
+        files.sort_by(|left, right| right.0.cmp(&left.0));
+        let items: Vec<(String, String)> = files
+            .into_iter()
+            .take(9)
+            .map(|(_, name, path)| (name, path))
+            .collect();
+
+        if items.is_empty() {
+            self.show_info("Загрузок пока нет. Скачанные файлы появятся здесь.");
+            return;
+        }
+        self.show_saved_pages_popup("Загрузки", items, 1);
     }
 
     fn open_history(&mut self) {
@@ -834,17 +920,19 @@ impl Browser {
         }
 
         let title = if file_name == "history.txt" { "История" } else { "Закладки" };
-        self.show_saved_pages_popup(title, entries);
+        self.show_saved_pages_popup(title, entries, 0);
     }
 
-    fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>) {
+    fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>, action: i32) {
         if entries.is_empty() { return; }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+        SAVED_PAGE_ACTION.with(|value| value.set(action));
         SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
         SAVED_PAGE_ITEMS.with(|value| *value.borrow_mut() = entries);
 
         let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len().min(9));
         let height = 66 + count as i32 * 48 + 12;
+        SAVED_PAGE_HEIGHT.with(|value| value.set(height));
         let mut point = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut point);
@@ -895,18 +983,44 @@ impl Browser {
         }
     }
 
-    fn add_bookmark(&self) {
+    fn is_bookmarked(&self, url: &str) -> bool {
+        if url.is_empty() || url.starts_with("rustv://") { return false; }
+        let path = settings_path().with_file_name("bookmarks.txt");
+        fs::read_to_string(path)
+            .map(|content| content.lines().any(|line| {
+                line.split_once('\t').map(|(_, saved)| saved.trim() == url).unwrap_or(false)
+            }))
+            .unwrap_or(false)
+    }
+
+    fn toggle_bookmark(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else { return; };
+        let url = tab.url.clone();
+        if url.is_empty() || url.starts_with("rustv://") { return; }
+        let title = tab.title.clone();
         let path = settings_path().with_file_name("bookmarks.txt");
         if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
-        let entry = format!("{}\t{}\n", tab.title.replace('\r', " ").replace('\n', " "), tab.url);
-        let result = fs::OpenOptions::new().create(true).append(true).open(&path)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, entry.as_bytes()));
-        if let Err(error) = result {
-            self.show_error(&format!("Не удалось сохранить закладку: {error}"));
-        } else {
-            self.show_info("Страница добавлена в закладки.");
+
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let was_saved = existing.lines().any(|line| {
+            line.split_once('\t').map(|(_, saved)| saved.trim() == url).unwrap_or(false)
+        });
+        let mut entries: Vec<String> = existing.lines()
+            .filter(|line| {
+                line.split_once('\t').map(|(_, saved)| saved.trim() != url).unwrap_or(true)
+            })
+            .map(str::to_string)
+            .collect();
+
+        if !was_saved {
+            entries.push(format!("{}\t{}", title.replace('\r', " ").replace('\n', " "), url));
         }
+
+        let result = fs::write(&path, entries.join("\n") + if entries.is_empty() { "" } else { "\n" });
+        if let Err(error) = result {
+            self.show_error(&format!("Не удалось изменить закладку: {error}"));
+        }
+        self.invalidate();
     }
 
     fn uninstall_browser(&self) {
@@ -989,7 +1103,7 @@ impl Browser {
             MENU_APP_DOWNLOADS => self.open_downloads(),
             MENU_APP_HISTORY => self.open_history(),
             MENU_APP_BOOKMARKS => self.open_bookmarks(),
-            MENU_APP_BOOKMARK => self.add_bookmark(),
+            MENU_APP_BOOKMARK => self.toggle_bookmark(),
             MENU_APP_SEARCH => {
                 let mut point = POINT::default();
                 unsafe {
@@ -1029,7 +1143,7 @@ impl Browser {
         let width = (client.right - client.left).max(0);
         let height = (client.bottom - client.top).max(0);
 
-        let address_left = 226;
+        let address_left = 184;
         let address_right = (width - 300).max(address_left + 180);
         unsafe {
             let _ = MoveWindow(
@@ -1042,8 +1156,9 @@ impl Browser {
             );
         }
 
+        let web_left = if SIDEBAR_VISIBLE.with(|value| value.get()) { SIDEBAR_WIDTH } else { 0 };
         let web_bounds = RECT {
-            left: 0,
+            left: web_left,
             top: WEB_TOP,
             right: width,
             bottom: height.max(WEB_TOP),
@@ -1086,8 +1201,16 @@ impl Browser {
                 bottom: TAB_TOP + TAB_HEIGHT,
             };
 
-            if index == self.active {
-                draw_round_rect(hdc, rect, 13, rgb(52, 53, 62), rgb(72, 74, 85));
+            let dragged_to = TAB_DRAG_TO.with(|value| value.get() == index as i32)
+                && TAB_DRAGGING.with(|value| value.get());
+            if index == self.active || dragged_to {
+                draw_round_rect(
+                    hdc,
+                    rect,
+                    13,
+                    if dragged_to { rgb(57, 67, 88) } else { rgb(52, 53, 62) },
+                    rgb(72, 88, 116),
+                );
                 fill_rect(
                     hdc,
                     RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 2 },
@@ -1150,9 +1273,6 @@ impl Browser {
         };
         draw_round_rect(hdc, address_rect, 16, rgb(43, 44, 52), rgb(66, 68, 78));
 
-        draw_vector_icon(hdc, 184, 63, "shield", rgb(222, 219, 232));
-        draw_vector_icon(hdc, 205, 63, "sliders", rgb(201, 197, 214));
-
         fill_rect(
             hdc,
             RECT { left: address_right - 91, top: 54, right: address_right - 90, bottom: 73 },
@@ -1167,11 +1287,23 @@ impl Browser {
         );
         draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
 
-        // Downloads, bookmarks, add-ons and the main application menu.
-        draw_toolbar_button(hdc, width - 260, 62, "download");
-        draw_toolbar_button(hdc, width - 215, 62, "bookmark");
-        draw_toolbar_button(hdc, width - 171, 62, "bookmark");
-        draw_toolbar_button(hdc, width - 126, 62, "menu");
+        // One downloads button, one stateful bookmark star, and one application menu.
+        draw_toolbar_button_animated(hdc, 27, 62, "sidebar", 1);
+        draw_toolbar_button_animated(hdc, 65, 62, "back", 2);
+        draw_toolbar_button_animated(hdc, 101, 62, "forward", 3);
+        draw_toolbar_button_animated(hdc, 137, 62, "reload", 4);
+        draw_toolbar_button_animated(hdc, width - 260, 62, "download", 5);
+        let bookmark_kind = if self.tabs.get(self.active).map(|tab| self.is_bookmarked(&tab.url)).unwrap_or(false) {
+            "bookmark-filled"
+        } else {
+            "bookmark"
+        };
+        draw_toolbar_button_animated(hdc, width - 215, 62, bookmark_kind, 6);
+        draw_toolbar_button_animated(hdc, width - 126, 62, "menu", 7);
+
+        if SIDEBAR_VISIBLE.with(|value| value.get()) {
+            paint_sidebar_panel(hdc, height);
+        }
     }
 
     fn invalidate(&self) {
@@ -1213,11 +1345,46 @@ pub struct Browser {
     search_provider: SearchProvider,
 }
 
+fn toolbar_button_id(x: i32, y: i32, width: i32) -> i32 {
+    if !(TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) { return 0; }
+    if (10..44).contains(&x) { return 1; }
+    if (48..82).contains(&x) { return 2; }
+    if (84..118).contains(&x) { return 3; }
+    if (120..154).contains(&x) { return 4; }
+    if x >= width - 282 && x < width - 238 { return 5; }
+    if x >= width - 236 && x < width - 192 { return 6; }
+    if x >= width - 148 && x < width - 104 { return 7; }
+    0
+}
+
 fn tab_width_for(width: i32, count: usize) -> i32 {
     let visible_count = count.max(1) as i32;
     let right_reserved = WINDOW_BUTTON_WIDTH * 3 + 40;
     let usable = (width - 12 - right_reserved).max(0);
     ((usable / visible_count) - 4).clamp(24, 230)
+}
+
+fn downloads_directory() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Downloads")
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.1} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.0} KB", value / KB)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 fn settings_path() -> PathBuf {
@@ -1333,6 +1500,7 @@ fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
         "sliders" => 0xE713,
         "download" => 0xE896,
         "bookmark" => 0xE734,
+        "bookmark-filled" => 0xE735,
         "extensions" => 0xE8A5,
         "close" => 0xE711,
         "plus" => 0xE710,
@@ -1363,12 +1531,76 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     }
 }
 
+fn paint_sidebar_panel(hdc: HDC, height: i32) {
+    fill_rect(
+        hdc,
+        RECT { left: 0, top: WEB_TOP, right: SIDEBAR_WIDTH, bottom: height },
+        rgb(29, 30, 37),
+    );
+    fill_rect(
+        hdc,
+        RECT { left: SIDEBAR_WIDTH - 1, top: WEB_TOP, right: SIDEBAR_WIDTH, bottom: height },
+        rgb(59, 61, 71),
+    );
+    draw_text(
+        hdc,
+        "БИБЛИОТЕКА",
+        RECT { left: 22, top: 100, right: SIDEBAR_WIDTH - 18, bottom: 124 },
+        rgb(145, 151, 165),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    let rows = [
+        (0xE734, "Закладки", 126),
+        (0xE81C, "История", 172),
+        (0xE896, "Загрузки", 218),
+        (0xE8BB, "Скрыть панель", 264),
+    ];
+    for (glyph, label, top) in rows {
+        draw_fluent_glyph(hdc, 33, top + 18, glyph, rgb(190, 198, 213), 17);
+        draw_text(
+            hdc,
+            label,
+            RECT { left: 62, top: top + 2, right: SIDEBAR_WIDTH - 12, bottom: top + 34 },
+            rgb(228, 230, 237),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+    fill_rect(
+        hdc,
+        RECT { left: 18, top: 312, right: SIDEBAR_WIDTH - 18, bottom: 313 },
+        rgb(59, 61, 71),
+    );
+    draw_text(
+        hdc,
+        "RustV Browser",
+        RECT { left: 22, top: 326, right: SIDEBAR_WIDTH - 18, bottom: 354 },
+        rgb(134, 142, 159),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+}
+
 fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
     draw_vector_icon(hdc, cx, cy, "shield", color);
 }
 
 fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str) {
     draw_vector_icon(hdc, cx, cy, kind, rgb(216, 213, 226));
+}
+
+fn draw_toolbar_button_animated(hdc: HDC, cx: i32, cy: i32, kind: &str, id: i32) {
+    let hovered = TOOLBAR_HOVER.with(|value| value.get() == id);
+    if hovered {
+        let progress = TOOLBAR_HOVER_PROGRESS.with(|value| value.get()).clamp(0, 4);
+        let lift = (progress * 3) as u8;
+        draw_round_rect(
+            hdc,
+            RECT { left: cx - 18, top: cy - 18, right: cx + 18, bottom: cy + 18 },
+            24,
+            rgb(46 + lift, 48 + lift, 59 + lift),
+            rgb(62 + lift, 66 + lift, 80 + lift),
+        );
+    }
+    draw_vector_icon(hdc, cx, cy, kind, rgb(224, 226, 235));
 }
 
 fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
@@ -1539,6 +1771,9 @@ unsafe extern "system" fn app_menu_popup_proc(
         WM_NCDESTROY => {
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = InvalidateRect(Some(parent), None, true);
+            let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
         _ => DefSubclassProc(hwnd, message, wparam, lparam),
@@ -1547,14 +1782,15 @@ unsafe extern "system" fn app_menu_popup_proc(
 
 
 fn paint_saved_pages_menu(hdc: HDC) {
+    let panel_height = SAVED_PAGE_HEIGHT.with(|height| height.get()).max(120);
     fill_rect(
         hdc,
-        RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: 520 },
+        RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: panel_height },
         rgb(34, 35, 42),
     );
     draw_round_rect(
         hdc,
-        RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: 519 },
+        RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: panel_height - 1 },
         17,
         rgb(34, 35, 42),
         rgb(69, 72, 83),
@@ -1640,11 +1876,16 @@ unsafe extern "system" fn saved_pages_popup_proc(
         WM_LBUTTONUP => {
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let index = if y >= 54 { ((y - 54) / 48) as usize } else { usize::MAX };
-            let url = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
+            let target = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
+            let action = SAVED_PAGE_ACTION.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             let _ = DestroyWindow(hwnd);
-            if let Some(url) = url {
-                with_app(|app| app.navigate_to_url(url));
+            if let Some(target) = target {
+                if action == 1 {
+                    let _ = Command::new("cmd.exe").arg("/C").arg("start").arg("").arg(target).spawn();
+                } else {
+                    with_app(|app| app.navigate_to_url(target));
+                }
             }
             let _ = SetForegroundWindow(parent);
             LRESULT(0)
@@ -1661,7 +1902,11 @@ unsafe extern "system" fn saved_pages_popup_proc(
             SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
             SAVED_PAGE_ITEMS.with(|items| items.borrow_mut().clear());
             SAVED_PAGE_TITLE.with(|title| title.borrow_mut().clear());
+            SAVED_PAGE_ACTION.with(|action| action.set(0));
             let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = InvalidateRect(Some(parent), None, true);
+            let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
         _ => DefSubclassProc(hwnd, message, wparam, lparam),
@@ -1779,6 +2024,12 @@ unsafe extern "system" fn window_proc(
             with_app(|app| app.layout());
             LRESULT(0)
         }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            TAB_DRAG_FROM.with(|value| value.set(-1));
+            TAB_DRAG_TO.with(|value| value.set(-1));
+            TAB_DRAGGING.with(|value| value.set(false));
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut paint);
@@ -1787,11 +2038,115 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
-        WM_LBUTTONUP => {
+        WM_LBUTTONDOWN => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            with_app(|app| app.on_mouse_up(x, y));
+            let from = APP.with(|slot| {
+                slot.try_borrow().ok().and_then(|value| {
+                    let app = value.as_ref()?;
+                    if !(0..TITLEBAR_HEIGHT).contains(&y) { return None; }
+                    let width = app.client_width();
+                    let tab_width = tab_width_for(width, app.tabs.len());
+                    let step = tab_width + 4;
+                    let index = ((x - 12) / step).max(0) as usize;
+                    if index >= app.tabs.len() { return None; }
+                    let left = 12 + index as i32 * step;
+                    let right = left + tab_width;
+                    if x < left || x > right || x >= right - 18 { return None; }
+                    Some(index as i32)
+                })
+            });
+            if let Some(index) = from {
+                TAB_DRAG_FROM.with(|value| value.set(index));
+                TAB_DRAG_TO.with(|value| value.set(index));
+                TAB_DRAG_START.with(|value| value.set((x, y)));
+                TAB_DRAGGING.with(|value| value.set(false));
+                let _ = SetCapture(hwnd);
+            }
             LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 as u16 as i16) as i32;
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width = APP.with(|slot| {
+                slot.try_borrow().ok().and_then(|value| value.as_ref().map(|app| app.client_width())).unwrap_or(0)
+            });
+            let hover = toolbar_button_id(x, y, width);
+            let old_hover = TOOLBAR_HOVER.with(|value| value.get());
+            if hover != old_hover {
+                TOOLBAR_HOVER.with(|value| value.set(hover));
+                TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
+                let _ = SetTimer(hwnd, TOOLBAR_HOVER_TIMER, 16, None);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            let mut tracking = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut tracking);
+
+            let from = TAB_DRAG_FROM.with(|value| value.get());
+            if from >= 0 {
+                let start = TAB_DRAG_START.with(|value| value.get());
+                if !TAB_DRAGGING.with(|value| value.get())
+                    && ((x - start.0).abs() > 6 || (y - start.1).abs() > 5)
+                {
+                    TAB_DRAGGING.with(|value| value.set(true));
+                }
+                if TAB_DRAGGING.with(|value| value.get()) {
+                    APP.with(|slot| {
+                        if let Ok(value) = slot.try_borrow() {
+                            if let Some(app) = value.as_ref() {
+                                let tab_width = tab_width_for(app.client_width(), app.tabs.len());
+                                let target = ((x - 12) / (tab_width + 4)).clamp(0, app.tabs.len() as i32 - 1);
+                                TAB_DRAG_TO.with(|value| value.set(target));
+                                app.invalidate();
+                            }
+                        }
+                    });
+                }
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            TOOLBAR_HOVER.with(|value| value.set(0));
+            TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
+            let _ = SetTimer(hwnd, TOOLBAR_HOVER_TIMER, 16, None);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TOOLBAR_HOVER_TIMER => {
+            let progress = TOOLBAR_HOVER_PROGRESS.with(|value| {
+                let next = (value.get() + 1).min(4);
+                value.set(next);
+                next
+            });
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            if progress >= 4 {
+                let _ = KillTimer(hwnd, TOOLBAR_HOVER_TIMER);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let from = TAB_DRAG_FROM.with(|value| value.replace(-1));
+            if from >= 0 {
+                let to = TAB_DRAG_TO.with(|value| value.replace(-1));
+                let dragging = TAB_DRAGGING.with(|value| value.replace(false));
+                let _ = ReleaseCapture();
+                if dragging {
+                    with_app(|app| app.reorder_tab(from as usize, to.max(0) as usize));
+                } else {
+                    with_app(|app| app.activate_tab(from as usize));
+                }
+                LRESULT(0)
+            } else {
+                let x = (lparam.0 as u16 as i16) as i32;
+                let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+                with_app(|app| app.on_mouse_up(x, y));
+                LRESULT(0)
+            }
         }
         WM_COMMAND => {
             let command_id = (wparam.0 & 0xFFFF) as i32;
