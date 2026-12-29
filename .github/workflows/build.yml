@@ -2,7 +2,7 @@ name: Build RustV Browser
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/bootstrap-installer-ui]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
         run: cargo build --release --bin rustv-browser
 
       - name: Publish verified browser download
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path downloads | Out-Null
