@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -44,6 +44,9 @@ const MENU_APP_HISTORY: usize = 6208;
 const MENU_APP_BOOKMARKS: usize = 6209;
 const MENU_BOOKMARK_BASE: usize = 7000;
 const MENU_HISTORY_BASE: usize = 7200;
+const APP_MENU_SUBCLASS_ID: usize = 3;
+const APP_MENU_WIDTH: i32 = 292;
+const APP_MENU_HEIGHT: i32 = 478;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -56,6 +59,7 @@ const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
+    static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
 }
 
 #[derive(Clone, Copy)]
@@ -905,42 +909,66 @@ impl Browser {
     }
 
     fn show_app_menu(&mut self, x: i32, y: i32) {
-        let menu = match unsafe { CreatePopupMenu() } { Ok(menu) => menu, Err(_) => return };
+        let mut point = POINT { x, y };
         unsafe {
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_NEW_TAB, w!("Новая вкладка"));
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HOME, w!("Домашняя страница"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_DOWNLOADS, w!("Загрузки"));
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HISTORY, w!("История"));
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARKS, w!("Закладки"));
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARK, w!("Добавить страницу в закладки"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_SEARCH, w!("Поисковая система"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_UNINSTALL, w!("Удалить RustV Browser"));
-            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_ABOUT, w!("О RustV Browser"));
-
-            let mut point = POINT { x, y };
             let _ = ClientToScreen(self.hwnd, &mut point);
-            let selected = TrackPopupMenu(
-                menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x, point.y, Some(0), self.hwnd, None,
-            );
-            let command = selected.0 as usize;
-            let _ = DestroyMenu(menu);
+        }
+        let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        let left = (point.x - APP_MENU_WIDTH + 30).max(8);
+        let top = (point.y + 10).min((screen_height - APP_MENU_HEIGHT - 8).max(8));
 
-            match command {
-                MENU_APP_NEW_TAB => self.add_tab(None),
-                MENU_APP_HOME => self.navigate_home(),
-                MENU_APP_DOWNLOADS => self.open_downloads(),
-                MENU_APP_HISTORY => self.open_history(),
-                MENU_APP_BOOKMARKS => self.open_bookmarks(),
-                MENU_APP_BOOKMARK => self.add_bookmark(),
-                MENU_APP_SEARCH => self.change_search_provider(x, y),
-                MENU_APP_UNINSTALL => self.uninstall_browser(),
-                MENU_APP_ABOUT => self.show_info("RustV Browser 0.3\nБраузерная оболочка на Rust с движком WebView2."),
-                _ => {}
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                &HSTRING::from("RustV Browser menu"),
+                WS_POPUP | WS_BORDER,
+                left,
+                top,
+                APP_MENU_WIDTH,
+                APP_MENU_HEIGHT,
+                Some(self.hwnd),
+                None,
+                Some(self.instance),
+                None,
+            )
+        };
+        let Ok(popup) = popup else { return; };
+
+        unsafe {
+            APP_MENU_HOVER.with(|hover| hover.set(-1));
+            let _ = SetWindowSubclass(
+                popup,
+                Some(app_menu_popup_proc),
+                APP_MENU_SUBCLASS_ID,
+                self.hwnd.0 as usize,
+            );
+            let _ = ShowWindow(popup, SW_SHOW);
+            let _ = SetForegroundWindow(popup);
+            let _ = SetFocus(Some(popup));
+            let _ = InvalidateRect(Some(popup), None, true);
+        }
+    }
+
+    fn execute_app_menu_command(&mut self, command: usize) {
+        match command {
+            MENU_APP_NEW_TAB => self.add_tab(None),
+            MENU_APP_HOME => self.navigate_home(),
+            MENU_APP_DOWNLOADS => self.open_downloads(),
+            MENU_APP_HISTORY => self.open_history(),
+            MENU_APP_BOOKMARKS => self.open_bookmarks(),
+            MENU_APP_BOOKMARK => self.add_bookmark(),
+            MENU_APP_SEARCH => {
+                let mut point = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut point);
+                    let _ = ScreenToClient(self.hwnd, &mut point);
+                }
+                self.change_search_provider(point.x, point.y);
             }
+            MENU_APP_UNINSTALL => self.uninstall_browser(),
+            MENU_APP_ABOUT => self.show_info("RustV Browser 0.3\\nБраузерная оболочка на Rust с движком WebView2."),
+            _ => {}
         }
     }
 
@@ -1331,6 +1359,158 @@ unsafe fn take_wide_string(value: PWSTR) -> String {
     let text = value.to_string().unwrap_or_default();
     CoTaskMemFree(Some(value.0 as *const core::ffi::c_void));
     text
+}
+
+fn app_menu_command_for_y(y: i32) -> usize {
+    match y {
+        42..82 => MENU_APP_NEW_TAB,
+        82..122 => MENU_APP_HOME,
+        142..182 => MENU_APP_DOWNLOADS,
+        182..222 => MENU_APP_HISTORY,
+        222..262 => MENU_APP_BOOKMARKS,
+        262..302 => MENU_APP_BOOKMARK,
+        322..362 => MENU_APP_SEARCH,
+        382..422 => MENU_APP_UNINSTALL,
+        422..462 => MENU_APP_ABOUT,
+        _ => 0,
+    }
+}
+
+fn paint_app_menu(hdc: HDC) {
+    fill_rect(
+        hdc,
+        RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: APP_MENU_HEIGHT },
+        rgb(39, 40, 47),
+    );
+    draw_round_rect(
+        hdc,
+        RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: APP_MENU_HEIGHT - 1 },
+        13,
+        rgb(39, 40, 47),
+        rgb(75, 77, 88),
+    );
+
+    draw_text(
+        hdc,
+        "RustV Browser",
+        RECT { left: 20, top: 9, right: APP_MENU_WIDTH - 18, bottom: 36 },
+        rgb(238, 239, 245),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    fill_rect(hdc, RECT { left: 18, top: 38, right: APP_MENU_WIDTH - 18, bottom: 39 }, rgb(63, 65, 75));
+
+    let rows = [
+        (MENU_APP_NEW_TAB, 0xE710, "Новая вкладка"),
+        (MENU_APP_HOME, 0xE80F, "Домашняя страница"),
+        (MENU_APP_DOWNLOADS, 0xE896, "Загрузки"),
+        (MENU_APP_HISTORY, 0xE81C, "История"),
+        (MENU_APP_BOOKMARKS, 0xE734, "Закладки"),
+        (MENU_APP_BOOKMARK, 0xE734, "Добавить в закладки"),
+        (MENU_APP_SEARCH, 0xE721, "Поисковая система"),
+        (MENU_APP_UNINSTALL, 0xE74D, "Удалить RustV Browser"),
+        (MENU_APP_ABOUT, 0xE946, "О RustV Browser"),
+    ];
+    for (command, glyph, label) in rows {
+        let (top, bottom) = match command {
+            MENU_APP_NEW_TAB => (42, 82),
+            MENU_APP_HOME => (82, 122),
+            MENU_APP_DOWNLOADS => (142, 182),
+            MENU_APP_HISTORY => (182, 222),
+            MENU_APP_BOOKMARKS => (222, 262),
+            MENU_APP_BOOKMARK => (262, 302),
+            MENU_APP_SEARCH => (322, 362),
+            MENU_APP_UNINSTALL => (382, 422),
+            MENU_APP_ABOUT => (422, 462),
+            _ => continue,
+        };
+        let hovered = APP_MENU_HOVER.with(|value| value.get() == command as i32);
+        if hovered {
+            draw_round_rect(
+                hdc,
+                RECT { left: 10, top: top + 2, right: APP_MENU_WIDTH - 10, bottom: bottom - 2 },
+                8,
+                rgb(58, 61, 72),
+                rgb(58, 61, 72),
+            );
+        }
+        draw_fluent_glyph(hdc, 31, (top + bottom) / 2, glyph, rgb(199, 204, 216), 17);
+        draw_text(
+            hdc,
+            label,
+            RECT { left: 56, top: top + 2, right: APP_MENU_WIDTH - 15, bottom: bottom - 2 },
+            rgb(232, 233, 239),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    for y in [128, 308, 368] {
+        fill_rect(
+            hdc,
+            RECT { left: 18, top: y, right: APP_MENU_WIDTH - 18, bottom: y + 1 },
+            rgb(63, 65, 75),
+        );
+    }
+}
+
+unsafe extern "system" fn app_menu_popup_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    reference_data: usize,
+) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            paint_app_menu(hdc);
+            let _ = EndPaint(hwnd, &paint);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_MOUSEMOVE => {
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let command = app_menu_command_for_y(y) as i32;
+            let changed = APP_MENU_HOVER.with(|hover| {
+                if hover.get() != command {
+                    hover.set(command);
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                let _ = InvalidateRect(Some(hwnd), None, true);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let command = app_menu_command_for_y(y);
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = DestroyWindow(hwnd);
+            if command != 0 {
+                with_app(|app| app.execute_app_menu_command(command));
+            }
+            let _ = SetForegroundWindow(parent);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 == 0x1B => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            APP_MENU_HOVER.with(|hover| hover.set(-1));
+            let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
 }
 
 unsafe extern "system" fn address_subclass_proc(
