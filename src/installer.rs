@@ -3,19 +3,28 @@
 use std::cell::RefCell;
 use std::env;
 use std::fs;
+use std::io::Read;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use windows::core::{w, HSTRING, Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW, UpdateWindow};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, RoundRect,
+    SelectObject, SetBkMode, SetTextColor, TextOutW, COLORREF, HBRUSH, HGDIOBJ, HDC,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE,
+    FW_BOLD, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{InitCommonControls, PBM_SETMARQUEE, PBM_SETPOS};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -26,15 +35,29 @@ use winreg::RegKey;
 
 const CLASS_NAME: PCWSTR = w!("RustVSetupWindow");
 const ID_INSTALL: i32 = 101;
-const ID_UNINSTALL: i32 = 102;
-const ID_EXIT: i32 = 103;
-const ID_PATH: i32 = 104;
-const ID_DESKTOP: i32 = 105;
-const ID_START_MENU: i32 = 106;
+const ID_EXIT: i32 = 102;
+const ID_PATH: i32 = 103;
+const ID_DESKTOP: i32 = 104;
+const ID_START_MENU: i32 = 105;
+const ID_RESET_PATH: i32 = 106;
+const ID_PROGRESS: i32 = 107;
+const ID_STATUS: i32 = 108;
+const WM_INSTALL_DONE: u32 = WM_APP + 17;
+const PBM_SETMARQUEE_LOCAL: u32 = 0x040A;
+const PBM_SETPOS_LOCAL: u32 = 0x0402;
+const PBS_MARQUEE_LOCAL: u32 = 0x0008;
+const BM_GETCHECK_LOCAL: u32 = 0x00F0;
+const BST_CHECKED_LOCAL: isize = 1;
+const UNINSTALL_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RustV Browser";
 
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RustV Browser";
-
-const BROWSER_EXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rustv-browser.exe"));
+const BROWSER_DOWNLOAD_URL: &str =
+    "https://raw.githubusercontent.com/0ibro/RustV-Browser/main/downloads/rustv-browser-win-x64.exe";
+const EXPECTED_BROWSER_SHA256: &str = match option_env!("RUSTV_BROWSER_SHA256") {
+    Some(value) => value,
+    None => "",
+};
+const CREATE_NO_WINDOW_LOCAL: u32 = 0x08000000;
 
 thread_local! {
     static SETUP: RefCell<Option<SetupState>> = const { RefCell::new(None) };
@@ -45,7 +68,16 @@ struct SetupState {
     path_edit: HWND,
     desktop_check: HWND,
     start_menu_check: HWND,
+    install_button: HWND,
+    close_button: HWND,
     status: HWND,
+    progress: HWND,
+    busy: bool,
+}
+
+struct InstallOutcome {
+    browser_exe: PathBuf,
+    warnings: Vec<String>,
 }
 
 fn main() {
@@ -60,15 +92,29 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        InitCommonControls();
     }
 
     let launched_as_uninstaller = env::current_exe()
         .ok()
-        .and_then(|path| path.file_name().map(|name| name.eq_ignore_ascii_case("uninstall.exe")))
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.eq_ignore_ascii_case("uninstall.exe"))
+        })
         .unwrap_or(false);
 
     if args.first().map(String::as_str) == Some("--uninstall") || launched_as_uninstaller {
         uninstall();
+        return;
+    }
+
+    if EXPECTED_BROWSER_SHA256.len() != 64 {
+        show_message(
+            None,
+            "Этот установщик собран без контрольной суммы браузера. Скачай актуальный Setup из GitHub Actions.",
+            "RustV Browser — ошибка сборки",
+            MB_OK | MB_ICONERROR,
+        );
         return;
     }
 
@@ -102,12 +148,12 @@ fn run_setup() -> Result<(), String> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS_NAME,
-            &HSTRING::from("RustV Browser — установка"),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+            &HSTRING::from("RustV Browser Setup"),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            620,
-            455,
+            700,
+            570,
             None,
             None,
             Some(instance),
@@ -116,38 +162,12 @@ fn run_setup() -> Result<(), String> {
         .map_err(|error| format!("Не удалось создать окно установщика: {error}"))?
     };
 
-    let path_edit;
-    let desktop_check;
-    let start_menu_check;
-    let status;
+    let (path_edit, desktop_check, start_menu_check, install_button, close_button, status, progress);
 
     unsafe {
-        create_control(instance, hwnd, w!("STATIC"), "RustV Browser", 32, 24, 520, 42, 0, WINDOW_EX_STYLE(0), WINDOW_STYLE(0));
         create_control(
-            instance,
-            hwnd,
-            w!("STATIC"),
-            "Установка браузера на этом компьютере",
-            34,
-            69,
-            520,
-            24,
-            0,
-            WINDOW_EX_STYLE(0),
-            WINDOW_STYLE(0),
-        );
-        create_control(
-            instance,
-            hwnd,
-            w!("STATIC"),
-            "Папка установки",
-            34,
-            124,
-            520,
-            22,
-            0,
-            WINDOW_EX_STYLE(0),
-            WINDOW_STYLE(0),
+            instance, hwnd, w!("STATIC"), "ПАПКА УСТАНОВКИ",
+            34, 165, 250, 22, 0, WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
         );
         path_edit = create_control(
             instance,
@@ -155,22 +175,26 @@ fn run_setup() -> Result<(), String> {
             w!("EDIT"),
             &default_install_path().to_string_lossy(),
             34,
-            151,
-            536,
-            30,
+            192,
+            490,
+            34,
             ID_PATH,
             WS_EX_CLIENTEDGE,
             WINDOW_STYLE(0x0080),
+        );
+        create_control(
+            instance, hwnd, w!("BUTTON"), "Сбросить",
+            535, 192, 115, 34, ID_RESET_PATH, WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
         );
 
         desktop_check = create_control(
             instance,
             hwnd,
             w!("BUTTON"),
-            "Создать ярлык на рабочем столе",
-            34,
-            207,
-            520,
+            "Ярлык на рабочем столе",
+            35,
+            249,
+            260,
             28,
             ID_DESKTOP,
             WINDOW_EX_STYLE(0),
@@ -180,67 +204,77 @@ fn run_setup() -> Result<(), String> {
             instance,
             hwnd,
             w!("BUTTON"),
-            "Добавить RustV Browser в меню «Пуск»",
-            34,
-            244,
-            520,
+            "Ярлык в меню «Пуск»",
+            35,
+            286,
+            260,
             28,
             ID_START_MENU,
             WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0x0003),
         );
-        let _ = SendMessageW(desktop_check, 0x00F1, Some(WPARAM(1)), Some(LPARAM(0)));
-        let _ = SendMessageW(start_menu_check, 0x00F1, Some(WPARAM(1)), Some(LPARAM(0)));
+        let _ = SendMessageW(
+            desktop_check,
+            0x00F1,
+            Some(WPARAM(1)),
+            Some(LPARAM(0)),
+        );
+        let _ = SendMessageW(
+            start_menu_check,
+            0x00F1,
+            Some(WPARAM(1)),
+            Some(LPARAM(0)),
+        );
 
+        progress = create_control(
+            instance,
+            hwnd,
+            w!("msctls_progress32"),
+            "",
+            35,
+            355,
+            615,
+            13,
+            ID_PROGRESS,
+            WINDOW_EX_STYLE(0),
+            WINDOW_STYLE(PBS_MARQUEE_LOCAL),
+        );
         status = create_control(
             instance,
             hwnd,
             w!("STATIC"),
             "Установка для текущего пользователя. Права администратора не нужны.",
-            34,
-            295,
-            536,
+            35,
+            378,
+            615,
             38,
-            0,
+            ID_STATUS,
             WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0),
         );
 
-        create_control(
+        install_button = create_control(
             instance,
             hwnd,
             w!("BUTTON"),
-            "Установить",
-            270,
-            355,
-            140,
-            38,
+            "Установить RustV",
+            378,
+            450,
+            160,
+            42,
             ID_INSTALL,
             WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0x0001),
         );
-        create_control(
-            instance,
-            hwnd,
-            w!("BUTTON"),
-            "Удалить",
-            420,
-            355,
-            100,
-            38,
-            ID_UNINSTALL,
-            WINDOW_EX_STYLE(0),
-            WINDOW_STYLE(0),
-        );
-        create_control(
+        close_button = create_control(
             instance,
             hwnd,
             w!("BUTTON"),
             "Закрыть",
-            34,
-            355,
-            100,
-            38,
+            548,
+            450,
+            102,
+            42,
             ID_EXIT,
             WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0),
@@ -250,13 +284,17 @@ fn run_setup() -> Result<(), String> {
         let _ = UpdateWindow(hwnd);
     }
 
-    SETUP.with(|state| {
-        *state.borrow_mut() = Some(SetupState {
+    SETUP.with(|slot| {
+        *slot.borrow_mut() = Some(SetupState {
             hwnd,
             path_edit,
             desktop_check,
             start_menu_check,
+            install_button,
+            close_button,
             status,
+            progress,
+            busy: false,
         });
     });
 
@@ -266,6 +304,7 @@ fn run_setup() -> Result<(), String> {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        CoUninitialize();
     }
     Ok(())
 }
@@ -307,59 +346,54 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_PAINT => {
+            paint_window(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as i32;
             match id {
                 ID_INSTALL => {
+                    begin_install();
+                    LRESULT(0)
+                }
+                ID_RESET_PATH => {
                     SETUP.with(|slot| {
                         if let Some(state) = slot.borrow().as_ref() {
-                            let path = read_control_text(state.path_edit);
-                            let desktop = SendMessageW(state.desktop_check, 0x00F0, Some(WPARAM(0)), Some(LPARAM(0))).0 == 1;
-                            let start_menu =
-                                SendMessageW(state.start_menu_check, 0x00F0, Some(WPARAM(0)), Some(LPARAM(0))).0 == 1;
-
-                            let result = install_browser(PathBuf::from(path), desktop, start_menu);
-                            match result {
-                                Ok(browser_path) => {
-                                    let _ = SetWindowTextW(
-                                        state.status,
-                                        &HSTRING::from("Готово! RustV Browser установлен. Ярлыки созданы."),
-                                    );
-                                    let _ = MessageBoxW(
-                                        Some(state.hwnd),
-                                        &HSTRING::from(format!(
-                                            "Установка завершена.\n\nБраузер находится здесь:\n{}",
-                                            browser_path.display()
-                                        )),
-                                        &HSTRING::from("RustV Browser"),
-                                        MB_OK | MB_ICONINFORMATION,
-                                    );
-                                    let _ = Command::new(browser_path).spawn();
-                                }
-                                Err(error) => {
-                                    let _ = SetWindowTextW(state.status, &HSTRING::from(error.as_str()));
-                                    let _ = MessageBoxW(
-                                        Some(state.hwnd),
-                                        &HSTRING::from(error),
-                                        &HSTRING::from("Ошибка установки"),
-                                        MB_OK | MB_ICONERROR,
-                                    );
-                                }
-                            }
+                            let _ = SetWindowTextW(
+                                state.path_edit,
+                                &HSTRING::from(default_install_path().to_string_lossy().to_string()),
+                            );
                         }
                     });
                     LRESULT(0)
                 }
-                ID_UNINSTALL => {
-                    uninstall();
-                    LRESULT(0)
-                }
                 ID_EXIT => {
-                    let _ = DestroyWindow(hwnd);
+                    let busy = SETUP.with(|slot| {
+                        slot.borrow().as_ref().map(|state| state.busy).unwrap_or(false)
+                    });
+                    if !busy {
+                        let _ = DestroyWindow(hwnd);
+                    }
                     LRESULT(0)
                 }
                 _ => DefWindowProcW(hwnd, message, wparam, lparam),
             }
+        }
+        WM_INSTALL_DONE => {
+            let result = Box::from_raw(lparam.0 as *mut Result<InstallOutcome, String>);
+            finish_install(*result);
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let busy = SETUP.with(|slot| {
+                slot.borrow().as_ref().map(|state| state.busy).unwrap_or(false)
+            });
+            if !busy {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
         }
         WM_DESTROY => {
             PostQuitMessage(0);
@@ -369,10 +403,228 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+fn paint_window(hwnd: HWND) {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+
+        let background = CreateSolidBrush(COLORREF(0x00F5F6FA));
+        let _ = FillRect(hdc, &client, background);
+        let _ = DeleteObject(HGDIOBJ(background.0));
+
+        let header = CreateSolidBrush(COLORREF(0x002C1B18));
+        let header_rect = RECT {
+            left: 0,
+            top: 0,
+            right: client.right,
+            bottom: 142,
+        };
+        let _ = FillRect(hdc, &header_rect, header);
+        let _ = DeleteObject(HGDIOBJ(header.0));
+
+        let accent = CreateSolidBrush(COLORREF(0x00A66B71));
+        let accent_rect = RECT {
+            left: 0,
+            top: 0,
+            right: 7,
+            bottom: 142,
+        };
+        let _ = FillRect(hdc, &accent_rect, accent);
+        let _ = DeleteObject(HGDIOBJ(accent.0));
+
+        let logo_brush = CreateSolidBrush(COLORREF(0x00806BFA));
+        let old_brush = SelectObject(hdc, HGDIOBJ(logo_brush.0));
+        let _ = RoundRect(hdc, 34, 31, 82, 79, 10, 10);
+        let _ = SelectObject(hdc, old_brush);
+        let _ = DeleteObject(HGDIOBJ(logo_brush.0));
+
+        let bold = CreateFontW(
+            28, 0, 0, 0, FW_BOLD.0, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+        );
+        let old_font = SelectObject(hdc, HGDIOBJ(bold.0));
+        let _ = SetBkMode(hdc, 1);
+        let _ = SetTextColor(hdc, COLORREF(0x00FFFFFF));
+        let _ = TextOutW(hdc, 96, 28, w!("RustV Browser"), 13);
+        let _ = SelectObject(hdc, old_font);
+        let _ = DeleteObject(HGDIOBJ(bold.0));
+
+        let normal = CreateFontW(
+            16, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+        );
+        let old_font = SelectObject(hdc, HGDIOBJ(normal.0));
+        let _ = SetTextColor(hdc, COLORREF(0x00DCD9E8));
+        let _ = TextOutW(hdc, 97, 65, w!("Установка без лишних компонентов"), 34);
+        let _ = SetTextColor(hdc, COLORREF(0x00AFA7CA));
+        let _ = TextOutW(hdc, 35, 111, w!("WINDOWS 10 / 11   •   X64"), 25);
+        let _ = SelectObject(hdc, old_font);
+        let _ = DeleteObject(HGDIOBJ(normal.0));
+
+        let card = CreateSolidBrush(COLORREF(0x00FFFFFF));
+        let old_brush = SelectObject(hdc, HGDIOBJ(card.0));
+        let _ = RoundRect(hdc, 20, 153, client.right - 20, 425, 12, 12);
+        let _ = SelectObject(hdc, old_brush);
+        let _ = DeleteObject(HGDIOBJ(card.0));
+
+        let small = CreateFontW(
+            14, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+        );
+        let old_font = SelectObject(hdc, HGDIOBJ(small.0));
+        let _ = SetTextColor(hdc, COLORREF(0x00545B70));
+        let _ = TextOutW(hdc, 35, 322, w!("ЗАГРУЗКА И ПРОВЕРКА"), 20);
+        let _ = SelectObject(hdc, old_font);
+        let _ = DeleteObject(HGDIOBJ(small.0));
+
+        let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+fn begin_install() {
+    let job = SETUP.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let state = borrow.as_mut()?;
+        if state.busy {
+            return None;
+        }
+
+        let install_dir = PathBuf::from(read_control_text(state.path_edit));
+        if install_dir.as_os_str().is_empty() {
+            let _ = SetWindowTextW(state.status, &HSTRING::from("Укажи папку установки."));
+            return None;
+        }
+
+        let desktop = unsafe {
+            SendMessageW(
+                state.desktop_check,
+                BM_GETCHECK_LOCAL,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            )
+            .0 == BST_CHECKED_LOCAL
+        };
+        let start_menu = unsafe {
+            SendMessageW(
+                state.start_menu_check,
+                BM_GETCHECK_LOCAL,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            )
+            .0 == BST_CHECKED_LOCAL
+        };
+
+        state.busy = true;
+        let _ = EnableWindow(state.install_button, false);
+        let _ = EnableWindow(state.close_button, false);
+        let _ = SetWindowTextW(state.status, &HSTRING::from("Скачиваю браузер с GitHub и проверяю SHA-256..."));
+        unsafe {
+            let _ = SendMessageW(
+                state.progress,
+                PBM_SETMARQUEE_LOCAL,
+                Some(WPARAM(1)),
+                Some(LPARAM(35)),
+            );
+        }
+
+        Some((
+            state.hwnd,
+            install_dir,
+            desktop,
+            start_menu,
+        ))
+    });
+
+    if let Some((hwnd, install_dir, desktop, start_menu)) = job {
+        thread::spawn(move || {
+            let outcome = install_browser(&install_dir, desktop, start_menu);
+            let boxed = Box::new(outcome);
+            unsafe {
+                let _ = PostMessageW(
+                    hwnd,
+                    WM_INSTALL_DONE,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(Box::into_raw(boxed) as isize)),
+                );
+            }
+        });
+    }
+}
+
+fn finish_install(result: Result<InstallOutcome, String>) {
+    SETUP.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+
+        state.busy = false;
+        let _ = EnableWindow(state.install_button, true);
+        let _ = EnableWindow(state.close_button, true);
+        unsafe {
+            let _ = SendMessageW(
+                state.progress,
+                PBM_SETMARQUEE_LOCAL,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+            let _ = SendMessageW(
+                state.progress,
+                PBM_SETPOS_LOCAL,
+                Some(WPARAM(100)),
+                Some(LPARAM(0)),
+            );
+        }
+
+        match result {
+            Ok(outcome) => {
+                let mut message = format!(
+                    "RustV Browser установлен!\n\nПапка: {}\n\n",
+                    outcome.browser_exe.parent().unwrap_or_else(|| Path::new(".")).display()
+                );
+                if outcome.warnings.is_empty() {
+                    message.push_str("Ярлыки и запись удаления созданы.");
+                } else {
+                    message.push_str("Браузер установлен. Дополнительные замечания:\n");
+                    for warning in &outcome.warnings {
+                        message.push_str("• ");
+                        message.push_str(warning);
+                        message.push('\n');
+                    }
+                }
+
+                let _ = SetWindowTextW(state.status, &HSTRING::from("Готово! Браузер установлен и проверен."));
+                let _ = MessageBoxW(
+                    Some(state.hwnd),
+                    &HSTRING::from(message),
+                    &HSTRING::from("RustV Browser"),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+                let _ = Command::new(&outcome.browser_exe).spawn();
+            }
+            Err(error) => {
+                let _ = SetWindowTextW(state.status, &HSTRING::from("Установка не завершена. Подробности в сообщении."));
+                let _ = MessageBoxW(
+                    Some(state.hwnd),
+                    &HSTRING::from(error),
+                    &HSTRING::from("Не удалось установить RustV Browser"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+    });
+}
+
 fn default_install_path() -> PathBuf {
     if let Some(existing) = registered_install_path() {
         return existing;
     }
+
     let local = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir);
@@ -380,52 +632,157 @@ fn default_install_path() -> PathBuf {
 }
 
 fn install_browser(
-    install_dir: PathBuf,
+    install_dir: &Path,
     create_desktop_shortcut: bool,
     create_start_menu_shortcut: bool,
-) -> Result<PathBuf, String> {
-    if install_dir.as_os_str().is_empty() {
-        return Err("Укажи папку для установки.".to_string());
-    }
+) -> Result<InstallOutcome, String> {
+    fs::create_dir_all(install_dir)
+        .map_err(|error| describe_io_error("создать папку установки", install_dir, &error))?;
 
-    fs::create_dir_all(&install_dir)
-        .map_err(|error| format!("Не удалось создать папку установки: {error}"))?;
+    let download_path = env::temp_dir().join(format!(
+        "rustv-browser-{}-download.exe",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&download_path);
+
+    download_browser(&download_path)?;
 
     let browser_exe = install_dir.join("rustv-browser.exe");
     let uninstaller_exe = install_dir.join("uninstall.exe");
 
-    fs::write(&browser_exe, BROWSER_EXE)
-        .map_err(|error| format!("Не удалось записать файлы браузера: {error}"))?;
+    fs::copy(&download_path, &browser_exe)
+        .map_err(|error| describe_io_error("скопировать браузер в папку установки", &browser_exe, &error))?;
 
     let current_setup = env::current_exe()
-        .map_err(|error| format!("Не удалось определить установщик: {error}"))?;
+        .map_err(|error| format!("Не удалось определить путь установщика: {error}"))?;
     fs::copy(&current_setup, &uninstaller_exe)
-        .map_err(|error| format!("Не удалось создать деинсталлятор: {error}"))?;
+        .map_err(|error| describe_io_error("создать деинсталлятор", &uninstaller_exe, &error))?;
 
+    let _ = fs::remove_file(download_path);
+
+    let mut warnings = Vec::new();
     let desktop_link = desktop_directory().join("RustV Browser.lnk");
     if create_desktop_shortcut {
-        create_shortcut(&browser_exe, &desktop_link)?;
-    } else {
-        let _ = fs::remove_file(&desktop_link);
+        if let Err(error) = create_shortcut(&browser_exe, &desktop_link) {
+            warnings.push(format!("ярлык рабочего стола не создан: {error}"));
+        }
     }
 
     let start_menu_dir = start_menu_directory();
-    let start_link = start_menu_dir.join("RustV Browser.lnk");
     if create_start_menu_shortcut {
-        fs::create_dir_all(&start_menu_dir)
-            .map_err(|error| format!("Не удалось создать папку меню «Пуск»: {error}"))?;
-        create_shortcut(&browser_exe, &start_link)?;
-    } else {
-        let _ = fs::remove_file(&start_link);
-        let _ = fs::remove_dir(&start_menu_dir);
+        if let Err(error) = fs::create_dir_all(&start_menu_dir) {
+            warnings.push(format!("папка меню «Пуск» недоступна: {error}"));
+        } else {
+            let start_link = start_menu_dir.join("RustV Browser.lnk");
+            if let Err(error) = create_shortcut(&browser_exe, &start_link) {
+                warnings.push(format!("ярлык меню «Пуск» не создан: {error}"));
+            }
+            let uninstall_link = start_menu_dir.join("Удалить RustV Browser.lnk");
+            if let Err(error) = create_shortcut(&uninstaller_exe, &uninstall_link) {
+                warnings.push(format!("ярлык удаления не создан: {error}"));
+            }
+        }
     }
 
-    register_uninstall_entry(&install_dir, &browser_exe, &uninstaller_exe)?;
+    if let Err(error) = register_uninstall_entry(install_dir, &browser_exe, &uninstaller_exe) {
+        warnings.push(format!("Windows не добавила запись в список приложений: {error}"));
+    }
 
-    Ok(browser_exe)
+    Ok(InstallOutcome {
+        browser_exe,
+        warnings,
+    })
+}
+
+fn download_browser(target: &Path) -> Result<(), String> {
+    let output = Command::new("curl.exe")
+        .args([
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "1",
+            "--connect-timeout",
+            "25",
+            "--max-time",
+            "180",
+            "--output",
+        ])
+        .arg(target)
+        .arg(BROWSER_DOWNLOAD_URL)
+        .creation_flags(CREATE_NO_WINDOW_LOCAL)
+        .output()
+        .map_err(|error| {
+            format!(
+                "Не удалось запустить системную загрузку Windows (curl.exe): {error}\n\nУстановщик ничего не менял в системе. Проверь, что Windows 10/11 обновлена."
+            )
+        })?;
+
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr);
+        let details = details.trim();
+        return Err(format!(
+            "Не удалось скачать браузер с GitHub.\n\nКод загрузчика: {:?}\n{}\n\nПроверь интернет-соединение и повтори установку.",
+            output.status.code(),
+            if details.is_empty() { "Сервер не ответил или загрузка была заблокирована." } else { details }
+        ));
+    }
+
+    let mut file = fs::File::open(target)
+        .map_err(|error| describe_io_error("открыть скачанный файл", target, &error))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| describe_io_error("прочитать скачанный файл", target, &error))?;
+
+    if bytes.len() < 50_000 || bytes.len() > 100 * 1024 * 1024 {
+        let _ = fs::remove_file(target);
+        return Err(format!(
+            "Скачанный файл имеет неожиданный размер: {} байт.\nУстановка отменена; файл не будет запущен.",
+            bytes.len()
+        ));
+    }
+
+    if bytes.get(0..2) != Some(b"MZ") {
+        let _ = fs::remove_file(target);
+        return Err("Скачанный файл не похож на Windows-программу (нет сигнатуры MZ). Установка отменена.".to_string());
+    }
+
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    if !hash.eq_ignore_ascii_case(EXPECTED_BROWSER_SHA256) {
+        let _ = fs::remove_file(target);
+        return Err(format!(
+            "Проверка безопасности не пройдена.\n\nОжидаемый SHA-256:\n{}\n\nПолученный SHA-256:\n{}\n\nФайл удалён, установка отменена.",
+            EXPECTED_BROWSER_SHA256, hash
+        ));
+    }
+
+    Ok(())
+}
+
+fn describe_io_error(action: &str, path: &Path, error: &std::io::Error) -> String {
+    if error.raw_os_error() == Some(5) || error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "Windows отказала в доступе при попытке {action}:\n{}\n\nКод ошибки: 5 (Access denied).\n\nУстановщик не требует прав администратора. Выбери папку внутри своего профиля Windows, например:\n%LOCALAPPDATA%\\Programs\\RustV Browser",
+            path.display()
+        )
+    } else {
+        format!(
+            "Не удалось {action}:\n{}\n\nСистемная ошибка: {}",
+            path.display(),
+            error
+        )
+    }
 }
 
 fn create_shortcut(target: &Path, shortcut: &Path) -> Result<(), String> {
+    if let Some(parent) = shortcut.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| describe_io_error("создать папку для ярлыка", parent, &error))?;
+    }
+
     let target_wide = to_wide(&target.to_string_lossy());
     let working_wide = to_wide(
         target
@@ -438,21 +795,23 @@ fn create_shortcut(target: &Path, shortcut: &Path) -> Result<(), String> {
     let description = to_wide("RustV Browser");
 
     unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
-            .map_err(|error| format!("Не удалось создать ярлык: {error}"))?;
+            .map_err(|error| format!("ShellLink: {error}"))?;
         link.SetPath(PCWSTR::from_raw(target_wide.as_ptr()))
-            .map_err(|error| format!("Не удалось задать путь ярлыка: {error}"))?;
+            .map_err(|error| format!("SetPath: {error}"))?;
         link.SetWorkingDirectory(PCWSTR::from_raw(working_wide.as_ptr()))
-            .map_err(|error| format!("Не удалось задать рабочую папку ярлыка: {error}"))?;
+            .map_err(|error| format!("SetWorkingDirectory: {error}"))?;
         link.SetDescription(PCWSTR::from_raw(description.as_ptr()))
-            .map_err(|error| format!("Не удалось задать описание ярлыка: {error}"))?;
+            .map_err(|error| format!("SetDescription: {error}"))?;
 
         let persist: IPersistFile = link
             .cast()
-            .map_err(|error| format!("Не удалось сохранить ярлык: {error}"))?;
+            .map_err(|error| format!("IPersistFile: {error}"))?;
         persist
             .Save(PCWSTR::from_raw(shortcut_wide.as_ptr()), true)
-            .map_err(|error| format!("Не удалось записать ярлык: {error}"))?;
+            .map_err(|error| format!("Save: {error}"))?;
+        CoUninitialize();
     }
     Ok(())
 }
@@ -465,7 +824,7 @@ fn register_uninstall_entry(
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = hkcu
         .create_subkey(UNINSTALL_KEY)
-        .map_err(|error| format!("Не удалось зарегистрировать приложение в Windows: {error}"))?;
+        .map_err(|error| format!("HKCU uninstall key: {error}"))?;
 
     let uninstall_string = format!("\"{}\" --uninstall", uninstaller_exe.display());
     let install_location = install_dir.to_string_lossy().to_string();
@@ -475,33 +834,37 @@ fn register_uninstall_entry(
         .unwrap_or(0);
 
     key.set_value("DisplayName", &"RustV Browser")
-        .map_err(|error| format!("Не удалось записать имя приложения: {error}"))?;
-    key.set_value("DisplayVersion", &"0.2.0")
-        .map_err(|error| format!("Не удалось записать версию: {error}"))?;
+        .map_err(|error| error.to_string())?;
+    key.set_value("DisplayVersion", &"0.3.0")
+        .map_err(|error| error.to_string())?;
     key.set_value("Publisher", &"RustV")
-        .map_err(|error| format!("Не удалось записать издателя: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("InstallLocation", &install_location)
-        .map_err(|error| format!("Не удалось записать папку установки: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("UninstallString", &uninstall_string)
-        .map_err(|error| format!("Не удалось зарегистрировать удаление: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("DisplayIcon", &display_icon)
-        .map_err(|error| format!("Не удалось записать значок приложения: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("EstimatedSize", &size_kb)
-        .map_err(|error| format!("Не удалось записать размер приложения: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("NoModify", &1u32)
-        .map_err(|error| format!("Не удалось записать параметры приложения: {error}"))?;
+        .map_err(|error| error.to_string())?;
     key.set_value("NoRepair", &1u32)
-        .map_err(|error| format!("Не удалось записать параметры приложения: {error}"))?;
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 fn uninstall() {
-    let Some(install_dir) = registered_install_path() else {
+    let Some(install_dir) = registered_install_path().or_else(|| {
+        env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+    }) else {
         show_message(
             None,
-            "RustV Browser не найден в списке установленных приложений.",
+            "Не удалось определить папку RustV Browser.",
             "Удаление",
-            MB_OK | MB_ICONINFORMATION,
+            MB_OK | MB_ICONERROR,
         );
         return;
     };
@@ -530,7 +893,7 @@ fn uninstall() {
         Err(error) => {
             show_message(
                 None,
-                &format!("Не удалось запустить удаление файлов: {error}"),
+                &format!("Не удалось определить деинсталлятор: {error}"),
                 "Ошибка удаления",
                 MB_OK | MB_ICONERROR,
             );
@@ -542,21 +905,20 @@ fn uninstall() {
     if let Err(error) = fs::copy(&current, &helper) {
         show_message(
             None,
-            &format!("Не удалось подготовить удаление папки приложения: {error}"),
+            &format!("Не удалось подготовить помощник удаления:\n{}\n\n{error}", helper.display()),
             "Ошибка удаления",
             MB_OK | MB_ICONERROR,
         );
         return;
     }
 
-    let mut helper_command = Command::new(&helper);
-    helper_command.arg("--remove-folder").arg(&install_dir);
+    let mut command = Command::new(&helper);
+    command.arg("--remove-folder").arg(&install_dir);
     if data_answer == IDYES {
-        helper_command.arg("--remove-data");
+        command.arg("--remove-data");
     }
 
-    match helper_command.spawn()
-    {
+    match command.creation_flags(CREATE_NO_WINDOW_LOCAL).spawn() {
         Ok(_) => {
             show_message(
                 None,
@@ -582,26 +944,35 @@ fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
 
     thread::sleep(Duration::from_millis(900));
     let mut removed = false;
+    let mut last_error = None;
     for _ in 0..30 {
         match fs::remove_dir_all(&install_dir) {
             Ok(()) => {
                 removed = true;
                 break;
             }
-            Err(_) => thread::sleep(Duration::from_millis(500)),
+            Err(error) => {
+                last_error = Some(error);
+                thread::sleep(Duration::from_millis(500));
+            }
         }
     }
 
     if !removed {
         show_message(
             None,
-            "Не удалось полностью удалить папку приложения. Закрой RustV Browser и повтори удаление.",
+            &format!(
+                "Не удалось удалить папку приложения:\n{}\n\n{}",
+                install_dir.display(),
+                last_error.map(|error| error.to_string()).unwrap_or_else(|| "Неизвестная ошибка".to_string())
+            ),
             "Удаление не завершено",
             MB_OK | MB_ICONERROR,
         );
+        return;
     }
 
-    if removed && remove_profile {
+    if remove_profile {
         let local = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(env::temp_dir);
@@ -609,7 +980,7 @@ fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
         if let Err(error) = fs::remove_dir_all(&profile) {
             show_message(
                 None,
-                &format!("Браузер удалён, но профиль не удалось очистить: {error}"),
+                &format!("Приложение удалено, но профиль не удалось очистить:\n{}\n\n{error}", profile.display()),
                 "Очистка профиля",
                 MB_OK | MB_ICONWARNING,
             );
@@ -621,7 +992,10 @@ fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
             "ping 127.0.0.1 -n 2 > nul & del /f /q \"{}\"",
             helper_path.display()
         );
-        let _ = Command::new("cmd.exe").args(["/C", &command]).spawn();
+        let _ = Command::new("cmd.exe")
+            .args(["/C", &command])
+            .creation_flags(CREATE_NO_WINDOW_LOCAL)
+            .spawn();
     }
 }
 
@@ -641,6 +1015,7 @@ fn remove_shortcuts() {
     let _ = fs::remove_file(desktop_directory().join("RustV Browser.lnk"));
     let start_menu_dir = start_menu_directory();
     let _ = fs::remove_file(start_menu_dir.join("RustV Browser.lnk"));
+    let _ = fs::remove_file(start_menu_dir.join("Удалить RustV Browser.lnk"));
     let _ = fs::remove_dir(start_menu_dir);
 }
 
