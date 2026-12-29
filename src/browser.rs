@@ -1608,6 +1608,193 @@ fn format_file_size(bytes: u64) -> String {
     }
 }
 
+fn password_database_path() -> PathBuf {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    root.join("RustV").join("Browser").join("logins.dpapi")
+}
+
+fn parse_firefox_login_csv(bytes: &[u8]) -> Result<Vec<LoginEntry>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Файл должен быть CSV в кодировке UTF-8.".to_string())?;
+    let text = text.trim_start_matches('\u{feff}');
+    let mut reader = csv::ReaderBuilder::new()
+        .flexible(true)
+        .trim(csv::Trim::All)
+        .from_reader(text.as_bytes());
+
+    let headers = reader.headers().map_err(|error| format!("Заголовок CSV не читается: {error}"))?.clone();
+    let find_column = |name: &str| {
+        headers.iter().position(|header| {
+            header.trim_start_matches('\u{feff}').eq_ignore_ascii_case(name)
+        })
+    };
+    let url_column = find_column("url")
+        .ok_or_else(|| "В CSV нет колонки url. Выбери файл, экспортированный из Firefox → about:logins.".to_string())?;
+    let username_column = find_column("username")
+        .ok_or_else(|| "В CSV нет колонки username. Экспорт Firefox должен содержать url, username и password.".to_string())?;
+    let password_column = find_column("password")
+        .ok_or_else(|| "В CSV нет колонки password. Экспорт Firefox должен содержать url, username и password.".to_string())?;
+
+    let mut entries: Vec<LoginEntry> = Vec::new();
+    for row in reader.records() {
+        let row = row.map_err(|error| format!("Ошибка строки CSV: {error}"))?;
+        let raw_url = row.get(url_column).unwrap_or("").trim();
+        let username = row.get(username_column).unwrap_or("").to_string();
+        let password = row.get(password_column).unwrap_or("").to_string();
+        if raw_url.is_empty() || password.is_empty() {
+            continue;
+        }
+
+        let parsed = match Url::parse(raw_url) {
+            Ok(parsed) if parsed.scheme() == "http" || parsed.scheme() == "https" => parsed,
+            _ => continue,
+        };
+        let origin = parsed.origin().ascii_serialization();
+        if origin == "null" || origin.is_empty() {
+            continue;
+        }
+
+        if let Some(existing) = entries.iter_mut().find(|entry| {
+            entry.origin.eq_ignore_ascii_case(&origin) && entry.username == username
+        }) {
+            existing.password.zeroize();
+            existing.password = password;
+        } else if entries.len() < 10_000 {
+            entries.push(LoginEntry {
+                origin,
+                username,
+                password,
+            });
+        } else {
+            break;
+        }
+    }
+
+    Ok(entries)
+}
+
+fn protect_login_bytes(plaintext: &mut Vec<u8>) -> Result<Vec<u8>, String> {
+    if plaintext.is_empty() || plaintext.len() > 20 * 1024 * 1024 {
+        plaintext.zeroize();
+        return Err("Размер базы паролей недопустим.".to_string());
+    }
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: plaintext.len() as u32,
+        pbData: plaintext.as_mut_ptr(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let result = unsafe {
+        CryptProtectData(
+            &input,
+            w!("RustV Browser saved logins"),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    plaintext.zeroize();
+
+    if let Err(error) = result {
+        return Err(format!("Windows DPAPI не смог зашифровать пароли: {error}"));
+    }
+    if output.pbData.is_null() || output.cbData == 0 {
+        return Err("Windows DPAPI вернул пустой зашифрованный результат.".to_string());
+    }
+
+    let encrypted = unsafe {
+        std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
+    };
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+    }
+    Ok(encrypted)
+}
+
+fn unprotect_login_bytes(stored: &[u8]) -> Result<Vec<u8>, String> {
+    const HEADER: &[u8] = b"RUSTVLOGIN1";
+    if stored.len() <= HEADER.len() || !stored.starts_with(HEADER) {
+        return Err("Файл базы паролей повреждён или имеет неизвестный формат.".to_string());
+    }
+    let ciphertext = &stored[HEADER.len()..];
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: ciphertext.len() as u32,
+        pbData: ciphertext.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let result = unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if let Err(error) = result {
+        return Err(format!(
+            "Windows не смог расшифровать базу. Она привязана к той же учётной записи Windows, в которой была создана: {error}"
+        ));
+    }
+    if output.pbData.is_null() || output.cbData == 0 {
+        return Err("Windows DPAPI вернул пустую базу паролей.".to_string());
+    }
+
+    let plaintext = unsafe {
+        std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
+    };
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+    }
+    Ok(plaintext)
+}
+
+fn load_saved_logins() -> Result<Vec<LoginEntry>, String> {
+    let path = password_database_path();
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let stored = fs::read(path)
+        .map_err(|error| format!("Не удалось прочитать зашифрованную базу паролей: {error}"))?;
+    let mut plaintext = unprotect_login_bytes(&stored)?;
+    let parsed = parse_firefox_login_csv(&plaintext);
+    plaintext.zeroize();
+    parsed
+}
+
+fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+
+    let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
+    writer.write_record(["url", "username", "password"])
+        .map_err(|error| format!("Не удалось подготовить базу паролей: {error}"))?;
+    for entry in entries {
+        writer.write_record([&entry.origin, &entry.username, &entry.password])
+            .map_err(|error| format!("Не удалось подготовить запись пароля: {error}"))?;
+    }
+    let mut plaintext = writer.into_inner()
+        .map_err(|error| format!("Не удалось завершить базу паролей: {error}"))?;
+    let encrypted = protect_login_bytes(&mut plaintext)?;
+
+    let mut stored = b"RUSTVLOGIN1".to_vec();
+    stored.extend_from_slice(&encrypted);
+    let path = password_database_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Не удалось создать папку профиля: {error}"))?;
+    }
+    fs::write(path, stored)
+        .map_err(|error| format!("Не удалось записать зашифрованную базу паролей: {error}"))
+}
+
 fn settings_path() -> PathBuf {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
