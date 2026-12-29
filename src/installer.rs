@@ -528,10 +528,10 @@ fn begin_install() {
         };
 
         state.busy = true;
-        let _ = EnableWindow(state.install_button, false);
-        let _ = EnableWindow(state.close_button, false);
-        let _ = SetWindowTextW(state.status, &HSTRING::from("Скачиваю браузер с GitHub и проверяю SHA-256..."));
         unsafe {
+            let _ = EnableWindow(state.install_button, false);
+            let _ = EnableWindow(state.close_button, false);
+            let _ = SetWindowTextW(state.status, &HSTRING::from("Скачиваю браузер с GitHub и проверяю SHA-256..."));
             let _ = SendMessageW(
                 state.progress,
                 PBM_SETMARQUEE_LOCAL,
@@ -650,8 +650,33 @@ fn install_browser(
     create_desktop_shortcut: bool,
     create_start_menu_shortcut: bool,
 ) -> Result<InstallOutcome, String> {
-    fs::create_dir_all(install_dir)
-        .map_err(|error| describe_io_error("создать папку установки", install_dir, &error))?;
+    let install_dir = match fs::create_dir_all(install_dir) {
+        Ok(()) => install_dir.to_path_buf(),
+        Err(error)
+            if error.raw_os_error() == Some(5)
+                || error.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            let fallback_root = env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(env::temp_dir);
+            let fallback = fallback_root
+                .join("RustV")
+                .join("Browser")
+                .join("Program");
+            fs::create_dir_all(&fallback).map_err(|fallback_error| {
+                format!(
+                    "Windows запретила доступ к выбранной папке и к резервной папке установки.\n\nВыбрано: {}\nРезервная папка: {}\n\nОшибка: {}",
+                    install_dir.display(),
+                    fallback.display(),
+                    fallback_error
+                )
+            })?;
+            fallback
+        }
+        Err(error) => {
+            return Err(describe_io_error("создать папку установки", install_dir, &error));
+        }
+    };
 
     let download_path = env::temp_dir().join(format!(
         "rustv-browser-{}-download.exe",
@@ -698,7 +723,7 @@ fn install_browser(
         }
     }
 
-    if let Err(error) = register_uninstall_entry(install_dir, &browser_exe, &uninstaller_exe) {
+    if let Err(error) = register_uninstall_entry(&install_dir, &browser_exe, &uninstaller_exe) {
         warnings.push(format!("Windows не добавила запись в список приложений: {error}"));
     }
 
