@@ -52,8 +52,6 @@ const BST_CHECKED_LOCAL: isize = 1;
 const UNINSTALL_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RustV Browser";
 
-const BROWSER_DOWNLOAD_URL: &str =
-    "https://raw.githubusercontent.com/0ibro/RustV-Browser/main/downloads/rustv-browser-win-x64.exe";
 const EXPECTED_BROWSER_SHA256: &str = match option_env!("RUSTV_BROWSER_SHA256") {
     Some(value) => value,
     None => "",
@@ -736,6 +734,10 @@ fn install_browser(
 }
 
 fn download_browser(target: &Path) -> Result<(), String> {
+    let browser_url = format!(
+        "https://raw.githubusercontent.com/0ibro/RustV-Browser/main/downloads/rustv-browser-{}.exe",
+        EXPECTED_BROWSER_SHA256
+    );
     let output = Command::new("curl.exe")
         .args([
             "--fail",
@@ -753,7 +755,7 @@ fn download_browser(target: &Path) -> Result<(), String> {
             "--output",
         ])
         .arg(target)
-        .arg(BROWSER_DOWNLOAD_URL)
+        .arg(&browser_url)
         .creation_flags(CREATE_NO_WINDOW_LOCAL)
         .output()
         .map_err(|error| {
