@@ -38,6 +38,8 @@ const MENU_APP_BOOKMARK: usize = 6204;
 const MENU_APP_EXTENSIONS: usize = 6205;
 const MENU_APP_UNINSTALL: usize = 6206;
 const MENU_APP_ABOUT: usize = 6207;
+const MENU_APP_HISTORY: usize = 6208;
+const MENU_APP_BOOKMARKS: usize = 6209;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -472,12 +474,29 @@ impl Browser {
         if !source.is_empty() {
             self.tabs[index].url = source.clone();
             self.tabs[index].is_newtab = false;
+            self.record_history(&source, &self.tabs[index].title);
         }
         if index == self.active {
             unsafe {
                 let _ = SetWindowTextW(self.address, &HSTRING::from(source));
             }
         }
+    }
+
+    fn record_history(&self, url: &str, title: &str) {
+        if url.is_empty() || url == "about:blank" || url.starts_with("rustv://") {
+            return;
+        }
+        let path = settings_path().with_file_name("history.txt");
+        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
+        let safe_title = title.replace('\r', " ").replace('\n', " ");
+        let safe_url = url.replace('\r', "").replace('\n', "");
+        let line = format!("{}\t{}\n", safe_title, safe_url);
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
     }
 
     fn refresh_address(&self) {
@@ -509,7 +528,6 @@ impl Browser {
         }
 
         if self.tabs.len() == 1 {
-            let home = self.search_provider.home().to_string();
             self.tabs[0].url = "rustv://newtab".to_string();
             self.tabs[0].title = "Новая вкладка".to_string();
             self.tabs[0].is_newtab = true;
@@ -593,6 +611,7 @@ impl Browser {
         let home = self.search_provider.home().to_string();
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.url = home.clone();
+            tab.is_newtab = false;
         }
         if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.clone()) {
             unsafe {
@@ -759,6 +778,24 @@ impl Browser {
         let _ = Command::new("explorer.exe").arg(downloads).spawn();
     }
 
+    fn open_history(&self) {
+        let path = settings_path().with_file_name("history.txt");
+        if !path.exists() {
+            self.show_info("История пока пуста.");
+            return;
+        }
+        let _ = Command::new("notepad.exe").arg(path).spawn();
+    }
+
+    fn open_bookmarks(&self) {
+        let path = settings_path().with_file_name("bookmarks.txt");
+        if !path.exists() {
+            self.show_info("Закладок пока нет. Нажми значок закладки справа от адресной строки, чтобы добавить страницу.");
+            return;
+        }
+        let _ = Command::new("notepad.exe").arg(path).spawn();
+    }
+
     fn add_bookmark(&self) {
         let Some(tab) = self.tabs.get(self.active) else { return; };
         let path = settings_path().with_file_name("bookmarks.txt");
@@ -800,6 +837,8 @@ impl Browser {
             let _ = AppendMenuW(menu, MF_STRING, MENU_APP_NEW_TAB, w!("Новая вкладка"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HOME, w!("Домашняя страница"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_APP_DOWNLOADS, w!("Загрузки"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_HISTORY, w!("История"));
+            let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARKS, w!("Закладки"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_APP_BOOKMARK, w!("Добавить в закладки"));
             let _ = AppendMenuW(menu, MF_STRING, MENU_APP_EXTENSIONS, w!("Расширения"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -820,6 +859,8 @@ impl Browser {
                 MENU_APP_NEW_TAB => self.add_tab(None),
                 MENU_APP_HOME => self.navigate_home(),
                 MENU_APP_DOWNLOADS => self.open_downloads(),
+                MENU_APP_HISTORY => self.open_history(),
+                MENU_APP_BOOKMARKS => self.open_bookmarks(),
                 MENU_APP_BOOKMARK => self.add_bookmark(),
                 MENU_APP_EXTENSIONS => self.show_info("Поддержка расширений пока не добавлена в RustV Browser."),
                 MENU_APP_UNINSTALL => self.uninstall_browser(),
