@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use windows::core::{w, HSTRING, Interface, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, TextOutW, COLORREF, HBRUSH, HGDIOBJ, HDC,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE,
-    FW_BOLD, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    SelectObject, SetBkMode, SetTextColor, TextOutW, HBRUSH, HGDIOBJ, HDC, COLOR_WINDOW,
+    BACKGROUND_MODE, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
@@ -29,6 +29,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -441,14 +442,14 @@ fn paint_window(hwnd: HWND) {
         let _ = DeleteObject(HGDIOBJ(logo_brush.0));
 
         let bold = CreateFontW(
-            28, 0, 0, 0, FW_BOLD.0, 0, 0, 0, DEFAULT_CHARSET,
+            28, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_DONTCARE, w!("Segoe UI"),
+            0, w!("Segoe UI"),
         );
         let old_font = SelectObject(hdc, HGDIOBJ(bold.0));
-        let _ = SetBkMode(hdc, 1);
+        let _ = SetBkMode(hdc, BACKGROUND_MODE(1));
         let _ = SetTextColor(hdc, COLORREF(0x00FFFFFF));
-        let _ = TextOutW(hdc, 96, 28, w!("RustV Browser"), 13);
+        let _ = gdi_text(hdc, 96, 28, "RustV Browser");
         let _ = SelectObject(hdc, old_font);
         let _ = DeleteObject(HGDIOBJ(bold.0));
 
@@ -459,9 +460,9 @@ fn paint_window(hwnd: HWND) {
         );
         let old_font = SelectObject(hdc, HGDIOBJ(normal.0));
         let _ = SetTextColor(hdc, COLORREF(0x00DCD9E8));
-        let _ = TextOutW(hdc, 97, 65, w!("Установка без лишних компонентов"), 34);
+        let _ = gdi_text(hdc, 97, 65, "Установка без лишних компонентов");
         let _ = SetTextColor(hdc, COLORREF(0x00AFA7CA));
-        let _ = TextOutW(hdc, 35, 111, w!("WINDOWS 10 / 11   •   X64"), 25);
+        let _ = gdi_text(hdc, 35, 111, "WINDOWS 10 / 11   •   X64");
         let _ = SelectObject(hdc, old_font);
         let _ = DeleteObject(HGDIOBJ(normal.0));
 
@@ -478,11 +479,19 @@ fn paint_window(hwnd: HWND) {
         );
         let old_font = SelectObject(hdc, HGDIOBJ(small.0));
         let _ = SetTextColor(hdc, COLORREF(0x00545B70));
-        let _ = TextOutW(hdc, 35, 322, w!("ЗАГРУЗКА И ПРОВЕРКА"), 20);
+        let _ = gdi_text(hdc, 35, 322, "ЗАГРУЗКА И ПРОВЕРКА");
         let _ = SelectObject(hdc, old_font);
         let _ = DeleteObject(HGDIOBJ(small.0));
 
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+
+fn gdi_text(hdc: HDC, x: i32, y: i32, text: &str) {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let _ = TextOutW(hdc, x, y, &utf16);
     }
 }
 
@@ -546,10 +555,10 @@ fn begin_install() {
             let boxed = Box::new(outcome);
             unsafe {
                 let _ = PostMessageW(
-                    hwnd,
+                    Some(hwnd),
                     WM_INSTALL_DONE,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(Box::into_raw(boxed) as isize)),
+                    WPARAM(0),
+                    LPARAM(Box::into_raw(boxed) as isize),
                 );
             }
         });
