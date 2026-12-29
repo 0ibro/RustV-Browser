@@ -15,7 +15,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
     EndPaint, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
-    RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
+    RoundRect, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_GUI_FONT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
     HGDIOBJ, PS_SOLID, TRANSPARENT,
 };
@@ -1242,6 +1242,49 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_NCCALCSIZE => LRESULT(0),
+        WM_NCHITTEST => {
+            let screen_x = (lparam.0 as u16 as i16) as i32;
+            let screen_y = ((lparam.0 >> 16) as u16 as i16) as i32;
+
+            let mut window_rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut window_rect);
+            if !IsZoomed(hwnd).as_bool() {
+                let border = 8;
+                let left = screen_x < window_rect.left + border;
+                let right = screen_x >= window_rect.right - border;
+                let top = screen_y < window_rect.top + border;
+                let bottom = screen_y >= window_rect.bottom - border;
+
+                if top && left { return LRESULT(13); }
+                if top && right { return LRESULT(14); }
+                if bottom && left { return LRESULT(16); }
+                if bottom && right { return LRESULT(17); }
+                if left { return LRESULT(10); }
+                if right { return LRESULT(11); }
+                if top { return LRESULT(12); }
+                if bottom { return LRESULT(15); }
+            }
+
+            let mut client_point = POINT { x: screen_x, y: screen_y };
+            let _ = ScreenToClient(hwnd, &mut client_point);
+            let drag_area = APP.with(|slot| {
+                slot.try_borrow()
+                    .ok()
+                    .and_then(|value| value.as_ref().map(|app| app.caption_drag_area(client_point.x, client_point.y)))
+                    .unwrap_or(false)
+            });
+            if drag_area { LRESULT(2) } else { LRESULT(1) }
+        }
+        WM_NCLBUTTONDBLCLK => {
+            if wparam.0 as i32 == 2 {
+                let command = if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                let _ = ShowWindow(hwnd, command);
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+        }
         WM_SIZE => {
             with_app(|app| app.layout());
             LRESULT(0)
