@@ -2,7 +2,7 @@ name: Build RustV Browser
 
 on:
   push:
-    branches: [main, fix/bootstrap-installer-ui]
+    branches: [main, fix/bootstrap-installer-ui, ui/modern-dark-chrome]
   workflow_dispatch:
 
 permissions:
