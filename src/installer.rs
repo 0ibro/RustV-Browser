@@ -8,9 +8,9 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, HSTRING, Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
+use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW, UpdateWindow};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
@@ -575,7 +575,7 @@ fn uninstall() {
             "Ошибка удаления",
             MB_OK | MB_ICONERROR,
         ),
-    }
+    };
 }
 
 fn finalize_uninstall(install_dir: Option<PathBuf>) {
@@ -668,7 +668,7 @@ fn show_message(
     message: &str,
     title: &str,
     flags: MESSAGEBOX_STYLE,
-) -> i32 {
+) -> MESSAGEBOX_RESULT {
     unsafe {
         MessageBoxW(
             parent,
