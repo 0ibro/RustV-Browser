@@ -61,7 +61,12 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
-    if args.first().map(String::as_str) == Some("--uninstall") {
+    let launched_as_uninstaller = env::current_exe()
+        .ok()
+        .and_then(|path| path.file_name().map(|name| name.eq_ignore_ascii_case("uninstall.exe")))
+        .unwrap_or(false);
+
+    if args.first().map(String::as_str) == Some("--uninstall") || launched_as_uninstaller {
         uninstall();
         return;
     }
@@ -181,8 +186,8 @@ fn run_setup() -> Result<(), String> {
             WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0x0003),
         );
-        let _ = SendMessageW(desktop_check, 0x00F1, WPARAM(1), LPARAM(0));
-        let _ = SendMessageW(start_menu_check, 0x00F1, WPARAM(1), LPARAM(0));
+        let _ = SendMessageW(desktop_check, 0x00F1, Some(WPARAM(1)), Some(LPARAM(0)));
+        let _ = SendMessageW(start_menu_check, 0x00F1, Some(WPARAM(1)), Some(LPARAM(0)));
 
         status = create_control(
             instance,
@@ -305,9 +310,9 @@ unsafe extern "system" fn window_proc(
                     SETUP.with(|slot| {
                         if let Some(state) = slot.borrow().as_ref() {
                             let path = read_control_text(state.path_edit);
-                            let desktop = SendMessageW(state.desktop_check, 0x00F0, WPARAM(0), LPARAM(0)).0 == 1;
+                            let desktop = SendMessageW(state.desktop_check, 0x00F0, Some(WPARAM(0)), Some(LPARAM(0))).0 == 1;
                             let start_menu =
-                                SendMessageW(state.start_menu_check, 0x00F0, WPARAM(0), LPARAM(0)).0 == 1;
+                                SendMessageW(state.start_menu_check, 0x00F0, Some(WPARAM(0)), Some(LPARAM(0))).0 == 1;
 
                             let result = install_browser(PathBuf::from(path), desktop, start_menu);
                             match result {
