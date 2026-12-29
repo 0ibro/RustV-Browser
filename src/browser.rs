@@ -8,9 +8,14 @@ use webview2_com::{
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, DrawTextW, FillRect, SetBkColor, SetBkMode,
+    SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
+    DT_VCENTER, HBRUSH, HDC, HGDIOBJ, TRANSPARENT,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
@@ -28,6 +33,8 @@ const CB_ADDSTRING: u32 = 0x0143;
 const CB_SETCURSEL: u32 = 0x014E;
 const CB_GETCURSEL: u32 = 0x0147;
 const CBN_SELCHANGE: u16 = 1;
+const BS_OWNERDRAW: u32 = 0x000B;
+const EM_SETMARGINS: u32 = 0x00D3;
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -133,7 +140,7 @@ pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        hbrBackground: HBRUSH((COLOR_WINDOW.0 as isize + 1) as *mut _),
+        hbrBackground: unsafe { CreateSolidBrush(rgb(22, 25, 33)) },
         lpszClassName: CLASS_NAME,
         ..Default::default()
     };
@@ -147,21 +154,38 @@ pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
 
 pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
     unsafe {
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1280,
-            820,
+            1320,
+            860,
             None,
             None,
             Some(instance),
             None,
         )
-        .map_err(|error| format!("Could not create the browser window: {error}"))
+        .map_err(|error| format!("Could not create the browser window: {error}"))?;
+
+        // Use the Windows dark title bar where the OS supports it.
+        let enabled: i32 = 1;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20),
+            &enabled as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&enabled) as u32,
+        );
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(19),
+            &enabled as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&enabled) as u32,
+        );
+
+        Ok(hwnd)
     }
 }
 
@@ -213,40 +237,41 @@ impl Browser {
         unsafe {
             back = create_control(
                 instance, hwnd, w!("BUTTON"), "←", 10, 44, 36, 30, ID_BACK,
-                WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(BS_OWNERDRAW),
             );
             forward = create_control(
                 instance, hwnd, w!("BUTTON"), "→", 50, 44, 36, 30, ID_FORWARD,
-                WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(BS_OWNERDRAW),
             );
             reload = create_control(
                 instance, hwnd, w!("BUTTON"), "↻", 90, 44, 36, 30, ID_RELOAD,
-                WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(BS_OWNERDRAW),
             );
             address = create_control(
-                instance, hwnd, w!("EDIT"), "", 136, 44, 820, 30, ID_ADDRESS,
-                WS_EX_CLIENTEDGE, WINDOW_STYLE(0x0080),
+                instance, hwnd, w!("EDIT"), "", 148, 57, 760, 34, ID_ADDRESS,
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(0x0080),
             );
             go = create_control(
-                instance, hwnd, w!("BUTTON"), "Перейти", 964, 44, 86, 30, ID_GO,
-                WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
+                instance, hwnd, w!("BUTTON"), "Перейти", 0, 57, 82, 34, ID_GO,
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(BS_OWNERDRAW),
             );
             new_tab = create_control(
-                instance, hwnd, w!("BUTTON"), "+", 10, 8, 34, 28, ID_NEW_TAB,
-                WINDOW_EX_STYLE(0), WINDOW_STYLE(0),
+                instance, hwnd, w!("BUTTON"), "+", 0, 10, 36, 34, ID_NEW_TAB,
+                WINDOW_EX_STYLE(0), WINDOW_STYLE(BS_OWNERDRAW),
             );
             search_combo = create_control(
                 instance,
                 hwnd,
                 w!("COMBOBOX"),
                 "",
-                1060,
-                44,
-                200,
-                180,
+                0,
+                57,
+                190,
+                34,
                 ID_SEARCH_ENGINE,
                 WINDOW_EX_STYLE(0),
-                WINDOW_STYLE(0x0020_0003),
+                // Owner-drawn entries match the browser toolbar.
+                WINDOW_STYLE(0x0213),
             );
 
             for label in [
@@ -270,9 +295,24 @@ impl Browser {
                 Some(WPARAM(provider.index())),
                 Some(LPARAM(0)),
             );
+            let _ = SendMessageW(
+                search_combo,
+                0x0153, // CB_SETITEMHEIGHT
+                Some(WPARAM(0)),
+                Some(LPARAM(28)),
+            );
+            let _ = SendMessageW(
+                address,
+                EM_SETMARGINS,
+                Some(WPARAM(3)),
+                Some(LPARAM((10 | (10 << 16)) as isize)),
+            );
+            let _ = SetWindowTheme(address, w!("DarkMode_Explorer"), PCWSTR::null());
+            let _ = SetWindowTheme(search_combo, w!("DarkMode_Explorer"), PCWSTR::null());
         }
 
         CURRENT_PROVIDER.with(|slot| *slot.borrow_mut() = provider);
+        let input_brush = unsafe { CreateSolidBrush(rgb(38, 43, 54)) };
 
         Self {
             hwnd,
@@ -285,6 +325,7 @@ impl Browser {
             new_tab,
             address,
             search_combo,
+            input_brush,
             tabs: Vec::new(),
             active: 0,
             search_provider: provider,
@@ -300,13 +341,13 @@ impl Browser {
                 self.hwnd,
                 w!("BUTTON"),
                 "Новая вкладка",
-                50 + (index as i32 * 142),
-                8,
-                136,
-                28,
+                16 + (index as i32 * 150),
+                10,
+                142,
+                34,
                 button_id,
                 WINDOW_EX_STYLE(0),
-                WINDOW_STYLE(0),
+                WINDOW_STYLE(BS_OWNERDRAW),
             )
         };
 
@@ -562,45 +603,43 @@ impl Browser {
         let width = (client.right - client.left).max(0);
         let height = (client.bottom - client.top).max(0);
 
+        // Two clean rows: tabs first, then navigation and the address field.
         let tab_count = self.tabs.len().max(1) as i32;
-        let tab_width = ((width - 76).max(90) / tab_count).clamp(90, 142);
+        let tab_width = ((width - 100).max(420) / tab_count).clamp(118, 206);
         for (index, tab) in self.tabs.iter().enumerate() {
-            let x = 10 + index as i32 * (tab_width + 6);
+            let x = 14 + index as i32 * (tab_width + 7);
             unsafe {
-                let _ = MoveWindow(tab.button, x, 8, tab_width, 28, true);
+                let _ = MoveWindow(tab.button, x, 9, tab_width, 35, true);
             }
         }
+
+        let plus_x = 14 + self.tabs.len() as i32 * (tab_width + 7);
         unsafe {
-            let plus_x = 16 + self.tabs.len() as i32 * (tab_width + 6);
-            let _ = MoveWindow(self.new_tab, plus_x, 8, 30, 28, true);
+            let _ = MoveWindow(self.new_tab, plus_x, 9, 36, 35, true);
 
-            let _ = MoveWindow(self.back, 10, 44, 36, 30, true);
-            let _ = MoveWindow(self.forward, 50, 44, 36, 30, true);
-            let _ = MoveWindow(self.reload, 90, 44, 36, 30, true);
+            let nav_y = 57;
+            let nav_size = 36;
+            let _ = MoveWindow(self.back, 14, nav_y, nav_size, 34, true);
+            let _ = MoveWindow(self.forward, 56, nav_y, nav_size, 34, true);
+            let _ = MoveWindow(self.reload, 98, nav_y, nav_size, 34, true);
 
-            let search_width = 188;
-            let search_x = (width - search_width - 12).max(360);
-            let go_width = 78;
-            let address_x = 136;
-            let address_width = (search_x - address_x - go_width - 18).max(120);
+            let search_width = 190;
+            let search_x = (width - search_width - 14).max(360);
+            let go_width = 82;
+            let go_x = search_x - go_width - 9;
+            let address_x = 148;
+            let address_width = (go_x - address_x - 9).max(100);
 
-            let _ = MoveWindow(self.address, address_x, 44, address_width, 30, true);
-            let _ = MoveWindow(
-                self.go,
-                address_x + address_width + 8,
-                44,
-                go_width,
-                30,
-                true,
-            );
-            let _ = MoveWindow(self.search_combo, search_x, 44, search_width, 210, true);
+            let _ = MoveWindow(self.address, address_x, nav_y, address_width, 34, true);
+            let _ = MoveWindow(self.go, go_x, nav_y, go_width, 34, true);
+            let _ = MoveWindow(self.search_combo, search_x, nav_y, search_width, 34, true);
         }
 
         let bounds = RECT {
             left: 0,
-            top: 84,
+            top: 103,
             right: width,
-            bottom: height.max(84),
+            bottom: height.max(103),
         };
         for (index, tab) in self.tabs.iter().enumerate() {
             if let Some(controller) = &tab.controller {
@@ -608,6 +647,89 @@ impl Browser {
                     let _ = controller.SetBounds(bounds);
                     let _ = controller.SetIsVisible(index == self.active);
                 }
+            }
+        }
+    }
+
+    fn draw_item(&self, item: &DRAWITEMSTRUCT) {
+        let control_id = item.CtlID as i32;
+        let pressed = (item.itemState.0 & 0x0001) != 0;
+        let disabled = (item.itemState.0 & 0x0004) != 0;
+
+        let (label, background, foreground, left_align, active_tab) =
+            if control_id == ID_BACK {
+                ("‹".to_string(), if pressed { rgb(57, 68, 86) } else { rgb(37, 44, 56) }, rgb(237, 241, 248), false, false)
+            } else if control_id == ID_FORWARD {
+                ("›".to_string(), if pressed { rgb(57, 68, 86) } else { rgb(37, 44, 56) }, rgb(237, 241, 248), false, false)
+            } else if control_id == ID_RELOAD {
+                ("↻".to_string(), if pressed { rgb(57, 68, 86) } else { rgb(37, 44, 56) }, rgb(237, 241, 248), false, false)
+            } else if control_id == ID_GO {
+                ("Перейти".to_string(), if pressed { rgb(74, 112, 213) } else { rgb(91, 132, 239) }, rgb(255, 255, 255), false, false)
+            } else if control_id == ID_NEW_TAB {
+                ("+".to_string(), if pressed { rgb(57, 68, 86) } else { rgb(37, 44, 56) }, rgb(220, 229, 244), false, false)
+            } else if control_id == ID_SEARCH_ENGINE {
+                let selected = if item.itemID == u32::MAX {
+                    self.search_provider.index()
+                } else {
+                    item.itemID as usize
+                };
+                let names = ["Google", "DuckDuckGo", "Duck.com", "YouTube", "Wikipedia"];
+                (names.get(selected).unwrap_or(&"Google").to_string(), rgb(37, 43, 54), rgb(235, 239, 246), true, false)
+            } else if control_id >= ID_TAB_BASE {
+                let index = (control_id - ID_TAB_BASE) as usize;
+                let Some(tab) = self.tabs.get(index) else {
+                    return;
+                };
+                let active = index == self.active;
+                (
+                    tab.title.clone(),
+                    if active { rgb(47, 56, 70) } else { rgb(29, 35, 45) },
+                    if active { rgb(248, 250, 253) } else { rgb(166, 177, 194) },
+                    true,
+                    active,
+                )
+            } else {
+                return;
+            };
+
+        let mut rect = item.rcItem;
+        rect.left += 2;
+        rect.top += 2;
+        rect.right -= 2;
+        rect.bottom -= 2;
+
+        unsafe {
+            let brush = CreateSolidBrush(background);
+            let _ = FillRect(item.hDC, &rect, brush);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+
+            let text_color = if disabled { rgb(119, 127, 140) } else { foreground };
+            let _ = SetTextColor(item.hDC, text_color);
+            let _ = SetBkMode(item.hDC, TRANSPARENT);
+
+            let mut text_rect = rect;
+            if left_align {
+                text_rect.left += 12;
+                text_rect.right -= 10;
+            }
+            let mut wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+            let flags = if left_align {
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
+            } else {
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
+            };
+            let _ = DrawTextW(item.hDC, &mut wide, &mut text_rect, flags);
+
+            if active_tab {
+                let underline = RECT {
+                    left: rect.left + 12,
+                    top: rect.bottom - 3,
+                    right: rect.right - 12,
+                    bottom: rect.bottom - 1,
+                };
+                let accent = CreateSolidBrush(rgb(112, 151, 255));
+                let _ = FillRect(item.hDC, &underline, accent);
+                let _ = DeleteObject(HGDIOBJ(accent.0));
             }
         }
     }
@@ -643,6 +765,7 @@ pub struct Browser {
     new_tab: HWND,
     address: HWND,
     search_combo: HWND,
+    input_brush: HBRUSH,
     tabs: Vec<Tab>,
     active: usize,
     search_provider: SearchProvider,
@@ -690,6 +813,10 @@ fn read_control_text(hwnd: HWND) -> String {
     }
 }
 
+fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
+    COLORREF((red as u32) | ((green as u32) << 8) | ((blue as u32) << 16))
+}
+
 unsafe fn take_wide_string(value: PWSTR) -> String {
     if value.is_null() {
         return String::new();
@@ -715,6 +842,29 @@ unsafe extern "system" fn window_proc(
             let notification = ((wparam.0 >> 16) & 0xFFFF) as u16;
             with_app(|app| app.on_command(command_id, notification));
             LRESULT(0)
+        }
+        WM_DRAWITEM => {
+            if lparam.0 != 0 {
+                let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                with_app(|app| app.draw_item(item));
+                LRESULT(1)
+            } else {
+                LRESULT(0)
+            }
+        }
+        WM_CTLCOLOREDIT => {
+            let brush = APP.with(|slot| {
+                if let Ok(mut value) = slot.try_borrow_mut() {
+                    if let Some(app) = value.as_mut() {
+                        let dc = HDC(wparam.0 as *mut core::ffi::c_void);
+                        let _ = SetTextColor(dc, rgb(240, 243, 249));
+                        let _ = SetBkColor(dc, rgb(38, 43, 54));
+                        return app.input_brush;
+                    }
+                }
+                HBRUSH::default()
+            });
+            LRESULT(brush.0 as isize)
         }
         WM_DESTROY => {
             PostQuitMessage(0);
