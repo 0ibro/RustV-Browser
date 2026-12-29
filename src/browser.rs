@@ -5,11 +5,10 @@ use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, DocumentTitleChangedEventHandler,
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
-use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HMENU, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Controls::ES_AUTOHSCROLL;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
@@ -162,7 +161,7 @@ impl Browser {
             );
             address = create_control(
                 instance, hwnd, w!("EDIT"), "", 136, 44, 980, 30, ID_ADDRESS,
-                WS_EX_CLIENTEDGE, ES_AUTOHSCROLL,
+                WS_EX_CLIENTEDGE, WINDOW_STYLE(0x0080),
             );
             go = create_control(
                 instance, hwnd, w!("BUTTON"), "Open", 1124, 44, 72, 30, ID_GO,
@@ -445,7 +444,7 @@ impl Browser {
         for (index, tab) in self.tabs.iter().enumerate() {
             let x = 10 + index as i32 * (tab_width + 6);
             unsafe {
-                let _ = MoveWindow(tab.button, x, 8, tab_width, 28, BOOL(1));
+                let _ = MoveWindow(tab.button, x, 8, tab_width, 28, true);
             }
         }
         unsafe {
