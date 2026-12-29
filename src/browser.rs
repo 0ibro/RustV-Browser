@@ -5,7 +5,7 @@ use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, DocumentTitleChangedEventHandler,
     NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
-use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HMENU, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{HBRUSH, COLOR_WINDOW};
 use windows::Win32::System::Com::CoTaskMemFree;
