@@ -121,7 +121,7 @@ fn run_setup() -> Result<(), String> {
     let status;
 
     unsafe {
-        create_control(instance, hwnd, w!("STATIC"), "RustV Browser", 32, 24, 520, 42, 0, WINDOW_STYLE(0));
+        create_control(instance, hwnd, w!("STATIC"), "RustV Browser", 32, 24, 520, 42, 0, WINDOW_EX_STYLE(0), WINDOW_STYLE(0));
         create_control(
             instance,
             hwnd,
@@ -132,6 +132,7 @@ fn run_setup() -> Result<(), String> {
             520,
             24,
             0,
+            WINDOW_EX_STYLE(0),
             WINDOW_STYLE(0),
         );
         create_control(
