@@ -834,137 +834,101 @@ impl Browser {
 
     fn paint(&self, hdc: HDC) {
         let mut client = RECT::default();
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut client);
-        }
+        unsafe { let _ = GetClientRect(self.hwnd, &mut client); }
         let width = client.right - client.left;
-        let height = client.bottom - client.top;
 
-        // Firefox-inspired chrome: charcoal tab strip, softer active tab,
-        // a single rounded URL field, and quiet monochrome navigation glyphs.
-        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: 103 }, rgb(28, 27, 34));
-        fill_rect(hdc, RECT { left: 0, top: 48, right: width, bottom: 49 }, rgb(47, 45, 55));
-        fill_rect(hdc, RECT { left: 0, top: 102, right: width, bottom: 103 }, rgb(47, 45, 55));
+        // Compact Firefox-like layout: tabs in the top row, navigation beneath.
+        fill_rect(hdc, RECT { left: 0, top: 0, right: width, bottom: TITLEBAR_HEIGHT }, rgb(49, 42, 61));
+        fill_rect(hdc, RECT { left: 0, top: TITLEBAR_HEIGHT, right: width, bottom: WEB_TOP }, rgb(38, 37, 44));
+        fill_rect(hdc, RECT { left: 0, top: WEB_TOP - 1, right: width, bottom: WEB_TOP }, rgb(54, 51, 61));
 
         let tab_width = tab_width_for(width, self.tabs.len());
-        let step = tab_width + 7;
+        let step = tab_width + 5;
         for (index, tab) in self.tabs.iter().enumerate() {
-            let left = 14 + index as i32 * step;
+            let left = 12 + index as i32 * step;
             let rect = RECT {
                 left,
                 top: TAB_TOP,
                 right: left + tab_width,
                 bottom: TAB_TOP + TAB_HEIGHT,
             };
+
             if index == self.active {
-                draw_round_rect(hdc, rect, 11, rgb(55, 53, 64), rgb(55, 53, 64));
-                // A fine top highlight gives the active tab a separate surface.
+                draw_round_rect(hdc, rect, 13, rgb(65, 57, 77), rgb(112, 96, 126));
                 fill_rect(
                     hdc,
-                    RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 3 },
-                    rgb(111, 145, 224),
+                    RECT { left: left + 14, top: TAB_TOP + 1, right: left + tab_width - 14, bottom: TAB_TOP + 2 },
+                    rgb(177, 148, 190),
                 );
             }
 
-            unsafe {
-                let favicon_brush = CreateSolidBrush(if index == self.active {
-                    rgb(123, 151, 223)
-                } else {
-                    rgb(72, 78, 96)
-                });
-                let old = SelectObject(hdc, HGDIOBJ(favicon_brush.0));
-                let _ = Ellipse(hdc, left + 13, TAB_TOP + 12, left + 27, TAB_TOP + 26);
-                let _ = SelectObject(hdc, old);
-                let _ = DeleteObject(HGDIOBJ(favicon_brush.0));
-            }
-
-            draw_text(
+            draw_site_mark(
                 hdc,
-                "R",
-                RECT { left: left + 13, top: TAB_TOP + 9, right: left + 27, bottom: TAB_TOP + 28 },
-                rgb(255, 255, 255),
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                left + 20,
+                TAB_TOP + 18,
+                if index == self.active { rgb(231, 218, 240) } else { rgb(167, 158, 180) },
             );
-
             draw_text(
                 hdc,
                 &tab.title,
-                RECT { left: left + 37, top: TAB_TOP + 6, right: left + tab_width - 43, bottom: TAB_TOP + 32 },
-                if index == self.active { rgb(245, 244, 249) } else { rgb(176, 173, 187) },
+                RECT { left: left + 37, top: TAB_TOP + 4, right: left + tab_width - 45, bottom: TAB_TOP + 32 },
+                if index == self.active { rgb(250, 248, 252) } else { rgb(190, 183, 201) },
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
-
-            draw_text(
+            draw_vector_icon(
                 hdc,
-                "×",
-                RECT { left: left + tab_width - 32, top: TAB_TOP + 6, right: left + tab_width - 7, bottom: TAB_TOP + 31 },
-                if index == self.active { rgb(204, 202, 213) } else { rgb(130, 127, 141) },
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                left + tab_width - 20,
+                TAB_TOP + 18,
+                "close",
+                if index == self.active { rgb(220, 211, 229) } else { rgb(149, 141, 161) },
             );
         }
 
-        let plus_x = 14 + self.tabs.len() as i32 * step;
-        let plus_rect = RECT {
-            left: plus_x,
-            top: TAB_TOP + 2,
-            right: plus_x + 34,
-            bottom: TAB_TOP + TAB_HEIGHT - 2,
-        };
-        draw_round_rect(hdc, plus_rect, 9, rgb(42, 40, 49), rgb(42, 40, 49));
-        draw_text(
-            hdc,
-            "+",
-            plus_rect,
-            rgb(213, 211, 220),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        let plus_x = 12 + self.tabs.len() as i32 * step + 18;
+        draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
 
-        // Navigation controls.
-        draw_icon_button(hdc, RECT { left: 12, top: 60, right: 47, bottom: 93 }, "‹");
-        draw_icon_button(hdc, RECT { left: 52, top: 60, right: 87, bottom: 93 }, "›");
-        draw_icon_button(hdc, RECT { left: 92, top: 60, right: 127, bottom: 93 }, "↻");
-        draw_icon_button(hdc, RECT { left: 132, top: 60, right: 166, bottom: 93 }, "⌂");
+        // Custom caption buttons live in the tab strip, matching Firefox on Windows.
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225));
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, "maximize", rgb(218, 213, 225));
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229));
 
+        // Toolbar icons are thin vector strokes, not raised stock Win32 buttons.
+        draw_toolbar_button(hdc, 27, 62, "sidebar");
+        draw_toolbar_button(hdc, 65, 62, "back");
+        draw_toolbar_button(hdc, 101, 62, "forward");
+        draw_toolbar_button(hdc, 137, 62, "reload");
+
+        let address_right = width - 300;
         let address_rect = RECT {
-            left: 172,
-            top: 58,
-            right: width - 14,
-            bottom: 95,
+            left: 168,
+            top: 47,
+            right: address_right,
+            bottom: 80,
         };
-        draw_round_rect(hdc, address_rect, 17, rgb(43, 42, 51), rgb(68, 66, 78));
+        draw_round_rect(hdc, address_rect, 16, rgb(57, 55, 65), rgb(76, 73, 85));
 
-        // Subtle site/security indicator.
-        draw_text(
-            hdc,
-            "◈",
-            RECT { left: 183, top: 62, right: 202, bottom: 91 },
-            rgb(169, 178, 199),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        draw_vector_icon(hdc, 184, 63, "shield", rgb(222, 219, 232));
+        draw_vector_icon(hdc, 205, 63, "sliders", rgb(201, 197, 214));
 
-        let provider_left = width - 145;
         fill_rect(
             hdc,
-            RECT { left: provider_left, top: 66, right: provider_left + 1, bottom: 87 },
-            rgb(73, 71, 83),
+            RECT { left: address_right - 91, top: 54, right: address_right - 90, bottom: 73 },
+            rgb(91, 87, 101),
         );
         draw_text(
             hdc,
             self.search_provider.label(),
-            RECT { left: provider_left + 10, top: 62, right: width - 42, bottom: 91 },
-            rgb(216, 214, 224),
+            RECT { left: address_right - 84, top: 49, right: address_right - 23, bottom: 78 },
+            rgb(224, 220, 232),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        draw_text(
-            hdc,
-            "⌄",
-            RECT { left: width - 43, top: 61, right: width - 20, bottom: 92 },
-            rgb(183, 181, 192),
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
+        draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
 
-        // Keep the page viewport below the browser chrome.
-        let _ = height;
+        // Downloads, bookmarks, add-ons and the main application menu.
+        draw_toolbar_button(hdc, width - 260, 62, "download");
+        draw_toolbar_button(hdc, width - 215, 62, "bookmark");
+        draw_toolbar_button(hdc, width - 171, 62, "extensions");
+        draw_toolbar_button(hdc, width - 126, 62, "menu");
     }
 
     fn invalidate(&self) {
@@ -1006,10 +970,8 @@ pub struct Browser {
 }
 
 fn tab_width_for(width: i32, count: usize) -> i32 {
-    if count == 0 {
-        return 180;
-    }
-    ((width - 100).max(360) / count as i32).clamp(150, 238)
+    let visible_count = count.max(1) as i32;
+    ((width - 184).max(260) / visible_count).clamp(116, 230)
 }
 
 fn settings_path() -> PathBuf {
@@ -1108,6 +1070,142 @@ fn draw_icon_button(hdc: HDC, rect: RECT, glyph: &str) {
         rgb(202, 200, 211),
         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
+}
+
+unsafe fn gdi_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) {
+    let _ = MoveToEx(hdc, x1, y1, None);
+    let _ = LineTo(hdc, x2, y2);
+}
+
+fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        match kind {
+            "back" => {
+                gdi_line(hdc, cx + 5, cy, cx - 5, cy);
+                gdi_line(hdc, cx - 5, cy, cx + 1, cy - 6);
+                gdi_line(hdc, cx - 5, cy, cx + 1, cy + 6);
+            }
+            "forward" => {
+                gdi_line(hdc, cx - 5, cy, cx + 5, cy);
+                gdi_line(hdc, cx + 5, cy, cx - 1, cy - 6);
+                gdi_line(hdc, cx + 5, cy, cx - 1, cy + 6);
+            }
+            "reload" => {
+                gdi_line(hdc, cx - 6, cy + 1, cx - 6, cy - 3);
+                gdi_line(hdc, cx - 6, cy - 3, cx - 2, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 7, cx + 4, cy - 7);
+                gdi_line(hdc, cx + 4, cy - 7, cx + 7, cy - 3);
+                gdi_line(hdc, cx + 7, cy - 3, cx + 3, cy - 3);
+                gdi_line(hdc, cx + 7, cy - 3, cx + 7, cy - 7);
+                gdi_line(hdc, cx + 6, cy + 1, cx + 5, cy + 5);
+                gdi_line(hdc, cx + 5, cy + 5, cx, cy + 7);
+                gdi_line(hdc, cx, cy + 7, cx - 5, cy + 4);
+            }
+            "sidebar" => {
+                gdi_line(hdc, cx - 8, cy - 7, cx + 8, cy - 7);
+                gdi_line(hdc, cx + 8, cy - 7, cx + 8, cy + 7);
+                gdi_line(hdc, cx + 8, cy + 7, cx - 8, cy + 7);
+                gdi_line(hdc, cx - 8, cy + 7, cx - 8, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 6, cx - 2, cy + 6);
+            }
+            "shield" => {
+                gdi_line(hdc, cx, cy - 8, cx + 7, cy - 5);
+                gdi_line(hdc, cx + 7, cy - 5, cx + 6, cy + 2);
+                gdi_line(hdc, cx + 6, cy + 2, cx, cy + 8);
+                gdi_line(hdc, cx, cy + 8, cx - 6, cy + 2);
+                gdi_line(hdc, cx - 6, cy + 2, cx - 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy - 5, cx, cy - 8);
+            }
+            "sliders" => {
+                gdi_line(hdc, cx - 7, cy - 5, cx + 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy + 5, cx + 7, cy + 5);
+                gdi_line(hdc, cx - 2, cy - 8, cx - 2, cy - 2);
+                gdi_line(hdc, cx + 4, cy + 2, cx + 4, cy + 8);
+            }
+            "download" => {
+                gdi_line(hdc, cx, cy - 8, cx, cy + 3);
+                gdi_line(hdc, cx, cy + 3, cx - 5, cy - 2);
+                gdi_line(hdc, cx, cy + 3, cx + 5, cy - 2);
+                gdi_line(hdc, cx - 7, cy + 6, cx - 7, cy + 8);
+                gdi_line(hdc, cx - 7, cy + 8, cx + 7, cy + 8);
+                gdi_line(hdc, cx + 7, cy + 8, cx + 7, cy + 6);
+            }
+            "bookmark" => {
+                gdi_line(hdc, cx - 5, cy - 8, cx + 5, cy - 8);
+                gdi_line(hdc, cx + 5, cy - 8, cx + 5, cy + 8);
+                gdi_line(hdc, cx + 5, cy + 8, cx, cy + 4);
+                gdi_line(hdc, cx, cy + 4, cx - 5, cy + 8);
+                gdi_line(hdc, cx - 5, cy + 8, cx - 5, cy - 8);
+            }
+            "extensions" => {
+                gdi_line(hdc, cx - 7, cy - 7, cx - 2, cy - 7);
+                gdi_line(hdc, cx - 2, cy - 7, cx - 2, cy - 3);
+                gdi_line(hdc, cx - 2, cy - 3, cx + 2, cy - 3);
+                gdi_line(hdc, cx + 2, cy - 3, cx + 2, cy - 7);
+                gdi_line(hdc, cx + 2, cy - 7, cx + 7, cy - 7);
+                gdi_line(hdc, cx + 7, cy - 7, cx + 7, cy + 7);
+                gdi_line(hdc, cx + 7, cy + 7, cx + 2, cy + 7);
+                gdi_line(hdc, cx + 2, cy + 7, cx + 2, cy + 3);
+                gdi_line(hdc, cx + 2, cy + 3, cx - 2, cy + 3);
+                gdi_line(hdc, cx - 2, cy + 3, cx - 2, cy + 7);
+                gdi_line(hdc, cx - 2, cy + 7, cx - 7, cy + 7);
+                gdi_line(hdc, cx - 7, cy + 7, cx - 7, cy - 7);
+            }
+            "menu" => {
+                gdi_line(hdc, cx - 7, cy - 5, cx + 7, cy - 5);
+                gdi_line(hdc, cx - 7, cy, cx + 7, cy);
+                gdi_line(hdc, cx - 7, cy + 5, cx + 7, cy + 5);
+            }
+            "close" => {
+                gdi_line(hdc, cx - 4, cy - 4, cx + 4, cy + 4);
+                gdi_line(hdc, cx - 4, cy + 4, cx + 4, cy - 4);
+            }
+            "plus" => {
+                gdi_line(hdc, cx - 5, cy, cx + 5, cy);
+                gdi_line(hdc, cx, cy - 5, cx, cy + 5);
+            }
+            "chevron" => {
+                gdi_line(hdc, cx - 3, cy - 2, cx, cy + 2);
+                gdi_line(hdc, cx, cy + 2, cx + 3, cy - 2);
+            }
+            _ => {}
+        }
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
+    draw_vector_icon(hdc, cx, cy, "shield", color);
+}
+
+fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str) {
+    draw_vector_icon(hdc, cx, cy, kind, rgb(216, 213, 226));
+}
+
+fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
+    let cx = left + WINDOW_BUTTON_WIDTH / 2;
+    let cy = TITLEBAR_HEIGHT / 2;
+    match kind {
+        "minimize" => fill_rect(hdc, RECT { left: cx - 5, top: cy, right: cx + 5, bottom: cy + 1 }, color),
+        "maximize" => {
+            unsafe {
+                let pen = CreatePen(PS_SOLID, 1, color);
+                let old = SelectObject(hdc, HGDIOBJ(pen.0));
+                let _ = MoveToEx(hdc, cx - 5, cy - 5, None);
+                let _ = LineTo(hdc, cx + 5, cy - 5);
+                let _ = LineTo(hdc, cx + 5, cy + 5);
+                let _ = LineTo(hdc, cx - 5, cy + 5);
+                let _ = LineTo(hdc, cx - 5, cy - 5);
+                let _ = SelectObject(hdc, old);
+                let _ = DeleteObject(HGDIOBJ(pen.0));
+            }
+        }
+        "close" => draw_vector_icon(hdc, cx, cy, "close", color),
+        _ => {}
+    }
 }
 
 unsafe fn take_wide_string(value: PWSTR) -> String {
