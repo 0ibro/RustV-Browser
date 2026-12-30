@@ -16,6 +16,8 @@ path = "src/installer.rs"
 
 [dependencies]
 adblock = "0.14"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.10"
 csv = "1"
 serde_json = "1"
