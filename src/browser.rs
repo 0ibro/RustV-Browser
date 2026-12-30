@@ -2779,11 +2779,9 @@ fn load_newtab_settings() -> serde_json::Value {
 fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let defaults = default_newtab_settings();
     let widget_value = value.get("widgets").unwrap_or(&defaults["widgets"]);
-    let settings_version = value.get("settingsVersion").and_then(|v| v.as_u64()).unwrap_or(0);
-    let migrate_visible_basics = settings_version < 3;
     let widgets = serde_json::json!({
-        "clock": if migrate_visible_basics { true } else { widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true) },
-        "weather": if migrate_visible_basics { true } else { widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true) },
+        "clock": widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true),
+        "weather": widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true),
         "photo": widget_value.get("photo").and_then(|v| v.as_bool()).unwrap_or(false),
         "todo": widget_value.get("todo").and_then(|v| v.as_bool()).unwrap_or(false),
         "timer": widget_value.get("timer").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -2839,7 +2837,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "tasks": tasks,
         "links": links,
         "widgetOrder": widget_order,
-        "siteWidgetsEnabled": if migrate_visible_basics { true } else { value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true) },
+        "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true)
     })
