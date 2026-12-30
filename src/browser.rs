@@ -913,6 +913,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             for (item, top) in sidebar_item_rows(&preferences) {
                 if (top..top + 48).contains(&y) {
                     match item {
+                        0 => self.open_bookmarks(),
                         1 => self.open_history(),
                         2 => self.open_selected_ai(),
                         3 => self.open_password_manager(),
@@ -996,6 +997,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn open_sidebar_settings(&self) {
         let labels = [
+            (0usize, "Закладки"),
             (1usize, "История"),
             (2usize, "ИИ-помощник"),
             (3usize, "Менеджер паролей"),
@@ -1008,7 +1010,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn toggle_sidebar_preference(&mut self, index: usize) {
-        if !(1..5).contains(&index) { return; }
+        if index >= 5 { return; }
         let mut preferences = load_sidebar_preferences();
         preferences[index] = !preferences[index];
         if let Err(error) = save_sidebar_preferences(&preferences) {
@@ -2376,13 +2378,10 @@ fn settings_path() -> PathBuf {
 
 fn load_sidebar_preferences() -> [bool; 5] {
     let path = settings_path().with_file_name("sidebar-items.json");
-    let mut preferences = fs::read_to_string(path)
+    fs::read_to_string(path)
         .ok()
         .and_then(|content| serde_json::from_str::<[bool; 5]>(&content).ok())
-        .unwrap_or([false, true, true, true, true]);
-    // Bookmarks remain available from the toolbar and new-tab page.
-    preferences[0] = false;
-    preferences
+        .unwrap_or([true, true, true, true, true])
 }
 
 fn save_sidebar_preferences(preferences: &[bool; 5]) -> Result<(), String> {
@@ -2404,7 +2403,7 @@ fn sidebar_item_rows(preferences: &[bool; 5]) -> Vec<(usize, i32)> {
 fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, Option<i32>) {
     let mut rows = Vec::new();
     let mut top = 126;
-    for index in 1..2 {
+    for index in 0..2 {
         if preferences[index] {
             rows.push((index, top));
             top += 54;
