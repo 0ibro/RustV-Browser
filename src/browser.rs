@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect,
     LineTo, MonitorFromPoint, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
-    UpdateWindow, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    UpdateWindow, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
@@ -4435,7 +4435,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
                             biHeight: -preview.height,
                             biPlanes: 1,
                             biBitCount: 32,
-                            biCompression: BI_RGB,
+                            biCompression: 0,
                             biSizeImage: preview.bgra_pixels.len().min(u32::MAX as usize) as u32,
                             ..Default::default()
                         },
