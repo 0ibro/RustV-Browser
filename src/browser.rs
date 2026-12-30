@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use base64::Engine as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 use adblock::{Engine, FilterSet, cosmetic_filter_cache::ProceduralOrActionFilter, lists::ParseOptions, request::Request};
 use url::Url;
@@ -84,6 +85,8 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
 static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
+static ADBLOCK_ENGINE: OnceLock<Engine> = OnceLock::new();
+static ADBLOCK_ENGINE_INIT_STARTED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -112,7 +115,6 @@ thread_local! {
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
-    static ADBLOCK_ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
 }
 
 struct DownloadImagePreview {
@@ -376,6 +378,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     ) -> Self {
         let provider = load_search_provider();
         ADBLOCK_ENABLED.store(load_adblock_setting(), Ordering::Relaxed);
+        if ADBLOCK_ENABLED.load(Ordering::Relaxed) { initialize_adblock_engine_async(); }
         apply_custom_window_icon(hwnd, &load_newtab_settings());
         let address = unsafe {
             create_control(
@@ -769,15 +772,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn apply_ad_cosmetics_to_tab(&self, tab_id: usize) {
-        initialize_adblock_engine();
         if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
+        let Some(engine) = ADBLOCK_ENGINE.get() else { return; };
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
         let Some(webview) = tab.webview.as_ref() else { return; };
-        let resources = ADBLOCK_ENGINE.with(|slot| {
-            slot.borrow().as_ref().map(|engine| engine.url_cosmetic_resources(&tab.url))
-        });
-        let Some(resources) = resources else { return; };
+        let resources = engine.url_cosmetic_resources(&tab.url);
 
         let mut css = String::new();
         for selector in resources.hide_selectors.iter() {
@@ -893,8 +893,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
-        initialize_adblock_engine();
         if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
+        let Some(engine) = ADBLOCK_ENGINE.get() else { return; };
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
         let Some(webview) = tab.webview.as_ref() else { return; };
@@ -914,12 +914,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let ids = read_names("ids", 120);
         if classes.is_empty() && ids.is_empty() { return; }
 
-        let selectors = ADBLOCK_ENGINE.with(|slot| {
-            let engine = slot.borrow();
-            let Some(engine) = engine.as_ref() else { return Vec::new(); };
-            let resources = engine.url_cosmetic_resources(&tab.url);
-            engine.hidden_class_id_selectors(classes.iter(), ids.iter(), &resources.exceptions)
-        });
+        let resources = engine.url_cosmetic_resources(&tab.url);
+        let selectors = engine.hidden_class_id_selectors(classes.iter(), ids.iter(), &resources.exceptions);
         if selectors.is_empty() { return; }
         let selectors_json = serde_json::to_string(&selectors).unwrap_or_else(|_| "[]".to_string());
         let script = format!(
@@ -1115,6 +1111,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let adblock = clean.get("adblockEnabled").and_then(|item| item.as_bool()).unwrap_or(true);
         ADBLOCK_ENABLED.store(adblock, Ordering::Relaxed);
+        if adblock { initialize_adblock_engine_async(); }
         apply_custom_window_icon(self.hwnd, &clean);
         let delay = clean.get("scrollbarDelay").and_then(|item| item.as_u64()).unwrap_or(2).clamp(1, 5) as u32;
         for tab in &self.tabs {
@@ -3304,9 +3301,7 @@ fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled
     }
 }
 
-fn initialize_adblock_engine() {
-    ADBLOCK_ENGINE.with(|slot| {
-        if slot.borrow().is_some() { return; }
+fn build_adblock_engine() -> Engine {
         let mut filters = FilterSet::new(false);
         filters.add_filter_list(
             include_str!("../assets/easylist.txt").to_string(),
@@ -3330,8 +3325,23 @@ fn initialize_adblock_engine() {
             include_str!("../assets/ruadlist.txt").to_string(),
             ParseOptions::default(),
         );
-        *slot.borrow_mut() = Some(Engine::new_with_filter_set(filters));
-    });
+        Engine::new_with_filter_set(filters)
+}
+
+fn initialize_adblock_engine_async() {
+    if ADBLOCK_ENGINE.get().is_some() { return; }
+    if ADBLOCK_ENGINE_INIT_STARTED.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("RustV adblock initialization".to_string())
+        .spawn(|| {
+            let _ = ADBLOCK_ENGINE.get_or_init(build_adblock_engine);
+        })
+        .is_err()
+    {
+        ADBLOCK_ENGINE_INIT_STARTED.store(false, Ordering::Release);
+    }
 }
 
 fn is_known_ad_request(uri: &str) -> bool {
@@ -3353,7 +3363,7 @@ fn is_known_ad_request(uri: &str) -> bool {
 }
 
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
-    initialize_adblock_engine();
+    initialize_adblock_engine_async();
 
     unsafe {
         // Prefer the extended source-kind filter, but always install the base filter
@@ -3375,9 +3385,8 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
         }
 
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
-            // WebView2 can deliver callbacks on a different apartment thread than setup.
-            // The engine is thread-local, so make sure it is created on this callback thread too.
-            initialize_adblock_engine();
+            // The filter engine is shared and initialized once on a background thread.
+            // Never parse the bundled lists inside a WebView2 resource callback.
             if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
                 return Ok(());
             }
@@ -3438,16 +3447,21 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
                 // for an early or inherited frame: use the request URL as fallback.
                 uri.clone()
             };
-            let known_ad_domain = is_known_ad_request(&uri);
-            let filter_blocked = Request::new(&uri, &source_url, request_type, &method)
-                .ok()
-                .map(|request| ADBLOCK_ENGINE.with(|slot| {
-                    slot.borrow().as_ref()
-                        .map(|engine| engine.check_network_request(&request).should_block())
-                        .unwrap_or(false)
-                }))
-                .unwrap_or(false);
-            let blocked = known_ad_domain || filter_blocked;
+            // Skip the full rule engine for well-known advertising hosts.
+            // If the shared engine is still warming up, the static domain rules
+            // remain active and normal requests are never made to wait for parsing.
+            let blocked = if is_known_ad_request(&uri) {
+                true
+            } else {
+                Request::new(&uri, &source_url, request_type, &method)
+                    .ok()
+                    .and_then(|request| {
+                        ADBLOCK_ENGINE.get().map(|engine| {
+                            engine.check_network_request(&request).should_block()
+                        })
+                    })
+                    .unwrap_or(false)
+            };
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
                     None,
