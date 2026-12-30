@@ -1759,6 +1759,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 &rounded as *const _ as *const core::ffi::c_void,
                 std::mem::size_of_val(&rounded) as u32,
             );
+            set_popup_border_color(popup, rgb(34, 35, 42));
             let _ = SetWindowSubclass(
                 popup,
                 Some(saved_pages_popup_proc),
@@ -1872,6 +1873,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 &rounded as *const _ as *const core::ffi::c_void,
                 std::mem::size_of_val(&rounded) as u32,
             );
+            set_popup_border_color(popup, rgb(39, 40, 47));
             let _ = SetWindowSubclass(
                 popup,
                 Some(app_menu_popup_proc),
@@ -2500,7 +2502,17 @@ fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
     COLORREF((red as u32) | ((green as u32) << 8) | ((blue as u32) << 16))
 }
 
-fn fill_rect(hdc: HDC, rect: RECT, color: COLORREF) {
+fn fill_rect(hdc: HDC, rect: RECT, color: COLORREF) {unsafe fn set_popup_border_color(hwnd: HWND, color: COLORREF) {
+    let value = color.0;
+    let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+        hwnd,
+        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+        &value as *const _ as *const core::ffi::c_void,
+        std::mem::size_of_val(&value) as u32,
+    );
+}
+
+
     unsafe {
         let brush = CreateSolidBrush(color);
         let _ = FillRect(hdc, &rect, brush);
@@ -2818,7 +2830,13 @@ unsafe extern "system" fn app_menu_popup_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => LRESULT(1),
+        WM_ERASEBKGND => {
+            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            fill_rect(dc, rect, rgb(39, 40, 47));
+            LRESULT(1)
+        }
         WM_MOUSEMOVE => {
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let command = app_menu_command_for_y(y) as i32;
@@ -2988,7 +3006,13 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => LRESULT(1),
+        WM_ERASEBKGND => {
+            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            fill_rect(dc, rect, rgb(34, 35, 42));
+            LRESULT(1)
+        }
         WM_MOUSEMOVE => {
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let index = if y >= 54 { (y - 54) / 48 } else { -1 };
