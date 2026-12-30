@@ -84,6 +84,7 @@ static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static APP_MENU_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SAVED_PAGE_ITEMS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_TITLE: RefCell<String> = const { RefCell::new(String::new()) };
@@ -2101,7 +2102,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser menu"),
                 WS_POPUP,
@@ -2119,6 +2120,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         unsafe {
             APP_MENU_HOVER.with(|hover| hover.set(-1));
+            APP_MENU_WINDOW.with(|slot| slot.set(popup.0 as isize));
             let rounded: i32 = 2;
             let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
                 popup,
@@ -2133,9 +2135,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 APP_MENU_SUBCLASS_ID,
                 self.hwnd.0 as usize,
             );
-            let _ = ShowWindow(popup, SW_SHOW);
-            let _ = SetForegroundWindow(popup);
-            let _ = SetFocus(Some(popup));
+            let _ = ShowWindow(popup, SW_SHOWNA);
             let _ = InvalidateRect(Some(popup), None, true);
         }
     }
@@ -3628,16 +3628,11 @@ unsafe extern "system" fn app_menu_popup_proc(
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
-        WM_KILLFOCUS => {
-            let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let next_focus = HWND(wparam.0 as *mut core::ffi::c_void);
-            if next_focus == parent && !POPUP_INTERNAL_CLOSE.with(|closing| closing.get()) {
-                POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(true));
-            }
-            let _ = DestroyWindow(hwnd);
-            LRESULT(0)
-        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NCDESTROY => {
+            APP_MENU_WINDOW.with(|slot| {
+                if slot.get() == hwnd.0 as isize { slot.set(0); }
+            });
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
@@ -4315,6 +4310,23 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_LBUTTONDOWN => {
+            let menu_value = APP_MENU_WINDOW.with(|slot| slot.get());
+            if menu_value != 0 {
+                let menu = HWND(menu_value as *mut core::ffi::c_void);
+                let mut menu_rect = RECT::default();
+                let mut point = POINT {
+                    x: (lparam.0 as u16 as i16) as i32,
+                    y: ((lparam.0 >> 16) as u16 as i16) as i32,
+                };
+                let _ = ClientToScreen(hwnd, &mut point);
+                let _ = GetWindowRect(menu, &mut menu_rect);
+                let inside_menu = point.x >= menu_rect.left && point.x < menu_rect.right
+                    && point.y >= menu_rect.top && point.y < menu_rect.bottom;
+                if !inside_menu {
+                    APP_MENU_WINDOW.with(|slot| slot.set(0));
+                    let _ = DestroyWindow(menu);
+                }
+            }
             let _ = SetCapture(hwnd);
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
