@@ -820,11 +820,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         for tab in &self.tabs {
             if let Some(webview) = tab.webview.as_ref() {
                 inject_browser_ui_script(webview, delay, adblock);
-                let script = format!(
-                    "if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock});"
-                );
-                let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
-                unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
             }
         }
         let tab_ids: Vec<usize> = self.tabs.iter().map(|tab| tab.id).collect();
@@ -2824,7 +2819,11 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
     format!(r#"(function(){{
       window.__rustvScrollbarDelay={delay};
       window.__rustvInitialAdblock={adblock_enabled};
-      if(window.__rustvScrollReady)return;
+      if(window.__rustvScrollReady){{
+        if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});
+        if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock_enabled});
+        return;
+      }}
       window.__rustvScrollReady=true;
 
       var scrollStyle=document.createElement('style');
@@ -2862,7 +2861,7 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
       adStyle.disabled=!window.__rustvInitialAdblock;
-      adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
+      adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],[data-advertisement],.advertisement,.advertising,[aria-label*="sponsored" i],[aria-label*="advertisement" i],div[id^="google_ads_iframe"],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
       window.__rustvSetAdblockEnabled=function(enabled){{
         var active=!!enabled;
         adStyle.disabled=!active;
