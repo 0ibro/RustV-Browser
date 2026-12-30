@@ -2492,6 +2492,66 @@ fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, O
     (rows, divider, Some(header))
 }
 
+fn local_timestamp() -> String {
+    let mut local = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut local); }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
+    )
+}
+
+fn local_date_string() -> String {
+    local_timestamp().chars().take(10).collect()
+}
+
+fn is_history_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            index == 4 || index == 7 || byte.is_ascii_digit()
+        })
+}
+
+fn previous_date_string(value: &str) -> String {
+    let parts: Vec<u32> = value.split('-').filter_map(|part| part.parse().ok()).collect();
+    if parts.len() != 3 { return String::new(); }
+    let (mut year, mut month, mut day) = (parts[0], parts[1], parts[2]);
+    if day > 1 {
+        day -= 1;
+    } else if month > 1 {
+        month -= 1;
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        day = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap => 29,
+            2 => 28,
+            _ => 30,
+        };
+    } else {
+        year = year.saturating_sub(1);
+        month = 12;
+        day = 31;
+    }
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn history_group_label(date: &str, today: &str, yesterday: &str) -> String {
+    if date == today {
+        "Сегодня".to_string()
+    } else if date == yesterday {
+        "Вчера".to_string()
+    } else if is_history_date(date) {
+        let parts: Vec<&str> = date.split('-').collect();
+        format!("{}.{}.{}", parts[2], parts[1], parts[0])
+    } else {
+        "Дата неизвестна".to_string()
+    }
+}
+
 fn is_supported_ai_provider(value: &str) -> bool {
     matches!(value, "chatgpt" | "claude" | "gemini" | "copilot" | "perplexity" | "deepseek")
 }
@@ -2982,15 +3042,18 @@ unsafe extern "system" fn app_menu_popup_proc(
 
 
 fn paint_saved_pages_menu(hdc: HDC) {
+    let panel_width = SAVED_PAGE_WIDTH.with(|width| width.get()).max(APP_MENU_WIDTH);
     let panel_height = SAVED_PAGE_HEIGHT.with(|height| height.get()).max(120);
+    let action = SAVED_PAGE_ACTION.with(|value| value.get());
+    let items = SAVED_PAGE_ITEMS.with(|value| value.borrow().clone());
     fill_rect(
         hdc,
-        RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: panel_height },
+        RECT { left: 0, top: 0, right: panel_width, bottom: panel_height },
         rgb(34, 35, 42),
     );
     draw_round_rect(
         hdc,
-        RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: panel_height - 1 },
+        RECT { left: 1, top: 1, right: panel_width - 1, bottom: panel_height - 1 },
         17,
         rgb(34, 35, 42),
         rgb(69, 72, 83),
@@ -2999,28 +3062,71 @@ fn paint_saved_pages_menu(hdc: HDC) {
     draw_text(
         hdc,
         &title,
-        RECT { left: 20, top: 10, right: APP_MENU_WIDTH - 18, bottom: 39 },
+        RECT { left: 20, top: 10, right: panel_width - 62, bottom: 39 },
         rgb(244, 245, 249),
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
     );
-    fill_rect(hdc, RECT { left: 18, top: 43, right: APP_MENU_WIDTH - 18, bottom: 44 }, rgb(63, 66, 77));
+    draw_fluent_glyph(
+        hdc,
+        panel_width - 25,
+        25,
+        0xE711,
+        rgb(162, 168, 181),
+        15,
+    );
+    fill_rect(hdc, RECT { left: 18, top: 43, right: panel_width - 18, bottom: 44 }, rgb(63, 66, 77));
 
-    let action = SAVED_PAGE_ACTION.with(|value| value.get());
-    let items = SAVED_PAGE_ITEMS.with(|value| value.borrow().clone());
+    if items.is_empty() {
+        let empty = SAVED_PAGE_EMPTY_MESSAGE.with(|value| value.borrow().clone());
+        draw_text(
+            hdc,
+            &empty,
+            RECT { left: 28, top: 64, right: panel_width - 28, bottom: panel_height - 28 },
+            rgb(170, 174, 186),
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        return;
+    }
+
+    let visible_rows = ((panel_height - 66) / SAVED_PAGE_ROW_HEIGHT).max(1) as usize;
+    let scroll = SAVED_PAGE_SCROLL.with(|value| value.get())
+        .min(items.len().saturating_sub(visible_rows));
     let sidebar_preferences = if action == 4 { Some(load_sidebar_preferences()) } else { None };
-    for (index, (title, url)) in items.iter().take(9).enumerate() {
-        let top = 54 + index as i32 * 48;
-        let bottom = top + 46;
-        let hovered = SAVED_PAGE_HOVER.with(|hover| hover.get() == index as i32);
+    let current_ai = if action == 8 { load_ai_provider() } else { String::new() };
+
+    for (visible_index, (title, url)) in items.iter().enumerate().skip(scroll).take(visible_rows) {
+        let row_index = visible_index - scroll;
+        let top = 54 + row_index as i32 * SAVED_PAGE_ROW_HEIGHT;
+        let bottom = top + SAVED_PAGE_ROW_HEIGHT - 2;
+
+        if action == 7 && url.is_empty() {
+            draw_text(
+                hdc,
+                title,
+                RECT { left: 22, top: top + 2, right: panel_width - 22, bottom: top + 42 },
+                rgb(139, 176, 222),
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            fill_rect(
+                hdc,
+                RECT { left: 22, top: bottom - 1, right: panel_width - 22, bottom },
+                rgb(52, 56, 67),
+            );
+            continue;
+        }
+
+        let hovered = !url.is_empty()
+            && SAVED_PAGE_HOVER.with(|hover| hover.get() == visible_index as i32);
         if hovered {
             draw_round_rect(
                 hdc,
-                RECT { left: 9, top: top + 1, right: APP_MENU_WIDTH - 9, bottom: bottom - 1 },
-                9,
+                RECT { left: 9, top: top + 1, right: panel_width - 9, bottom },
+                10,
                 rgb(55, 60, 72),
-                rgb(55, 60, 72),
+                rgb(73, 86, 108),
             );
         }
+
         let sidebar_enabled = if action == 4 {
             url.parse::<usize>().ok()
                 .and_then(|item| sidebar_preferences.as_ref().and_then(|values| values.get(item)).copied())
@@ -3028,25 +3134,31 @@ fn paint_saved_pages_menu(hdc: HDC) {
         } else {
             false
         };
-        let item_glyph = if action == 4 {
-            if sidebar_enabled { 0xE73E } else { 0xE711 }
-        } else {
-            0xE8A5
+        let ai_selected = action == 8 && url == &current_ai;
+        let item_glyph = match action {
+            4 => if sidebar_enabled { 0xE73E } else { 0xE711 },
+            6 => 0xE734,
+            7 => 0xE81C,
+            8 => if ai_selected { 0xE73E } else { 0xE711 },
+            _ => 0xE8A5,
         };
-        let item_color = if action == 4 && sidebar_enabled {
+        let item_color = if action == 4 && sidebar_enabled || ai_selected {
             rgb(139, 190, 157)
         } else {
             rgb(185, 196, 215)
         };
         draw_fluent_glyph(hdc, 29, top + 23, item_glyph, item_color, 18);
+
         let label = if title.trim().is_empty() { url.as_str() } else { title.as_str() };
+        let label_left = if action == 6 || action == 7 || action == 8 { 60 } else { 55 };
         draw_text(
             hdc,
             label,
-            RECT { left: 55, top: top + 3, right: APP_MENU_WIDTH - 14, bottom: top + 25 },
+            RECT { left: label_left, top: top + 3, right: panel_width - 18, bottom: top + 25 },
             rgb(235, 237, 243),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
+
         let secondary = if action == 2 || action == 3 {
             url.parse::<usize>().ok()
                 .and_then(|saved_index| LOGIN_POPUP_LOGINS.with(|entries| {
@@ -3063,15 +3175,38 @@ fn paint_saved_pages_menu(hdc: HDC) {
             "Определить язык автоматически".to_string()
         } else if action == 5 {
             "Вернуть исходный текст страницы".to_string()
+        } else if action == 8 {
+            if ai_selected {
+                "Используется по умолчанию".to_string()
+            } else {
+                "Нажми, чтобы выбрать".to_string()
+            }
         } else {
             url.clone()
         };
         draw_text(
             hdc,
             &secondary,
-            RECT { left: 55, top: top + 24, right: APP_MENU_WIDTH - 14, bottom: bottom - 2 },
+            RECT { left: label_left, top: top + 24, right: panel_width - 18, bottom: bottom - 2 },
             rgb(145, 151, 164),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+    }
+
+    if items.len() > visible_rows {
+        let track_top = 55;
+        let track_bottom = panel_height - 16;
+        let track_height = (track_bottom - track_top).max(1);
+        let thumb_height = ((track_height as i64 * visible_rows as i64) / items.len() as i64)
+            .max(26) as i32;
+        let max_scroll = items.len().saturating_sub(visible_rows).max(1);
+        let max_thumb_top = track_bottom - thumb_height;
+        let thumb_top = track_top
+            + ((max_thumb_top - track_top) as i64 * scroll as i64 / max_scroll as i64) as i32;
+        fill_rect(
+            hdc,
+            RECT { left: panel_width - 7, top: thumb_top, right: panel_width - 4, bottom: thumb_top + thumb_height },
+            rgb(100, 112, 135),
         );
     }
 }
@@ -3101,56 +3236,99 @@ unsafe extern "system" fn saved_pages_popup_proc(
         }
         WM_MOUSEMOVE => {
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let index = if y >= 54 { (y - 54) / 48 } else { -1 };
-            let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len()) as i32;
-            let index = if index >= 0 && index < count { index } else { -1 };
+            let row = if y >= 54 { (y - 54) / SAVED_PAGE_ROW_HEIGHT } else { -1 };
+            let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
+            let index = if row >= 0 { scroll + row as usize } else { usize::MAX };
+            let valid = SAVED_PAGE_ITEMS.with(|items| {
+                items.borrow().get(index).map(|entry| !entry.1.is_empty()).unwrap_or(false)
+            });
+            let next = if valid { index as i32 } else { -1 };
             let changed = SAVED_PAGE_HOVER.with(|hover| {
-                if hover.get() != index {
-                    hover.set(index);
+                if hover.get() != next {
+                    hover.set(next);
                     true
                 } else {
                     false
                 }
             });
             if changed {
-                let _ = InvalidateRect(Some(hwnd), None, true);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) as u16 as i16) as i32;
+            let count = SAVED_PAGE_ITEMS.with(|items| items.borrow().len());
+            let height = SAVED_PAGE_HEIGHT.with(|value| value.get());
+            let visible = ((height - 66) / SAVED_PAGE_ROW_HEIGHT).max(1) as usize;
+            let max_scroll = count.saturating_sub(visible);
+            SAVED_PAGE_SCROLL.with(|scroll| {
+                let current = scroll.get();
+                let next = if delta < 0 {
+                    current.saturating_add(3).min(max_scroll)
+                } else {
+                    current.saturating_sub(3)
+                };
+                scroll.set(next);
+                if next != current {
+                    SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            });
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let index = if y >= 54 { ((y - 54) / 48) as usize } else { usize::MAX };
-            let target = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
+            let width = SAVED_PAGE_WIDTH.with(|value| value.get());
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            if y < 48 && x >= width - 48 {
+                POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
+                let _ = DestroyWindow(hwnd);
+                POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
+                return LRESULT(0);
+            }
+
+            let row = if y >= 54 { (y - 54) / SAVED_PAGE_ROW_HEIGHT } else { -1 };
+            if row < 0 {
+                return LRESULT(0);
+            }
+            let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
+            let target = SAVED_PAGE_ITEMS.with(|items| {
+                items.borrow().get(scroll + row as usize).map(|entry| entry.1.clone())
+            });
+            let Some(target) = target.filter(|value| !value.is_empty()) else {
+                return LRESULT(0);
+            };
+
             let action = SAVED_PAGE_ACTION.with(|value| value.get());
             let login = if action == 2 || action == 3 {
-                target.as_deref()
-                    .and_then(|value| value.parse::<usize>().ok())
+                target.parse::<usize>().ok()
                     .and_then(|selected| LOGIN_POPUP_LOGINS.with(|entries| entries.borrow().get(selected).cloned()))
             } else {
                 None
             };
-            let parent = HWND(reference_data as *mut core::ffi::c_void);
+
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
+
             match action {
                 1 => {
-                    if let Some(path) = target {
-                        let path = HSTRING::from(path);
-                        let result = unsafe {
-                            ShellExecuteW(
-                                Some(parent),
-                                w!("open"),
-                                &path,
-                                PCWSTR::null(),
-                                PCWSTR::null(),
-                                SW_SHOWNORMAL,
-                            )
-                        };
-                        if result.0 as isize <= 32 {
-                            with_app(|app| app.show_error("Windows не смог открыть выбранный файл загрузки."));
-                        }
+                    let path = HSTRING::from(target);
+                    let result = unsafe {
+                        ShellExecuteW(
+                            Some(parent),
+                            w!("open"),
+                            &path,
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        )
+                    };
+                    if result.0 as isize <= 32 {
+                        with_app(|app| app.show_error("Windows не смог открыть выбранный файл загрузки."));
                     }
                 }
                 2 => {
@@ -3164,21 +3342,22 @@ unsafe extern "system" fn saved_pages_popup_proc(
                     }
                 }
                 4 => {
-                    if let Some(item) = target.and_then(|value| value.parse::<usize>().ok()) {
+                    if let Some(item) = target.parse::<usize>().ok() {
                         with_app(|app| app.toggle_sidebar_preference(item));
                     }
                 }
                 5 => {
-                    if target.as_deref() == Some("translate-ru") {
+                    if target == "translate-ru" {
                         with_app(|app| app.translate_page_to_russian());
-                    } else if target.as_deref() == Some("restore") {
+                    } else if target == "restore" {
                         with_app(|app| app.restore_page_translation());
                     }
                 }
+                8 => {
+                    with_app(|app| app.select_ai_provider(&target));
+                }
                 _ => {
-                    if let Some(url) = target {
-                        with_app(|app| app.navigate_to_url(url));
-                    }
+                    with_app(|app| app.navigate_to_url(target));
                 }
             }
             if action != 4 {
@@ -3212,7 +3391,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             LOGIN_POPUP_LOGINS.with(|entries| entries.borrow_mut().clear());
             let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let _ = InvalidateRect(Some(parent), None, true);
+            let _ = InvalidateRect(Some(parent), None, false);
             let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
