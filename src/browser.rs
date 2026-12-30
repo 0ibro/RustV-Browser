@@ -870,7 +870,7 @@ impl Browser {
         // A short, finite timer animates only the transition. It is stopped
         // as soon as the sidebar reaches its target width, so it adds no idle CPU.
         unsafe {
-            let _ = SetTimer(self.hwnd, SIDEBAR_ANIMATION_TIMER_ID, 15, None);
+            let _ = SetTimer(Some(self.hwnd), SIDEBAR_ANIMATION_TIMER_ID, 15, None);
         }
     }
 
@@ -889,7 +889,7 @@ impl Browser {
         self.layout();
         if next == target {
             unsafe {
-                let _ = KillTimer(self.hwnd, SIDEBAR_ANIMATION_TIMER_ID);
+                let _ = KillTimer(Some(self.hwnd), SIDEBAR_ANIMATION_TIMER_ID);
             }
         }
     }
