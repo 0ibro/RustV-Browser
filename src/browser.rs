@@ -757,6 +757,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn apply_ad_cosmetics_to_tab(&self, tab_id: usize) {
+        initialize_adblock_engine();
         if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
@@ -880,6 +881,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
+        initialize_adblock_engine();
         if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
@@ -3356,6 +3358,9 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
         }
 
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+            // WebView2 can deliver callbacks on a different apartment thread than setup.
+            // The engine is thread-local, so make sure it is created on this callback thread too.
+            initialize_adblock_engine();
             if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
                 return Ok(());
             }
@@ -3400,10 +3405,19 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
             };
 
             let mut raw_source = PWSTR::null();
-            let source_url = if sender.Source(&mut raw_source).is_ok() {
+            let reported_source = if sender.Source(&mut raw_source).is_ok() {
                 take_wide_string(raw_source)
             } else {
-                uri.clone()
+                String::new()
+            };
+            // The adblock engine only accepts HTTP(S) source URLs. about:blank,
+            // browser-internal and failed source lookups are treated as unknown
+            // third-party origins rather than making the whole rule check fail.
+            let source_url = if reported_source.starts_with("http://")
+                || reported_source.starts_with("https://") {
+                reported_source
+            } else {
+                String::new()
             };
             let known_ad_domain = is_known_ad_request(&uri);
             let filter_blocked = Request::new(&uri, &source_url, request_type, &method)
