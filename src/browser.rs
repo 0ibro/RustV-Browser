@@ -594,7 +594,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             .ok()
                                             .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
                                             .unwrap_or_default();
-                                        if message_type == "rustv-navigate" {
+                                        if message_type == "rustv-edge-sidebar" {
+                                            if SIDEBAR_TARGET.with(|target| target.get() < 0) {
+                                                app.toggle_sidebar();
+                                            }
+                                        } else if message_type == "rustv-navigate" {
                                             app.navigate_tab_from_newtab(tab_id, &message);
                                         } else if app.tabs[index].is_newtab {
                                             app.save_newtab_settings(tab_id, &message);
@@ -2974,6 +2978,17 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
       }};
       window.addEventListener('scroll',showScrollbar,{{passive:true,capture:true}});
 
+      var rustvEdgeRevealArmed=true;
+      window.addEventListener('mousemove',function(event){{
+        if(!window.chrome||!window.chrome.webview)return;
+        if(event.clientX<=3 && rustvEdgeRevealArmed){{
+          rustvEdgeRevealArmed=false;
+          window.chrome.webview.postMessage({{type:'rustv-edge-sidebar'}});
+        }}else if(event.clientX>20){{
+          rustvEdgeRevealArmed=true;
+        }}
+      }},{{passive:true}});
+
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
       adStyle.disabled=!window.__rustvInitialAdblock;
@@ -3025,6 +3040,24 @@ fn initialize_adblock_engine() {
         );
         *slot.borrow_mut() = Some(Engine::new_with_filter_set(filters));
     });
+}
+
+fn is_known_ad_request(uri: &str) -> bool {
+    let Ok(parsed) = Url::parse(uri) else { return false; };
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else { return false; };
+    const AD_HOSTS: &[&str] = &[
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "adservice.google.com", "adnxs.com", "criteo.com", "criteo.net",
+        "taboola.com", "outbrain.com", "pubmatic.com", "rubiconproject.com",
+        "openx.net", "adsrvr.org", "smartadserver.com", "amazon-adsystem.com",
+        "adform.net", "adroll.com", "sharethrough.com", "indexexchange.com",
+        "casalemedia.com", "scorecardresearch.com",
+    ];
+    AD_HOSTS.iter().any(|domain| {
+        host == *domain || host.strip_suffix(domain)
+            .map(|prefix| prefix.ends_with('.'))
+            .unwrap_or(false)
+    })
 }
 
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
@@ -3095,15 +3128,16 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
             } else {
                 uri.clone()
             };
-            let Ok(request) = Request::new(&uri, &source_url, request_type, &method) else {
-                return Ok(());
-            };
-
-            let blocked = ADBLOCK_ENGINE.with(|slot| {
-                slot.borrow().as_ref()
-                    .map(|engine| engine.check_network_request(&request).should_block())
-                    .unwrap_or(false)
-            });
+            let known_ad_domain = is_known_ad_request(&uri);
+            let filter_blocked = Request::new(&uri, &source_url, request_type, &method)
+                .ok()
+                .map(|request| ADBLOCK_ENGINE.with(|slot| {
+                    slot.borrow().as_ref()
+                        .map(|engine| engine.check_network_request(&request).should_block())
+                        .unwrap_or(false)
+                }))
+                .unwrap_or(false);
+            let blocked = known_ad_domain || filter_blocked;
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
                     None,
