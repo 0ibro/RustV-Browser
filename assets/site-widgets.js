@@ -19,7 +19,7 @@
     host.style.cssText = "position:fixed;inset:0 0 0 auto;width:0;height:0;z-index:2147483647;pointer-events:none";
     const shadow = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
-    style.textContent = \`
+    style.textContent = `
       *{box-sizing:border-box}
       #handle{position:fixed;right:0;top:42%;width:30px;height:72px;border:1px solid #515a6d;border-right:0;border-radius:11px 0 0 11px;background:#242833;color:#e9edf6;display:grid;place-items:center;font:18px "Segoe UI",sans-serif;cursor:pointer;pointer-events:auto;box-shadow:0 6px 24px #0006;transition:width .16s,background .16s}
       #handle:hover{width:36px;background:#303746}
@@ -51,7 +51,7 @@
       .actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
       .action.secondary{background:#414958}
       @media(prefers-reduced-motion:reduce){#panel,#handle{transition:none}}
-    \`;
+    `;
     shadow.append(style);
 
     const handle = document.createElement("button");
