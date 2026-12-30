@@ -7,10 +7,24 @@
   const widgetIds = ["clock", "weather", "photo", "todo", "timer", "links"];
   const activeWidgets = widgetIds.filter(id => !!enabled[id]);
   const hostId = "rustv-site-widgets-host";
+  if (typeof window.__RUSTV_SITE_WIDGETS_CLEANUP__ === "function") {
+    try { window.__RUSTV_SITE_WIDGETS_CLEANUP__(); } catch (_) {}
+  }
   const previous = document.getElementById(hostId);
   if (previous) previous.remove();
 
   if (!cfg.siteWidgetsEnabled || !activeWidgets.length || !/^https?:$/.test(location.protocol)) return;
+
+  const cleanupCallbacks = [];
+  const cleanup = () => {
+    for (const callback of cleanupCallbacks.splice(0)) {
+      try { callback(); } catch (_) {}
+    }
+    if (window.__RUSTV_SITE_WIDGETS_CLEANUP__ === cleanup) {
+      window.__RUSTV_SITE_WIDGETS_CLEANUP__ = null;
+    }
+  };
+  window.__RUSTV_SITE_WIDGETS_CLEANUP__ = cleanup;
 
   const mount = () => {
     if (!document.documentElement || document.getElementById(hostId)) return;
@@ -187,13 +201,16 @@
       const card = addCard("clock", "СЕЙЧАС");
       const time = addText(card, "time", "--:--");
       const date = addText(card, "muted", "");
+      const timeFormatter = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      const dateFormatter = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" });
       const update = () => {
         const now = new Date();
-        time.textContent = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(now);
-        date.textContent = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" }).format(now);
+        time.textContent = timeFormatter.format(now);
+        date.textContent = dateFormatter.format(now);
       };
       update();
-      window.setInterval(update, 1000);
+      const clockInterval = window.setInterval(update, 15_000);
+      cleanupCallbacks.push(() => window.clearInterval(clockInterval));
     }
 
     if (enabled.weather) {
@@ -204,7 +221,9 @@
       const desc = addText(line, "muted", "Загрузка…");
       card.append(line);
       const controller = typeof AbortController === "function" ? new AbortController() : null;
+      if (controller) cleanupCallbacks.push(() => controller.abort());
       const timeout = window.setTimeout(() => controller && controller.abort(), 9000);
+      cleanupCallbacks.push(() => window.clearTimeout(timeout));
       fetch("https://api.open-meteo.com/v1/forecast?latitude=40.4093&longitude=49.8671&current=temperature_2m,weather_code&timezone=auto", {
         signal: controller ? controller.signal : undefined,
         credentials: "omit"
@@ -353,6 +372,10 @@
 
       let seconds = 300;
       let interval = null;
+      cleanupCallbacks.push(() => {
+        if (interval) window.clearInterval(interval);
+        interval = null;
+      });
       const paint = () => {
         face.textContent = Math.floor(seconds / 60).toString().padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
       };
@@ -422,5 +445,8 @@
   };
 
   if (document.documentElement) mount();
-  else document.addEventListener("DOMContentLoaded", mount, { once: true });
+  else {
+    document.addEventListener("DOMContentLoaded", mount, { once: true });
+    cleanupCallbacks.push(() => document.removeEventListener("DOMContentLoaded", mount));
+  }
 })();
