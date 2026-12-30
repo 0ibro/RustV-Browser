@@ -84,6 +84,7 @@ static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static APP_MENU_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
     static APP_MENU_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGES_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
@@ -2103,7 +2104,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser menu"),
                 WS_POPUP,
@@ -2121,6 +2122,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         unsafe {
             APP_MENU_HOVER.with(|hover| hover.set(-1));
+            APP_MENU_CLOSE_HOVER.with(|hover| hover.set(false));
             APP_MENU_WINDOW.with(|slot| slot.set(popup.0 as isize));
             let rounded: i32 = 2;
             let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
@@ -2136,7 +2138,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 APP_MENU_SUBCLASS_ID,
                 self.hwnd.0 as usize,
             );
-            let _ = ShowWindow(popup, SW_SHOWNA);
+            let _ = ShowWindow(popup, SW_SHOW);
             let _ = InvalidateRect(Some(popup), None, true);
         }
     }
@@ -3525,6 +3527,22 @@ fn paint_app_menu(hdc: HDC) {
         rgb(238, 239, 245),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
+    let close_hovered = APP_MENU_CLOSE_HOVER.with(|hover| hover.get());
+    draw_round_rect(
+        hdc,
+        RECT { left: APP_MENU_WIDTH - 50, top: 5, right: APP_MENU_WIDTH - 7, bottom: 37 },
+        8,
+        if close_hovered { rgb(93, 54, 62) } else { rgb(50, 53, 63) },
+        if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
+    );
+    draw_fluent_glyph(
+        hdc,
+        APP_MENU_WIDTH - 28,
+        21,
+        0xE711,
+        if close_hovered { rgb(255, 231, 234) } else { rgb(218, 222, 232) },
+        16,
+    );
     fill_rect(hdc, RECT { left: 18, top: 38, right: APP_MENU_WIDTH - 18, bottom: 39 }, rgb(63, 65, 75));
 
     let rows = [
@@ -3595,7 +3613,14 @@ unsafe extern "system" fn app_menu_popup_proc(
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
+            let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let close_hover = x >= APP_MENU_WIDTH - 56 && y >= 3 && y <= 40;
+            let close_changed = APP_MENU_CLOSE_HOVER.with(|hover| {
+                let changed = hover.get() != close_hover;
+                hover.set(close_hover);
+                changed
+            });
             let command = app_menu_command_for_y(y) as i32;
             let changed = APP_MENU_HOVER.with(|hover| {
                 if hover.get() != command {
@@ -3605,7 +3630,7 @@ unsafe extern "system" fn app_menu_popup_proc(
                     false
                 }
             });
-            if changed {
+            if changed || close_changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
@@ -3616,8 +3641,10 @@ unsafe extern "system" fn app_menu_popup_proc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
+            let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let command = app_menu_command_for_y(y);
+            let close_clicked = y >= 3 && y <= 42 && x >= APP_MENU_WIDTH - 56;
+            let command = if close_clicked { 0 } else { app_menu_command_for_y(y) };
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
@@ -3635,8 +3662,9 @@ unsafe extern "system" fn app_menu_popup_proc(
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
         WM_NCDESTROY => {
+            APP_MENU_CLOSE_HOVER.with(|hover| hover.set(false));
             APP_MENU_WINDOW.with(|slot| {
                 if slot.get() == hwnd.0 as isize { slot.set(0); }
             });
