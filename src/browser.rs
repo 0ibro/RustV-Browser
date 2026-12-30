@@ -1621,7 +1621,7 @@ fn parse_firefox_login_csv(bytes: &[u8]) -> Result<Vec<LoginEntry>, String> {
     let text = text.trim_start_matches('\u{feff}');
     let mut reader = csv::ReaderBuilder::new()
         .flexible(true)
-        .trim(csv::Trim::All)
+        .trim(csv::Trim::Headers)
         .from_reader(text.as_bytes());
 
     let headers = reader.headers().map_err(|error| format!("Заголовок CSV не читается: {error}"))?.clone();
@@ -1746,10 +1746,12 @@ fn unprotect_login_bytes(stored: &[u8]) -> Result<Vec<u8>, String> {
         return Err("Windows DPAPI вернул пустую базу паролей.".to_string());
     }
 
-    let plaintext = unsafe {
+    let mut plaintext = unsafe {
         std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
     };
     unsafe {
+        // Clear the DPAPI-owned plaintext buffer before returning it to Windows.
+        std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize).zeroize();
         let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
     }
     Ok(plaintext)
