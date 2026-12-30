@@ -1028,15 +1028,17 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const clock = document.getElementById("clock");
   const date = document.getElementById("date");
   const greeting = document.getElementById("greeting");
+  const clockFormatter = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  const dateFormatter = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   function updateClock() {
     const now = new Date();
-    clock.textContent = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(now);
-    date.textContent = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+    clock.textContent = clockFormatter.format(now);
+    date.textContent = dateFormatter.format(now);
     const hour = now.getHours();
     greeting.textContent = hour < 6 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Хорошего дня" : "Добрый вечер";
   }
   updateClock();
-  window.setInterval(updateClock, 1000);
+  window.setInterval(updateClock, 15_000);
 
   const searchForm = document.getElementById("search-form");
   const searchInput = document.getElementById("search-input");
