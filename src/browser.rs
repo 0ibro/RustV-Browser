@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 use url::Url;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -78,6 +79,7 @@ const TIMER_SIDEBAR: usize = 0x5256;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
+static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -94,7 +96,6 @@ thread_local! {
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_X: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
     static SIDEBAR_TARGET: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
-    static ADBLOCK_ENABLED: Cell<bool> = const { Cell::new(true) };
     static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SIDEBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
@@ -355,7 +356,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         environment: ICoreWebView2Environment,
     ) -> Self {
         let provider = load_search_provider();
-        ADBLOCK_ENABLED.with(|enabled| enabled.set(load_adblock_setting()));
+        ADBLOCK_ENABLED.store(load_adblock_setting(), Ordering::Relaxed);
         let address = unsafe {
             create_control(
                 instance,
@@ -541,7 +542,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn install_events(&self, tab_id: usize, webview: &ICoreWebView2) {
         unsafe {
-            inject_browser_ui_script(webview, scrollbar_hide_delay());
+            inject_browser_ui_script(webview, scrollbar_hide_delay(), load_adblock_setting());
             install_ad_request_filter(webview, self.environment.clone());
 
             let title_handler = DocumentTitleChangedEventHandler::create(Box::new(
@@ -575,7 +576,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             app.handle_password_manager_message(tab_id, &message);
                                         } else if app.tabs[index].url.starts_with("http://")
                                             || app.tabs[index].url.starts_with("https://") {
-                                            app.save_site_widget_tasks(&message);
+                                            if serde_json::from_str::<serde_json::Value>(&message)
+                                                .ok()
+                                                .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
+                                                .as_deref() == Some("rustv-site-widget-order") {
+                                                app.save_site_widget_order(&message);
+                                            } else {
+                                                app.save_site_widget_tasks(&message);
+                                            }
                                         }
                                     }
                                 });
@@ -725,6 +733,37 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
+    fn save_site_widget_order(&mut self, message: &str) {
+        let outer: serde_json::Value = match serde_json::from_str(message) {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        if outer.get("type").and_then(|value| value.as_str()) != Some("rustv-site-widget-order") {
+            return;
+        }
+        let Some(items) = outer.get("payload").and_then(|value| value.get("order")).and_then(|value| value.as_array()) else {
+            return;
+        };
+        let mut settings = load_newtab_settings();
+        let mut order = Vec::new();
+        for item in items.iter().take(5) {
+            let Some(name) = item.as_str() else { continue; };
+            if ["clock", "weather", "photo", "todo", "timer"].contains(&name)
+                && !order.iter().any(|saved| saved == name) {
+                order.push(name.to_string());
+            }
+        }
+        settings["widgetOrder"] = serde_json::json!(order);
+        let clean = sanitize_newtab_settings(&settings);
+        let path = settings_path().with_file_name("newtab-settings.json");
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() { return; }
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&clean) {
+            let _ = fs::write(path, bytes);
+        }
+    }
+
     fn save_newtab_settings(&mut self, tab_id: usize, message: &str) {
         let Some(index) = self.tab_index(tab_id) else { return; };
         if !self.tabs[index].is_newtab { return; }
@@ -765,13 +804,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
 
         let adblock = clean.get("adblockEnabled").and_then(|item| item.as_bool()).unwrap_or(true);
-        ADBLOCK_ENABLED.with(|enabled| enabled.set(adblock));
+        ADBLOCK_ENABLED.store(adblock, Ordering::Relaxed);
         let delay = clean.get("scrollbarDelay").and_then(|item| item.as_u64()).unwrap_or(2).clamp(1, 5) as u32;
         for tab in &self.tabs {
             if let Some(webview) = tab.webview.as_ref() {
                 inject_browser_ui_script(webview, delay);
                 let script = format!(
-                    "if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});"
+                    "if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock});"
                 );
                 let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                 unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
@@ -1029,7 +1068,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
-        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < SIDEBAR_WIDTH {
+        let sidebar_left = SIDEBAR_X.with(|value| value.get());
+        if SIDEBAR_VISIBLE.with(|value| value.get())
+            && y >= WEB_TOP
+            && x >= sidebar_left
+            && x < sidebar_left + SIDEBAR_WIDTH {
             let panel_height = self.client_height();
             if y >= panel_height - 58 && y <= panel_height - 8 {
                 self.open_sidebar_settings();
@@ -1483,9 +1526,21 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
         }
         SIDEBAR_HOVER.with(|hover| hover.set(-1));
-        self.layout();
-        unsafe { let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 15, None); }
-        self.invalidate_sidebar();
+        self.update_webview_bounds();
+        let height = (self.client_height() - WEB_TOP).max(1);
+        let current_x = SIDEBAR_X.with(|x| x.get());
+        unsafe {
+            let _ = SetWindowPos(
+                self.sidebar,
+                Some(HWND_TOP),
+                current_x,
+                WEB_TOP,
+                SIDEBAR_WIDTH,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 15, None);
+        }
     }
 
     fn focus_address_select_all(&self) {
@@ -2149,14 +2204,42 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             );
         }
 
-        // Keep the WebView2 surface stationary when the sidebar opens. The
-        // sidebar is a separate child overlay, so toggling it never resizes or
-        // repaints the website underneath it.
+        self.update_webview_bounds();
+
+        let sidebar_height = (height - WEB_TOP).max(1);
+        let sidebar_x = SIDEBAR_X.with(|x| x.get());
+        unsafe {
+            if SIDEBAR_VISIBLE.with(|value| value.get()) {
+                let _ = SetWindowPos(
+                    self.sidebar,
+                    Some(HWND_TOP),
+                    sidebar_x,
+                    WEB_TOP,
+                    SIDEBAR_WIDTH,
+                    sidebar_height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = MoveWindow(self.sidebar, -SIDEBAR_WIDTH, WEB_TOP, SIDEBAR_WIDTH, sidebar_height, false);
+                let _ = ShowWindow(self.sidebar, SW_HIDE);
+            }
+        }
+        self.invalidate();
+    }
+
+    fn update_webview_bounds(&mut self) {
+        let width = self.client_width().max(0);
+        let height = self.client_height().max(WEB_TOP);
+        let revealed = if SIDEBAR_VISIBLE.with(|value| value.get()) {
+            (SIDEBAR_WIDTH + SIDEBAR_X.with(|x| x.get())).clamp(0, SIDEBAR_WIDTH)
+        } else {
+            0
+        };
         let web_bounds = RECT {
-            left: 0,
+            left: revealed,
             top: WEB_TOP,
-            right: width,
-            bottom: height.max(WEB_TOP),
+            right: width.max(revealed),
+            bottom: height,
         };
         let bounds_changed = self.webview_bounds.map(|old| {
             old.left != web_bounds.left
@@ -2180,26 +2263,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 }
             }
         }
-
-        let sidebar_height = (height - WEB_TOP).max(1);
-        let sidebar_x = SIDEBAR_X.with(|x| x.get());
-        unsafe {
-            if SIDEBAR_VISIBLE.with(|value| value.get()) {
-                let _ = SetWindowPos(
-                    self.sidebar,
-                    Some(HWND_TOP),
-                    sidebar_x,
-                    WEB_TOP,
-                    SIDEBAR_WIDTH,
-                    sidebar_height,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
-            } else {
-                let _ = MoveWindow(self.sidebar, -SIDEBAR_WIDTH, WEB_TOP, SIDEBAR_WIDTH, sidebar_height, false);
-                let _ = ShowWindow(self.sidebar, SW_HIDE);
-            }
-        }
-        self.invalidate();
     }
 
     fn paint(&self, hdc: HDC) {
@@ -2363,8 +2426,24 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
+    fn invalidate_toolbar_button(&self, index: i32) {
+        let width = self.client_width();
+        let center_x = match index {
+            0 => 27,
+            1 => 65,
+            2 => 101,
+            3 => 137,
+            4 => width - 260,
+            5 => width - 215,
+            6 => width - 170,
+            7 => width - 75,
+            _ => return,
+        };
+        let dirty = RECT { left: center_x - 19, top: 43, right: center_x + 19, bottom: 81 };
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), Some(&dirty), false); }
+    }
+
     fn invalidate_chrome(&self) {
-        // Toolbar hover changes repaint only the native chrome, never the sidebar.
         let width = self.client_width();
         let chrome = RECT { left: 0, top: 0, right: width, bottom: WEB_TOP };
         unsafe { let _ = InvalidateRect(Some(self.hwnd), Some(&chrome), false); }
@@ -2648,9 +2727,10 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "widgets": { "clock": false, "weather": false, "photo": false, "todo": false, "timer": false },
-        "iconImage": "", "photoImage": "", "tasks": [],
-        "siteWidgetsEnabled": false, "scrollbarDelay": 2, "adblockEnabled": true
+        "settingsVersion": 2,
+        "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false },
+        "iconImage": "", "photoImage": "", "tasks": [], "widgetOrder": [],
+        "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true
     })
 }
 
@@ -2666,9 +2746,11 @@ fn load_newtab_settings() -> serde_json::Value {
 fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let defaults = default_newtab_settings();
     let widget_value = value.get("widgets").unwrap_or(&defaults["widgets"]);
+    let settings_version = value.get("settingsVersion").and_then(|v| v.as_u64()).unwrap_or(0);
+    let migrate_visible_basics = settings_version < 2;
     let widgets = serde_json::json!({
-        "clock": widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(false),
-        "weather": widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(false),
+        "clock": if migrate_visible_basics { true } else { widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true) },
+        "weather": if migrate_visible_basics { true } else { widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true) },
         "photo": widget_value.get("photo").and_then(|v| v.as_bool()).unwrap_or(false),
         "todo": widget_value.get("todo").and_then(|v| v.as_bool()).unwrap_or(false),
         "timer": widget_value.get("timer").and_then(|v| v.as_bool()).unwrap_or(false)
@@ -2691,12 +2773,27 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         }).collect())
         .unwrap_or_default();
     let delay = value.get("scrollbarDelay").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 5);
+    let widget_order: Vec<String> = {
+        let mut order = Vec::new();
+        if let Some(items) = value.get("widgetOrder").and_then(|v| v.as_array()) {
+            for item in items {
+                let Some(name) = item.as_str() else { continue; };
+                if ["clock", "weather", "photo", "todo", "timer"].contains(&name)
+                    && !order.iter().any(|saved| saved == name) {
+                    order.push(name.to_string());
+                }
+            }
+        }
+        order
+    };
     serde_json::json!({
+        "settingsVersion": 2,
         "widgets": widgets,
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
         "tasks": tasks,
-        "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+        "widgetOrder": widget_order,
+        "siteWidgetsEnabled": if migrate_visible_basics { true } else { value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true) },
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true)
     })
@@ -2717,51 +2814,100 @@ fn browser_ui_script(delay: u32) -> String {
       window.__rustvScrollbarDelay={delay};
       if(window.__rustvScrollReady)return;
       window.__rustvScrollReady=true;
-      var style=document.createElement('style');
-      style.id='rustv-auto-scrollbar-style';
-      style.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:6px;height:6px}}'
+
+      var scrollStyle=document.createElement('style');
+      scrollStyle.id='rustv-auto-scrollbar-style';
+      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:6px;height:6px}}'
         +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track{{background:transparent}}'
-        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border-radius:8px;border:1px solid transparent}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.62);border-color:rgba(170,180,199,.10)}}'
+        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border:1px solid transparent;border-radius:8px}}'
+        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.68);border-color:rgba(170,180,199,.12)}}'
         +'html{{scrollbar-width:thin;scrollbar-color:transparent transparent}}'
-        +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.62) transparent}}'
-        +'ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer{{display:none!important}}'
-        +'[data-testid="ad-card"]{{display:none!important}}';
-      var attachStyle=function(){{
+        +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.68) transparent}}';
+      var attachScrollStyle=function(){{
         var parent=document.head||document.documentElement;
-        if(parent && !document.getElementById('rustv-auto-scrollbar-style')) parent.appendChild(style);
+        if(parent && !document.getElementById('rustv-auto-scrollbar-style')) parent.appendChild(scrollStyle);
       }};
-      if(document.head||document.documentElement) attachStyle();
-      else document.addEventListener('DOMContentLoaded',attachStyle,{{once:true}});
-      var timer=0;
-      var show=function(){{
+      if(document.head||document.documentElement) attachScrollStyle();
+      else document.addEventListener('DOMContentLoaded',attachScrollStyle,{{once:true}});
+
+      var scrollTimer=0;
+      var showScrollbar=function(){{
         var root=document.documentElement;
         if(!root)return;
         root.classList.add('rustv-scroll-on');
-        clearTimeout(timer);
-        timer=setTimeout(function(){{root.classList.remove('rustv-scroll-on')}},Math.max(1,Math.min(5,Number(window.__rustvScrollbarDelay)||2))*1000);
+        clearTimeout(scrollTimer);
+        scrollTimer=setTimeout(function(){{
+          root.classList.remove('rustv-scroll-on');
+        }},Math.max(1,Math.min(5,Number(window.__rustvScrollbarDelay)||2))*1000);
       }};
-      window.__rustvSetScrollbarDelay=function(value){{window.__rustvScrollbarDelay=Math.max(1,Math.min(5,Number(value)||2));show();}};
-      window.addEventListener('scroll',show,true);
-      window.addEventListener('wheel',show,{{passive:true,capture:true}});
-      window.addEventListener('mousemove',function(event){{if(window.innerWidth-event.clientX<22)show();}},{{passive:true}});
-      window.addEventListener('touchmove',show,{{passive:true}});
+      window.__rustvSetScrollbarDelay=function(value){{
+        window.__rustvScrollbarDelay=Math.max(1,Math.min(5,Number(value)||2));
+        clearTimeout(scrollTimer);
+        if(document.documentElement) document.documentElement.classList.remove('rustv-scroll-on');
+      }};
+      window.addEventListener('scroll',showScrollbar,{{passive:true,capture:true}});
+      window.addEventListener('wheel',showScrollbar,{{passive:true,capture:true}});
+      window.addEventListener('touchmove',showScrollbar,{{passive:true,capture:true}});
+
+      var adStyle=document.createElement('style');
+      adStyle.id='rustv-adblock-style';
+      adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
+      var adObserver=null;
+      var adScanTimer=0;
+      var hideAdElements=function(){{
+        if(!document.documentElement)return;
+        var selectors='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot]';
+        document.querySelectorAll(selectors).forEach(function(node){{
+          if(node && node.style) node.style.setProperty('display','none','important');
+        }});
+      }};
+      window.__rustvSetAdblockEnabled=function(enabled){{
+        var active=!!enabled;
+        adStyle.disabled=!active;
+        if(active){{
+          if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
+          hideAdElements();
+          if(!adObserver && document.documentElement){{
+            adObserver=new MutationObserver(function(){{
+              clearTimeout(adScanTimer);
+              adScanTimer=setTimeout(hideAdElements,250);
+            }});
+            adObserver.observe(document.documentElement,{{childList:true,subtree:true}});
+          }}
+        }}else if(adObserver){{
+          adObserver.disconnect();
+          adObserver=null;
+        }}
+      }};
+      var attachAdStyle=function(){{
+        if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
+        window.__rustvSetAdblockEnabled(true);
+      }};
+      if(document.head||document.documentElement) attachAdStyle();
+      else document.addEventListener('DOMContentLoaded',attachAdStyle,{{once:true}});
     }})();"#)
 }
 
-fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32) {
+fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled: bool) {
     let script = HSTRING::from(browser_ui_script(delay));
     let completed = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
         Box::new(|_error, _script_id| Ok(()))
     );
-    unsafe { let _ = webview.AddScriptToExecuteOnDocumentCreated(&script, &completed); }
+    unsafe {
+        let _ = webview.AddScriptToExecuteOnDocumentCreated(&script, &completed);
+        let runtime = format!(
+            "if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock_enabled});"
+        );
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        let _ = webview.ExecuteScript(&HSTRING::from(runtime), &handler);
+    }
 }
 
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
     unsafe {
         let _ = webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
-            if ADBLOCK_ENABLED.with(|enabled| enabled.get()) {
+            if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
                 if let Some(args) = args {
                     if let Ok(request) = args.Request() {
                         let mut raw_uri = PWSTR::null();
@@ -2794,11 +2940,13 @@ fn is_blocked_ad_resource(uri: &str) -> bool {
     let host = host.to_ascii_lowercase();
     const AD_HOSTS: &[&str] = &[
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "adservice.google.com", "amazon-adsystem.com", "adnxs.com",
-        "adsrvr.org", "taboola.com", "outbrain.com", "criteo.com",
+        "adservice.google.com", "googletagservices.com", "amazon-adsystem.com",
+        "adnxs.com", "adsrvr.org", "taboola.com", "outbrain.com", "criteo.com",
         "scorecardresearch.com", "moatads.com", "adform.net", "pubmatic.com",
         "rubiconproject.com", "openx.net", "smartadserver.com", "casalemedia.com",
-        "adsafeprotected.com", "quantserve.com", "zedo.com"
+        "adsafeprotected.com", "quantserve.com", "zedo.com", "advertising.com",
+        "adcolony.com", "applovin.com", "unityads.unity3d.com", "bidswitch.net",
+        "33across.com", "sharethrough.com", "triplelift.com", "lijit.com"
     ];
     AD_HOSTS.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
 }
@@ -3125,9 +3273,16 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
     draw_text(
         hdc,
         "БИБЛИОТЕКА",
-        RECT { left: 20, top: 17, right: panel_width - 18, bottom: 40 },
+        RECT { left: 20, top: 17, right: panel_width - 88, bottom: 40 },
         rgb(145, 151, 165),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    draw_text(
+        hdc,
+        &format!("v{}", APP_VERSION),
+        RECT { left: panel_width - 82, top: 17, right: panel_width - 18, bottom: 40 },
+        rgb(128, 137, 155),
+        DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
     );
 
     let preferences = load_sidebar_preferences();
@@ -3266,7 +3421,11 @@ unsafe extern "system" fn sidebar_window_proc(
             let _ = ReleaseCapture();
             let x = (lparam.0 as u16 as i16) as i32;
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            with_app(|app| app.on_mouse_up(x, local_y + WEB_TOP));
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let mut point = POINT { x, y: local_y };
+            let _ = ClientToScreen(hwnd, &mut point);
+            let _ = ScreenToClient(parent, &mut point);
+            with_app(|app| app.on_mouse_up(point.x, point.y));
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -4087,15 +4246,16 @@ unsafe extern "system" fn window_proc(
                 };
                 SIDEBAR_X.with(|x| x.set(next));
                 let height = app.client_height();
+                app.update_webview_bounds();
                 unsafe {
                     let _ = SetWindowPos(
                         app.sidebar,
-                        Some(HWND_TOP),
+                        None,
                         next,
                         WEB_TOP,
                         SIDEBAR_WIDTH,
                         (height - WEB_TOP).max(1),
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                     if next == target {
                         let _ = KillTimer(Some(hwnd), TIMER_SIDEBAR);
@@ -4105,7 +4265,6 @@ unsafe extern "system" fn window_proc(
                         }
                     }
                 }
-                app.invalidate_sidebar();
             });
             LRESULT(0)
         }
@@ -4129,26 +4288,30 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 97 && x < width - 53 { 7 }
                     else { -1 }
                 } else { -1 };
-                let changed = TOOLBAR_HOVER.with(|hover| {
-                    let changed = hover.get() != toolbar_hover;
+                let previous_hover = TOOLBAR_HOVER.with(|hover| {
+                    let previous = hover.get();
                     hover.set(toolbar_hover);
-                    changed
+                    previous
                 });
+                let changed = previous_hover != toolbar_hover;
                 let clear_sidebar_hover = if y < WEB_TOP || x >= SIDEBAR_WIDTH {
                     SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1)
                 } else {
                     false
                 };
-                if changed { app.invalidate_chrome(); }
+                if changed {
+                    if previous_hover >= 0 { app.invalidate_toolbar_button(previous_hover); }
+                    if toolbar_hover >= 0 { app.invalidate_toolbar_button(toolbar_hover); }
+                }
                 if clear_sidebar_hover { app.invalidate_sidebar(); }
             });
             LRESULT(0)
         }
         WM_KILLFOCUS => {
-            TOOLBAR_HOVER.with(|hover| hover.set(-1));
+            let previous_hover = TOOLBAR_HOVER.with(|hover| hover.replace(-1));
             let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
             with_app(|app| {
-                app.invalidate_chrome();
+                if previous_hover >= 0 { app.invalidate_toolbar_button(previous_hover); }
                 if clear_sidebar_hover { app.invalidate_sidebar(); }
             });
             DefWindowProcW(hwnd, message, wparam, lparam)
