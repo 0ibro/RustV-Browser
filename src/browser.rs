@@ -2200,9 +2200,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 7,
+                TOOLBAR_TOP + 4,
                 address_right - address_left - 100,
-                30,
+                31,
                 true,
             );
         }
@@ -2368,10 +2368,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let plus_x = 12 + self.tabs.len() as i32 * step + 18;
         draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
 
-        // Custom caption buttons live in the tab strip, matching Firefox on Windows.
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225));
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, "maximize", rgb(218, 213, 225));
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229));
+        // Caption controls use separate minimize, maximize/restore and close glyphs.
+        let window_hover = WINDOW_CONTROL_HOVER.with(|hover| hover.get());
+        let maximized = unsafe { IsZoomed(self.hwnd).as_bool() };
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225), window_hover == 0);
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, if maximized { "restore" } else { "maximize" }, rgb(218, 213, 225), window_hover == 1);
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229), window_hover == 2);
 
         let address_right = width - 300;
         let address_rect = RECT {
@@ -2927,8 +2929,33 @@ fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled
 }
 
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
+    // Only subscribe to common ad-network hosts. Filtering every single page,
+    // image, script and font request slows normal site navigation considerably.
+    const AD_FILTERS: &[PCWSTR] = &[
+        w!("*://*.doubleclick.net/*"),
+        w!("*://*.googlesyndication.com/*"),
+        w!("*://*.googleadservices.com/*"),
+        w!("*://*.adservice.google.com/*"),
+        w!("*://*.googletagservices.com/*"),
+        w!("*://*.amazon-adsystem.com/*"),
+        w!("*://*.adnxs.com/*"),
+        w!("*://*.adsrvr.org/*"),
+        w!("*://*.taboola.com/*"),
+        w!("*://*.outbrain.com/*"),
+        w!("*://*.criteo.com/*"),
+        w!("*://*.scorecardresearch.com/*"),
+        w!("*://*.moatads.com/*"),
+        w!("*://*.adform.net/*"),
+        w!("*://*.pubmatic.com/*"),
+        w!("*://*.rubiconproject.com/*"),
+        w!("*://*.openx.net/*"),
+        w!("*://*.smartadserver.com/*"),
+        w!("*://*.casalemedia.com/*"),
+    ];
     unsafe {
-        let _ = webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        for filter in AD_FILTERS {
+            let _ = webview.AddWebResourceRequestedFilter(*filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        }
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
             if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
                 if let Some(args) = args {
@@ -3518,7 +3545,21 @@ fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str, index: i32, enabl
 }
 
 
-fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
+fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF, hovered: bool) {
+    let rect = RECT {
+        left,
+        top: 0,
+        right: left + WINDOW_BUTTON_WIDTH,
+        bottom: TITLEBAR_HEIGHT,
+    };
+    if hovered {
+        let (fill, outline) = if kind == "close" {
+            (rgb(190, 55, 65), rgb(190, 55, 65))
+        } else {
+            (rgb(58, 60, 70), rgb(58, 60, 70))
+        };
+        draw_round_rect(hdc, rect, 7, fill, outline);
+    }
     let cx = left + WINDOW_BUTTON_WIDTH / 2;
     let cy = TITLEBAR_HEIGHT / 2;
     let glyph = match kind {
@@ -3528,7 +3569,8 @@ fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
         "close" => 0xE711,
         _ => 0xE8BB,
     };
-    draw_fluent_glyph(hdc, cx, cy, glyph, color, 16);
+    let icon_color = if kind == "close" && hovered { rgb(255, 255, 255) } else { color };
+    draw_fluent_glyph(hdc, cx, cy, glyph, icon_color, 16);
 }
 
 unsafe fn take_wide_string(value: PWSTR) -> String {
@@ -4369,6 +4411,20 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width_now = app_client_width(hwnd);
+            let control_hover = if (0..TITLEBAR_HEIGHT).contains(&y) {
+                if x >= width_now - WINDOW_BUTTON_WIDTH { 2 }
+                else if x >= width_now - WINDOW_BUTTON_WIDTH * 2 { 1 }
+                else if x >= width_now - WINDOW_BUTTON_WIDTH * 3 { 0 }
+                else { -1 }
+            } else { -1 };
+            let control_changed = WINDOW_CONTROL_HOVER.with(|hover| {
+                let old = hover.replace(control_hover);
+                old != control_hover
+            });
+            if control_changed {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             with_app(|app| {
                 let width = app.client_width();
                 let toolbar_hover = if (TOOLBAR_TOP..TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
@@ -4402,6 +4458,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_KILLFOCUS => {
+            WINDOW_CONTROL_HOVER.with(|hover| hover.set(-1));
             let previous_hover = TOOLBAR_HOVER.with(|hover| hover.replace(-1));
             let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
             with_app(|app| {
