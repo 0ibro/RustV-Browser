@@ -6,7 +6,7 @@ use base64::Engine as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
-use adblock::{Engine, FilterSet, lists::ParseOptions, request::Request};
+use adblock::{Engine, FilterSet, cosmetic_filter_cache::ProceduralOrActionFilter, lists::ParseOptions, request::Request};
 use url::Url;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -598,6 +598,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             if SIDEBAR_TARGET.with(|target| target.get() < 0) {
                                                 app.toggle_sidebar();
                                             }
+                                        } else if message_type == "rustv-adblock-dom" {
+                                            app.handle_adblock_dom_scan(tab_id, &message);
                                         } else if message_type == "rustv-navigate" {
                                             app.navigate_tab_from_newtab(tab_id, &message);
                                         } else if app.tabs[index].is_newtab {
@@ -762,18 +764,159 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 css.push_str("{display:none!important;}\n");
             }
         }
-        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
+        // Apply CSS-compatible procedural rules instead of silently dropping them.
+        for encoded in resources.procedural_actions.iter() {
+            if let Ok(rule) = serde_json::from_str::<ProceduralOrActionFilter>(encoded) {
+                if let Some((selector, style)) = rule.as_css() {
+                    if !selector.trim().is_empty() && !style.trim().is_empty() {
+                        css.push_str(&selector);
+                        css.push('{');
+                        css.push_str(&style);
+                        css.push_str("}\n");
+                    }
+                }
+            }
+        }
+
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\""\"".to_string());
         let script = format!(
             r#"(() => {{
-                const css = {css_json};
-                let style = document.getElementById("rustv-easylist-cosmetic-style");
-                if (!style) {{
-                    style = document.createElement("style");
-                    style.id = "rustv-easylist-cosmetic-style";
-                    (document.head || document.documentElement).appendChild(style);
+              const css = {css_json};
+              const active = window.__rustvInitialAdblock !== false;
+              let style = document.getElementById("rustv-easylist-cosmetic-style");
+              if (!style) {{
+                style = document.createElement("style");
+                style.id = "rustv-easylist-cosmetic-style";
+                (document.head || document.documentElement).appendChild(style);
+              }}
+              style.textContent = css;
+              style.disabled = !active;
+              if (!active || window.__rustvAdblockScannerStarted || !window.chrome || !window.chrome.webview) return;
+              window.__rustvAdblockScannerStarted = true;
+              const seenClasses = new Set();
+              const seenIds = new Set();
+              const pendingClasses = new Set();
+              const pendingIds = new Set();
+              let flushTimer = 0;
+              const flush = () => {{
+                flushTimer = 0;
+                const classes = Array.from(pendingClasses);
+                const ids = Array.from(pendingIds);
+                pendingClasses.clear();
+                pendingIds.clear();
+                while (classes.length || ids.length) {{
+                  const batchClasses = classes.splice(0, 120);
+                  const batchIds = ids.splice(0, 120);
+                  try {{
+                    window.chrome.webview.postMessage({{
+                      type: "rustv-adblock-dom", classes: batchClasses, ids: batchIds
+                    }});
+                  }} catch (_) {{}}
                 }}
-                style.textContent = css;
-                style.disabled = window.__rustvInitialAdblock === false;
+              }};
+              const queueFlush = () => {{
+                if (!flushTimer) flushTimer = setTimeout(flush, 45);
+              }};
+              const collectElement = element => {{
+                if (!element || element.nodeType !== 1) return;
+                const rawClass = typeof element.className === "string"
+                  ? element.className : (element.getAttribute && element.getAttribute("class")) || "";
+                for (const name of rawClass.split(/\s+/)) {{
+                  if (name && name.length <= 100 && !seenClasses.has(name) && seenClasses.size < 12000) {{
+                    seenClasses.add(name);
+                    pendingClasses.add(name);
+                  }}
+                }}
+                const id = element.id || "";
+                if (id && id.length <= 120 && !seenIds.has(id) && seenIds.size < 12000) {{
+                  seenIds.add(id);
+                  pendingIds.add(id);
+                }}
+                if (pendingClasses.size + pendingIds.size >= 100) queueFlush();
+              }};
+              const collectTree = node => {{
+                if (!node) return;
+                if (node.nodeType === 1) {{
+                  collectElement(node);
+                  const descendants = node.querySelectorAll ? node.querySelectorAll("[class],[id]") : [];
+                  for (const child of descendants) collectElement(child);
+                }}
+              }};
+              const root = document.documentElement;
+              if (!root) return;
+              collectTree(root);
+              queueFlush();
+              const observer = new MutationObserver(records => {{
+                for (const record of records) {{
+                  if (record.type === "attributes") collectElement(record.target);
+                  else for (const node of record.addedNodes) collectTree(node);
+                }}
+                if (pendingClasses.size || pendingIds.size) queueFlush();
+              }});
+              observer.observe(root, {{
+                childList: true, subtree: true, attributes: true,
+                attributeFilter: ["class", "id"]
+              }});
+              window.__rustvAdblockObserver = observer;
+            }})();"#
+        );
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+
+        if !resources.injected_script.trim().is_empty() {
+            let injected = format!("try {{ {} }} catch (error) {{}}", resources.injected_script);
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+            unsafe { let _ = webview.ExecuteScript(&HSTRING::from(injected), &handler); }
+        }
+    }
+
+    fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
+        if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
+        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return; };
+        if value.get("type").and_then(|v| v.as_str()) != Some("rustv-adblock-dom") { return; }
+
+        let read_names = |key: &str, max_len: usize| -> Vec<String> {
+            value.get(key).and_then(|v| v.as_array()).map(|items| {
+                items.iter().take(120).filter_map(|item| {
+                    let name = item.as_str()?.trim();
+                    if name.is_empty() || name.len() > max_len { return None; }
+                    Some(name.to_string())
+                }).collect()
+            }).unwrap_or_default()
+        };
+        let classes = read_names("classes", 100);
+        let ids = read_names("ids", 120);
+        if classes.is_empty() && ids.is_empty() { return; }
+
+        let selectors = ADBLOCK_ENGINE.with(|slot| {
+            let engine = slot.borrow();
+            let Some(engine) = engine.as_ref() else { return Vec::new(); };
+            let resources = engine.url_cosmetic_resources(&tab.url);
+            engine.hidden_class_id_selectors(classes.iter(), ids.iter(), &resources.exceptions)
+        });
+        if selectors.is_empty() { return; }
+        let selectors_json = serde_json::to_string(&selectors).unwrap_or_else(|_| "[]".to_string());
+        let script = format!(
+            r#"(() => {{
+              const selectors = {selectors_json};
+              if (!Array.isArray(selectors) || !selectors.length) return;
+              let style = document.getElementById("rustv-generic-cosmetic-style");
+              if (!style) {{
+                style = document.createElement("style");
+                style.id = "rustv-generic-cosmetic-style";
+                (document.head || document.documentElement).appendChild(style);
+              }}
+              const applied = window.__rustvAppliedGenericRules || (window.__rustvAppliedGenericRules = new Set());
+              let additions = "";
+              for (const selector of selectors) {{
+                if (typeof selector !== "string" || !selector || selector.length > 1800 || applied.has(selector)) continue;
+                applied.add(selector);
+                additions += selector + "{{display:none!important}}\n";
+              }}
+              if (additions) style.appendChild(document.createTextNode(additions));
             }})();"#
         );
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -3036,6 +3179,12 @@ fn initialize_adblock_engine() {
         );
         filters.add_filter_list(
             include_str!("../assets/easyprivacy.txt").to_string(),
+            ParseOptions::default(),
+        );
+        // uBlock filters complements EasyList with generic first-party ad
+        // containers and cosmetic rules used by modern sites.
+        filters.add_filter_list(
+            include_str!("../assets/ublock-filters.txt").to_string(),
             ParseOptions::default(),
         );
         // RU AdList's upstream advblock.txt is a manifest containing %include
