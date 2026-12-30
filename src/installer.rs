@@ -708,8 +708,10 @@ fn install_browser(
     let browser_exe = install_dir.join("rustv-browser.exe");
     let uninstaller_exe = install_dir.join("uninstall.exe");
 
-    fs::copy(&download_path, &browser_exe)
-        .map_err(|error| describe_io_error("скопировать браузер в папку установки", &browser_exe, &error))?;
+    if browser_exe.exists() {
+        close_existing_browser();
+    }
+    copy_browser_executable(&download_path, &browser_exe)?;
 
     let current_setup = env::current_exe()
         .map_err(|error| format!("Не удалось определить путь установщика: {error}"))?;
@@ -750,6 +752,51 @@ fn install_browser(
         browser_exe,
         warnings,
     })
+}
+
+fn close_existing_browser() {
+    // Без /F: taskkill сначала отправляет приложению обычный сигнал закрытия.
+    // Не завершаем принудительно вкладки или другие процессы пользователя.
+    let _ = Command::new("taskkill.exe")
+        .args(["/IM", "rustv-browser.exe", "/T"])
+        .creation_flags(CREATE_NO_WINDOW_LOCAL)
+        .output();
+
+    // Даём окну и WebView2 время завершить работу и освободить EXE.
+    thread::sleep(Duration::from_millis(900));
+}
+
+fn copy_browser_executable(source: &Path, destination: &Path) -> Result<(), String> {
+    let mut sharing_error = None;
+
+    // После закрытия приложения Windows может ещё несколько мгновений держать
+    // image-файл занятым. Повторяем только для sharing violation (ошибка 32).
+    for _ in 0..20 {
+        match fs::copy(source, destination) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.raw_os_error() == Some(32) => {
+                sharing_error = Some(error);
+                thread::sleep(Duration::from_millis(350));
+            }
+            Err(error) => {
+                return Err(describe_io_error(
+                    "скопировать браузер в папку установки",
+                    destination,
+                    &error,
+                ));
+            }
+        }
+    }
+
+    let error = sharing_error
+        .map(|error| error.to_string())
+        .unwrap_or_else(|| "Файл остаётся занятым другим процессом.".to_string());
+
+    Err(format!(
+        "Не удалось обновить файл браузера:\\n{}\\n\\nRustV Browser всё ещё запущен или файл используется другим процессом. Закрой все окна RustV Browser, проверь Диспетчер задач и повтори установку.\\n\\nСистемная ошибка: {}",
+        destination.display(),
+        error
+    ))
 }
 
 fn download_browser(target: &Path) -> Result<(), String> {
