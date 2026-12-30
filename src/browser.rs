@@ -4833,7 +4833,11 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             with_app(|app| app.shutdown());
             let icon = CUSTOM_WINDOW_ICON.with(|slot| slot.replace(0));
-            if icon != 0 { let _ = DestroyIcon(HICON(icon as *mut core::ffi::c_void)); }
+            if icon != 0 {
+                let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0)));
+                let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0)));
+                let _ = DestroyIcon(HICON(icon as *mut core::ffi::c_void));
+            }
             PostQuitMessage(0);
             LRESULT(0)
         }
