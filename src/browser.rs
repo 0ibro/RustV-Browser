@@ -1243,41 +1243,26 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn open_selected_ai(&mut self) {
         if let Some(panel) = self.ai_panel.as_ref() {
-            unsafe {
-                let _ = ShowWindow(panel.hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(panel.hwnd);
-            }
+            let is_visible = unsafe { IsWindowVisible(panel.hwnd).as_bool() };
+            unsafe { let _ = ShowWindow(panel.hwnd, if is_visible { SW_HIDE } else { SW_SHOWNA }); }
+            self.layout();
+            self.invalidate();
             return;
         }
 
         let provider = load_ai_provider();
         let url = ai_provider_url(&provider).to_string();
         let label = ai_provider_label(&provider);
-        let mut owner_rect = RECT::default();
-        unsafe { let _ = GetWindowRect(self.hwnd, &mut owner_rect); }
-        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
-        let mut monitor_info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe { let _ = GetMonitorInfoW(monitor, &mut monitor_info); }
-        let work = monitor_info.rcWork;
-        let panel_width = 520.min((work.right - work.left - 24).max(360));
-        let panel_height = 690.min((work.bottom - work.top - 24).max(420));
-        let left = (owner_rect.left + SIDEBAR_WIDTH + 14)
-            .clamp(work.left + 8, (work.right - panel_width - 8).max(work.left + 8));
-        let top = (owner_rect.top + TITLEBAR_HEIGHT + 10)
-            .clamp(work.top + 8, (work.bottom - panel_height - 8).max(work.top + 8));
-
+        let panel_height = (self.client_height() - WEB_TOP).max(1);
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WINDOW_EX_STYLE(0),
                 w!("STATIC"),
                 &HSTRING::from("RustV AI Panel"),
-                WS_POPUP | WS_CLIPCHILDREN,
-                left,
-                top,
-                panel_width,
+                WS_CHILD | WS_CLIPCHILDREN,
+                0,
+                WEB_TOP,
+                AI_PANEL_WIDTH,
                 panel_height,
                 Some(self.hwnd),
                 None,
@@ -1295,30 +1280,21 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             controller: None,
             provider_label: label,
         });
+        // Dock the AI view inside the browser instead of showing an always-on-top popup.
+        SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
+        SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
+        SIDEBAR_VISIBLE.with(|visible| visible.set(false));
         unsafe {
-            let rounded: i32 = 2;
-            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                popup,
-                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
-                &rounded as *const _ as *const core::ffi::c_void,
-                std::mem::size_of_val(&rounded) as u32,
-            );
-            let border_color = rgb(30, 31, 38).0;
-            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-                popup,
-                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
-                &border_color as *const _ as *const core::ffi::c_void,
-                std::mem::size_of_val(&border_color) as u32,
-            );
+            let _ = ShowWindow(self.sidebar, SW_HIDE);
             let _ = SetWindowSubclass(
                 popup,
                 Some(ai_panel_popup_proc),
                 AI_PANEL_SUBCLASS_ID,
                 self.hwnd.0 as usize,
             );
-            let _ = ShowWindow(popup, SW_SHOW);
-            let _ = SetForegroundWindow(popup);
+            let _ = ShowWindow(popup, SW_SHOWNA);
         }
+        self.layout();
 
         let environment = self.environment.clone();
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -1937,6 +1913,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>, action: i32) {
+        let existing = SAVED_PAGES_WINDOW.with(|slot| slot.get());
+        if existing != 0 {
+            let same_menu = SAVED_PAGE_TITLE.with(|saved| saved.borrow().as_str() == title);
+            let popup = HWND(existing as *mut core::ffi::c_void);
+            unsafe { let _ = DestroyWindow(popup); }
+            if same_menu { return; }
+        }
         if entries.is_empty() && action != 6 && action != 7 {
             return;
         }
@@ -2096,6 +2079,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn show_app_menu(&mut self, x: i32, y: i32) {
+        let existing = APP_MENU_WINDOW.with(|slot| slot.get());
+        if existing != 0 {
+            let popup = HWND(existing as *mut core::ffi::c_void);
+            unsafe { let _ = DestroyWindow(popup); }
+            return;
+        }
         let mut point = POINT { x, y };
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut point);
@@ -2221,6 +2210,22 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         self.update_webview_bounds();
 
         let sidebar_height = (height - WEB_TOP).max(1);
+        if let Some(panel) = self.ai_panel.as_ref() {
+            if unsafe { IsWindowVisible(panel.hwnd).as_bool() } {
+                unsafe {
+                    let _ = SetWindowPos(
+                        panel.hwnd,
+                        Some(HWND_TOP),
+                        0,
+                        WEB_TOP,
+                        AI_PANEL_WIDTH,
+                        sidebar_height,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+                self.resize_ai_panel(panel.hwnd);
+            }
+        }
         let sidebar_x = SIDEBAR_X.with(|x| x.get());
         unsafe {
             if SIDEBAR_VISIBLE.with(|value| value.get()) {
@@ -2246,7 +2251,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let height = self.client_height().max(WEB_TOP);
         // Resize the WebView once to its final state. Resizing it on every
         // animation tick forces Chromium to reflow the whole page repeatedly.
-        let revealed = if SIDEBAR_TARGET.with(|target| target.get() >= 0) {
+        let ai_visible = self.ai_panel.as_ref()
+            .map(|panel| unsafe { IsWindowVisible(panel.hwnd).as_bool() })
+            .unwrap_or(false);
+        let revealed = if ai_visible {
+            AI_PANEL_WIDTH
+        } else if SIDEBAR_TARGET.with(|target| target.get() >= 0) {
             SIDEBAR_WIDTH
         } else {
             0
@@ -4150,7 +4160,8 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             if y < AI_PANEL_HEADER_HEIGHT && x >= rect.right - 52 {
-                let _ = DestroyWindow(hwnd);
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                with_app(|app| app.layout());
             }
             LRESULT(0)
         }
@@ -4159,11 +4170,13 @@ unsafe extern "system" fn ai_panel_popup_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == 0x1B => {
-            let _ = DestroyWindow(hwnd);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            with_app(|app| app.layout());
             LRESULT(0)
         }
         WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            with_app(|app| app.layout());
             LRESULT(0)
         }
         WM_NCDESTROY => {
