@@ -78,6 +78,8 @@ thread_local! {
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
+    static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
+    static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -396,7 +398,28 @@ impl Browser {
     }
 
     fn new_tab_document(&self) -> String {
-        NEW_TAB_HTML.replace("__SEARCH_PROVIDER__", self.search_provider.key())
+        let bookmarks_path = settings_path().with_file_name("bookmarks.txt");
+        let bookmarks: Vec<(String, String)> = fs::read_to_string(bookmarks_path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (title, url) = line.split_once('\t')?;
+                let url = url.trim();
+                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return None;
+                }
+                Some((title.trim().to_string(), url.to_string()))
+            })
+            .rev()
+            .take(16)
+            .collect();
+        let serialized = serde_json::to_string(&bookmarks).unwrap_or_else(|_| "[]".to_string());
+        // Prevent a saved title or URL containing a closing script tag from
+        // escaping the embedded JSON literal in the new-tab document.
+        let bookmarks_json = serialized.replace("</", "<\\/");
+        NEW_TAB_HTML
+            .replace("__SEARCH_PROVIDER__", self.search_provider.key())
+            .replace("__BOOKMARKS_JSON__", &bookmarks_json)
     }
 
     fn tab_index(&self, id: usize) -> Option<usize> {
@@ -759,12 +782,12 @@ impl Browser {
 
         if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < SIDEBAR_WIDTH {
             match y {
-                124..170 => self.open_bookmarks(),
-                170..216 => self.open_history(),
-                216..262 => self.open_downloads(),
-                262..308 => self.toggle_sidebar(),
+                126..174 => self.open_bookmarks(),
+                180..228 => self.open_history(),
                 _ => {}
             }
+            // The sidebar owns its whole hit area. Empty space must not pass
+            // clicks through to the WebView or to another item behind a popup.
             return;
         }
 
@@ -1934,35 +1957,42 @@ fn paint_sidebar_panel(hdc: HDC, height: i32) {
     draw_text(
         hdc,
         "БИБЛИОТЕКА",
-        RECT { left: 22, top: 100, right: SIDEBAR_WIDTH - 18, bottom: 124 },
+        RECT { left: 20, top: 101, right: SIDEBAR_WIDTH - 18, bottom: 124 },
         rgb(145, 151, 165),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
+
     let rows = [
         (0xE734, "Закладки", 126),
-        (0xE81C, "История", 172),
-        (0xE896, "Загрузки", 218),
-        (0xE8BB, "Скрыть панель", 264),
+        (0xE81C, "История", 180),
     ];
     for (glyph, label, top) in rows {
-        draw_fluent_glyph(hdc, 33, top + 18, glyph, rgb(190, 198, 213), 17);
+        draw_round_rect(
+            hdc,
+            RECT { left: 10, top: top + 1, right: SIDEBAR_WIDTH - 10, bottom: top + 47 },
+            11,
+            rgb(38, 40, 48),
+            rgb(48, 50, 60),
+        );
+        draw_fluent_glyph(hdc, 34, top + 24, glyph, rgb(190, 198, 213), 18);
         draw_text(
             hdc,
             label,
-            RECT { left: 62, top: top + 2, right: SIDEBAR_WIDTH - 12, bottom: top + 34 },
-            rgb(228, 230, 237),
+            RECT { left: 62, top: top + 5, right: SIDEBAR_WIDTH - 18, bottom: top + 43 },
+            rgb(232, 233, 239),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
     }
+
     fill_rect(
         hdc,
-        RECT { left: 18, top: 312, right: SIDEBAR_WIDTH - 18, bottom: 313 },
+        RECT { left: 18, top: 246, right: SIDEBAR_WIDTH - 18, bottom: 247 },
         rgb(59, 61, 71),
     );
     draw_text(
         hdc,
-        "RustV Browser",
-        RECT { left: 22, top: 326, right: SIDEBAR_WIDTH - 18, bottom: 354 },
+        "Закладки и история",
+        RECT { left: 20, top: 260, right: SIDEBAR_WIDTH - 18, bottom: 282 },
         rgb(134, 142, 159),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
@@ -2120,7 +2150,10 @@ unsafe extern "system" fn app_menu_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let command = app_menu_command_for_y(y);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
+            POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
             if command != 0 {
                 with_app(|app| app.execute_app_menu_command(command));
             }
@@ -2128,10 +2161,17 @@ unsafe extern "system" fn app_menu_popup_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == 0x1B => {
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
         WM_KILLFOCUS => {
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let next_focus = HWND(wparam.0 as *mut core::ffi::c_void);
+            if next_focus == parent && !POPUP_INTERNAL_CLOSE.with(|closing| closing.get()) {
+                POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(true));
+            }
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
@@ -2253,7 +2293,10 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 None
             };
             let parent = HWND(reference_data as *mut core::ffi::c_void);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
+            POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
             match action {
                 1 => {
                     if let Some(path) = target {
@@ -2288,10 +2331,17 @@ unsafe extern "system" fn saved_pages_popup_proc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == 0x1B => {
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
+            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
         WM_KILLFOCUS => {
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let next_focus = HWND(wparam.0 as *mut core::ffi::c_void);
+            if next_focus == parent && !POPUP_INTERNAL_CLOSE.with(|closing| closing.get()) {
+                POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(true));
+            }
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
@@ -2434,6 +2484,9 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_LBUTTONUP => {
+            if POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.replace(false)) {
+                return LRESULT(0);
+            }
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             with_app(|app| app.on_mouse_up(x, y));
