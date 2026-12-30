@@ -606,11 +606,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             app.handle_adblock_dom_scan(tab_id, &message);
                                         } else if message_type == "rustv-navigate" {
                                             app.navigate_tab_from_newtab(tab_id, &message);
-                                        } else if message_type == "rustv-reset-all-settings"
+                                        } else if message_type == "rustv-reset-appearance"
                                             && (app.tabs[index].is_newtab
                                                 || app.tabs[index].url.eq_ignore_ascii_case("rustv://newtab")
                                                 || app.tabs[index].url.eq_ignore_ascii_case("about:blank")) {
-                                            app.reset_all_settings();
+                                            app.reset_appearance();
                                         } else if app.tabs[index].is_newtab {
                                             app.save_newtab_settings(tab_id, &message);
                                         } else if app.tabs[index].url == "rustv://passwords" {
@@ -995,42 +995,53 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
-    fn reset_all_settings(&mut self) {
-        let settings_file = settings_path();
-        let files = [
-            settings_file.clone(),
-            settings_file.with_file_name("newtab-settings.json"),
-            settings_file.with_file_name("sidebar-items.json"),
-            settings_file.with_file_name("ai-provider.txt"),
-            settings_file.with_file_name("custom-window-icon.ico"),
-        ];
-        for path in files {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    self.show_error(&format!("Не удалось сбросить настройки {}: {error}", path.display()));
-                    return;
-                }
-            }
-        }
-
-        self.search_provider = load_search_provider();
+    fn reset_appearance(&mut self) {
+        // Reset only presentation-related new-tab settings. Keep search, AI,
+        // ad blocking, weather preferences, tasks, and personal links intact.
         let defaults = default_newtab_settings();
-        ADBLOCK_ENABLED.store(true, Ordering::Relaxed);
-        apply_custom_window_icon(self.hwnd, &defaults);
-
-        for tab in &self.tabs {
-            if let Some(webview) = tab.webview.as_ref() {
-                inject_browser_ui_script(webview, 2, true);
+        let mut settings = load_newtab_settings();
+        if let Some(object) = settings.as_object_mut() {
+            object.insert("settingsVersion".to_string(), serde_json::json!(6));
+            object.insert("widgets".to_string(), defaults["widgets"].clone());
+            object.insert("widgetSizes".to_string(), defaults["widgetSizes"].clone());
+            object.insert("iconSize".to_string(), defaults["iconSize"].clone());
+            object.insert("iconImage".to_string(), serde_json::json!(""));
+            object.insert("photoImage".to_string(), serde_json::json!(""));
+            object.insert("siteWidgetsEnabled".to_string(), defaults["siteWidgetsEnabled"].clone());
+            object.insert("widgetOrder".to_string(), serde_json::json!([]));
+        }
+        let clean = sanitize_newtab_settings(&settings);
+        let path = settings_path().with_file_name("newtab-settings.json");
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                self.show_error(&format!("Не удалось создать папку настроек: {error}"));
+                return;
             }
         }
+        let bytes = match serde_json::to_vec_pretty(&clean) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.show_error(&format!("Не удалось подготовить оформление к сбросу: {error}"));
+                return;
+            }
+        };
+        if let Err(error) = fs::write(&path, bytes) {
+            self.show_error(&format!("Не удалось сохранить сброшенное оформление: {error}"));
+            return;
+        }
+
+        let icon_path = settings_path().with_file_name("custom-window-icon.ico");
+        if let Err(error) = fs::remove_file(&icon_path) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                self.show_error(&format!("Не удалось удалить пользовательский значок окна: {error}"));
+                return;
+            }
+        }
+        apply_custom_window_icon(self.hwnd, &clean);
+
         let tab_ids: Vec<usize> = self.tabs.iter().map(|tab| tab.id).collect();
         for id in &tab_ids {
-            self.apply_ad_cosmetics_to_tab(*id);
-        }
-        for id in tab_ids {
-            self.apply_site_widgets_to_tab(id);
+            self.apply_site_widgets_to_tab(*id);
         }
 
         let document = self.new_tab_document();
@@ -1043,25 +1054,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 unsafe { let _ = webview.NavigateToString(&HSTRING::from(document.clone())); }
             }
         }
-
-        let app_menu = APP_MENU_WINDOW.with(|slot| slot.replace(0));
-        let saved_pages = SAVED_PAGES_WINDOW.with(|slot| slot.replace(0));
-        APP_MENU_HOVER.with(|hover| hover.set(-1));
-        SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
-        APP_MENU_CLOSE_HOVER.with(|hover| hover.set(false));
-        SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
-        POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), TIMER_SIDEBAR);
-            if app_menu != 0 { let _ = DestroyWindow(HWND(app_menu as *mut core::ffi::c_void)); }
-            if saved_pages != 0 { let _ = DestroyWindow(HWND(saved_pages as *mut core::ffi::c_void)); }
-            let _ = ShowWindow(self.sidebar, SW_HIDE);
-            if let Some(panel) = self.ai_panel.as_ref() { let _ = ShowWindow(panel.hwnd, SW_HIDE); }
-        }
-        SIDEBAR_VISIBLE.with(|visible| visible.set(false));
-        SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
-        SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
-        self.update_webview_bounds();
         self.invalidate();
     }
 
@@ -3182,7 +3174,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 5,
+        "settingsVersion": 6,
         "widgets": widgets,
         "widgetSizes": serde_json::Value::Object(widget_sizes),
         "iconSize": value.get("iconSize").and_then(|v| v.as_u64()).unwrap_or(29).clamp(16, 64),
