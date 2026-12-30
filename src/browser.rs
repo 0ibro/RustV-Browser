@@ -817,6 +817,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               // Keep cosmetic scanning bounded on large dynamic pages.
               window.__rustvAdblockScannerStarted = true;
               const MAX_NAMES = 1800;
+              const MAX_SCANNED_NODES = 2600;
               const MAX_MESSAGES = 14;
               const seenClasses = new Set();
               const seenIds = new Set();
@@ -824,6 +825,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               const pendingIds = new Set();
               let flushTimer = 0;
               let sentMessages = 0;
+              let scannedNodes = 0;
               let observer = null;
 
               const collectElement = element => {{
@@ -846,13 +848,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               }};
 
               const collectTree = (node, limit) => {{
-                if (!node || node.nodeType !== 1) return 0;
+                if (!node || node.nodeType !== 1 || scannedNodes >= MAX_SCANNED_NODES) return 0;
                 const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
                 let current = node;
                 let visited = 0;
-                while (current && visited < limit && seenClasses.size + seenIds.size < MAX_NAMES) {{
+                const budget = Math.min(limit, MAX_SCANNED_NODES - scannedNodes);
+                while (current && visited < budget && seenClasses.size + seenIds.size < MAX_NAMES) {{
                   collectElement(current);
                   visited++;
+                  scannedNodes++;
                   current = walker.nextNode();
                 }}
                 return visited;
@@ -892,8 +896,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               observer = new MutationObserver(records => {{
                 let nodeBudget = 240;
-                for (const record of records) {{
-                  if (nodeBudget <= 0) break;
+                const recordLimit = Math.min(records.length, 100);
+                for (let index = 0; index < recordLimit; index++) {{
+                  if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES) break;
+                  const record = records[index];
                   if (record.type === "attributes") {{
                     collectElement(record.target);
                   }} else {{
@@ -907,7 +913,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) break;
                 }}
                 if (pendingClasses.size || pendingIds.size) queueFlush();
-                if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) {{
+                if (seenClasses.size + seenIds.size >= MAX_NAMES
+                    || scannedNodes >= MAX_SCANNED_NODES
+                    || sentMessages >= MAX_MESSAGES) {{
                   if (observer) observer.disconnect();
                 }}
               }});
