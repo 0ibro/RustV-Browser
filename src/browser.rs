@@ -994,6 +994,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             settings_file.with_file_name("newtab-settings.json"),
             settings_file.with_file_name("sidebar-items.json"),
             settings_file.with_file_name("ai-provider.txt"),
+            settings_file.with_file_name("custom-window-icon.ico"),
         ];
         for path in files {
             match fs::remove_file(&path) {
@@ -1441,7 +1442,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     self.translate_current_page();
                 } else if x >= width - 192 && x < width - 148 {
                     self.toggle_bookmark();
-                } else if x >= width - 49 && x < width - 5 {
+                } else if (46..=78).contains(&y) && x >= width - 43 && x < width - 11 {
                     self.show_app_menu(x, y);
                 }
             }
@@ -4950,7 +4951,7 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 282 && x < width - 238 { 4 }
                     else if x >= width - 236 && x < width - 192 { 5 }
                     else if x >= width - 192 && x < width - 148 { 6 }
-                    else if x >= width - 49 && x < width - 5 { 7 }
+                    else if (46..78).contains(&y) && x >= width - 43 && x < width - 11 { 7 }
                     else { -1 }
                 } else { -1 };
                 let previous_hover = TOOLBAR_HOVER.with(|hover| {
@@ -5019,7 +5020,8 @@ unsafe extern "system" fn window_proc(
                     && point.y >= popup_rect.top && point.y < popup_rect.bottom;
                 let same_trigger = if popup_index == 0 {
                     (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
-                        && local_x >= width - 49 && local_x < width - 5
+                        && (46..=78).contains(&local_y)
+                        && local_x >= width - 43 && local_x < width - 11
                 } else {
                     match saved_action {
                         1 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
