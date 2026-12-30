@@ -1094,7 +1094,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         1 => self.open_history(),
                         2 => self.open_selected_ai(),
                         3 => self.open_password_manager(),
-                        4 => self.open_personalization(),
+                        4 => {},
                         _ => {}
                     }
                     return;
@@ -1178,7 +1178,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             (1usize, "История"),
             (2usize, "ИИ-помощник"),
             (3usize, "Менеджер паролей"),
-            (4usize, "Персонализация"),
         ];
         let items = labels.iter()
             .map(|(index, label)| ((*label).to_string(), index.to_string()))
@@ -1187,7 +1186,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn toggle_sidebar_preference(&mut self, index: usize) {
-        if index >= 5 { return; }
+        if index >= 4 { return; }
         let mut preferences = load_sidebar_preferences();
         preferences[index] = !preferences[index];
         if let Err(error) = save_sidebar_preferences(&preferences) {
@@ -2236,8 +2235,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn update_webview_bounds(&mut self) {
         let width = self.client_width().max(0);
         let height = self.client_height().max(WEB_TOP);
-        let revealed = if SIDEBAR_VISIBLE.with(|value| value.get()) {
-            (SIDEBAR_WIDTH + SIDEBAR_X.with(|x| x.get())).clamp(0, SIDEBAR_WIDTH)
+        // Resize the WebView once to its final state. Resizing it on every
+        // animation tick forces Chromium to reflow the whole page repeatedly.
+        let revealed = if SIDEBAR_TARGET.with(|target| target.get() >= 0) {
+            SIDEBAR_WIDTH
         } else {
             0
         };
@@ -2733,7 +2734,7 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 2,
+        "settingsVersion": 3,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false },
         "iconImage": "", "photoImage": "", "tasks": [], "widgetOrder": [],
         "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true
@@ -2753,7 +2754,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let defaults = default_newtab_settings();
     let widget_value = value.get("widgets").unwrap_or(&defaults["widgets"]);
     let settings_version = value.get("settingsVersion").and_then(|v| v.as_u64()).unwrap_or(0);
-    let migrate_visible_basics = settings_version < 2;
+    let migrate_visible_basics = settings_version < 3;
     let widgets = serde_json::json!({
         "clock": if migrate_visible_basics { true } else { widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true) },
         "weather": if migrate_visible_basics { true } else { widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true) },
@@ -2793,7 +2794,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 2,
+        "settingsVersion": 3,
         "widgets": widgets,
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
@@ -2957,19 +2958,24 @@ fn settings_path() -> PathBuf {
 
 fn load_sidebar_preferences() -> [bool; 5] {
     let path = settings_path().with_file_name("sidebar-items.json");
-    fs::read_to_string(path)
+    let mut preferences = fs::read_to_string(path)
         .ok()
         .and_then(|content| serde_json::from_str::<[bool; 5]>(&content).ok())
-        .unwrap_or([true, true, true, true, true])
+        .unwrap_or([true, true, true, true, false]);
+    // Personalization now lives on the new-tab page, not in the sidebar.
+    preferences[4] = false;
+    preferences
 }
 
 fn save_sidebar_preferences(preferences: &[bool; 5]) -> Result<(), String> {
+    let mut preferences = *preferences;
+    preferences[4] = false;
     let path = settings_path().with_file_name("sidebar-items.json");
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("Не удалось создать папку настроек: {error}"))?;
     }
-    let json = serde_json::to_vec_pretty(preferences)
+    let json = serde_json::to_vec_pretty(&preferences)
         .map_err(|error| format!("Не удалось подготовить настройки: {error}"))?;
     fs::write(path, json)
         .map_err(|error| format!("Не удалось сохранить настройки: {error}"))
@@ -2989,7 +2995,7 @@ fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, O
         }
     }
 
-    if !preferences[2..].iter().any(|enabled| *enabled) {
+    if !preferences[2..4].iter().any(|enabled| *enabled) {
         return (rows, None, None);
     }
 
@@ -2999,7 +3005,7 @@ fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, O
         (Some(top + 8), top + 16, top + 44)
     };
     top = first_tool;
-    for index in 2..5 {
+    for index in 2..4 {
         if preferences[index] {
             rows.push((index, top));
             top += 54;
@@ -3281,7 +3287,6 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         (1usize, 0xE81Cu16, "История"),
         (2usize, 0xE945u16, "ИИ-помощник"),
         (3usize, 0xE8D7u16, "Менеджер паролей"),
-        (4usize, 0xE713u16, "Персонализация"),
     ];
     let (positions, divider_y, tools_header_y) = sidebar_layout(&preferences);
     for (index, parent_top) in positions {
@@ -4223,7 +4228,6 @@ unsafe extern "system" fn window_proc(
                 };
                 SIDEBAR_X.with(|x| x.set(next));
                 let height = app.client_height();
-                app.update_webview_bounds();
                 unsafe {
                     let _ = SetWindowPos(
                         app.sidebar,
