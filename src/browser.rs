@@ -376,9 +376,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 w!("EDIT"),
                 "",
                 184,
-                47,
+                49,
                 620,
-                30,
+                28,
                 ID_ADDRESS,
                 WINDOW_EX_STYLE(0),
                 // Borderless single-line edit. Its rounded shell is painted by the parent.
@@ -594,14 +594,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             .ok()
                                             .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
                                             .unwrap_or_default();
-                                        if message_type == "rustv-edge-sidebar" {
-                                            if SIDEBAR_TARGET.with(|target| target.get() < 0) {
-                                                app.toggle_sidebar();
-                                            }
-                                        } else if message_type == "rustv-adblock-dom" {
+                                        if message_type == "rustv-adblock-dom" {
                                             app.handle_adblock_dom_scan(tab_id, &message);
                                         } else if message_type == "rustv-navigate" {
                                             app.navigate_tab_from_newtab(tab_id, &message);
+                                        } else if message_type == "rustv-reset-all-settings"
+                                            && (app.tabs[index].is_newtab
+                                                || app.tabs[index].url.eq_ignore_ascii_case("rustv://newtab")
+                                                || app.tabs[index].url.eq_ignore_ascii_case("about:blank")) {
+                                            app.reset_all_settings();
                                         } else if app.tabs[index].is_newtab {
                                             app.save_newtab_settings(tab_id, &message);
                                         } else if app.tabs[index].url == "rustv://passwords" {
@@ -984,6 +985,59 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         if let Ok(bytes) = serde_json::to_vec_pretty(&clean) {
             let _ = fs::write(path, bytes);
         }
+    }
+
+    fn reset_all_settings(&mut self) {
+        let settings_file = settings_path();
+        let files = [
+            settings_file.clone(),
+            settings_file.with_file_name("newtab-settings.json"),
+            settings_file.with_file_name("sidebar-items.json"),
+            settings_file.with_file_name("ai-provider.txt"),
+        ];
+        for path in files {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    self.show_error(&format!("Не удалось сбросить настройки {}: {error}", path.display()));
+                    return;
+                }
+            }
+        }
+
+        self.search_provider = load_search_provider();
+        let defaults = default_newtab_settings();
+        ADBLOCK_ENABLED.store(true, Ordering::Relaxed);
+        apply_custom_window_icon(self.hwnd, &defaults);
+
+        for tab in &self.tabs {
+            if let Some(webview) = tab.webview.as_ref() {
+                inject_browser_ui_script(webview, 2, true);
+            }
+        }
+        let tab_ids: Vec<usize> = self.tabs.iter().map(|tab| tab.id).collect();
+        for id in &tab_ids {
+            self.apply_ad_cosmetics_to_tab(*id);
+        }
+        for id in tab_ids {
+            self.apply_site_widgets_to_tab(id);
+        }
+
+        let document = self.new_tab_document();
+        for tab in self.tabs.iter().filter(|tab| {
+            tab.is_newtab
+                || tab.url.eq_ignore_ascii_case("rustv://newtab")
+                || tab.url.eq_ignore_ascii_case("about:blank")
+        }) {
+            if let Some(webview) = tab.webview.as_ref() {
+                unsafe { let _ = webview.NavigateToString(&HSTRING::from(document.clone())); }
+            }
+        }
+
+        close_transient_popups(self.hwnd);
+        self.update_webview_bounds();
+        self.invalidate();
     }
 
     fn save_newtab_settings(&mut self, tab_id: usize, message: &str) {
@@ -1400,7 +1454,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         self.invalidate_sidebar();
-        self.open_sidebar_settings();
     }
 
     fn open_personalization(&mut self) {
@@ -2290,23 +2343,27 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
-    fn show_app_menu(&mut self, x: i32, y: i32) {
+    fn show_app_menu(&mut self, _x: i32, _y: i32) {
         let existing = APP_MENU_WINDOW.with(|slot| slot.get());
         if existing != 0 {
             let popup = HWND(existing as *mut core::ffi::c_void);
             unsafe { let _ = DestroyWindow(popup); }
             return;
         }
-        let mut point = POINT { x, y };
-        unsafe {
-            let _ = ClientToScreen(self.hwnd, &mut point);
-        }
-        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-        let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let left = (point.x - APP_MENU_WIDTH + 22)
-            .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8));
-        let top = (point.y + 10)
-            .clamp(8, (screen_height - APP_MENU_HEIGHT - 8).max(8));
+
+        let mut owner = RECT::default();
+        unsafe { let _ = GetWindowRect(self.hwnd, &mut owner); }
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { let _ = GetMonitorInfoW(monitor, &mut info); }
+        let work = info.rcWork;
+        let left = (owner.right - APP_MENU_WIDTH - 8)
+            .clamp(work.left + 8, (work.right - APP_MENU_WIDTH - 8).max(work.left + 8));
+        let top = (owner.top + TOOLBAR_TOP + TOOLBAR_HEIGHT + 6)
+            .clamp(work.top + 8, (work.bottom - APP_MENU_HEIGHT - 8).max(work.top + 8));
 
         let popup = unsafe {
             CreateWindowExW(
@@ -2413,9 +2470,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 7,
+                TOOLBAR_TOP + 9,
                 address_right - address_left - 100,
-                30,
+                28,
                 true,
             );
         }
@@ -3124,16 +3181,6 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
       }};
       window.addEventListener('scroll',showScrollbar,{{passive:true,capture:true}});
 
-      var rustvEdgeRevealArmed=true;
-      window.addEventListener('mousemove',function(event){{
-        if(!window.chrome||!window.chrome.webview)return;
-        if(event.clientX<=3 && rustvEdgeRevealArmed){{
-          rustvEdgeRevealArmed=false;
-          window.chrome.webview.postMessage({{type:'rustv-edge-sidebar'}});
-        }}else if(event.clientX>20){{
-          rustvEdgeRevealArmed=true;
-        }}
-      }},{{passive:true}});
 
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
@@ -4461,6 +4508,13 @@ unsafe extern "system" fn saved_pages_popup_proc(
             };
 
             let action = SAVED_PAGE_ACTION.with(|value| value.get());
+            if action == 4 {
+                if let Ok(item) = target.parse::<usize>() {
+                    with_app(|app| app.toggle_sidebar_preference(item));
+                }
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return LRESULT(0);
+            }
             let login = if action == 2 || action == 3 {
                 target.parse::<usize>().ok()
                     .and_then(|selected| LOGIN_POPUP_LOGINS.with(|entries| entries.borrow().get(selected).cloned()))
