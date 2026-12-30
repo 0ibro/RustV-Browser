@@ -29,6 +29,9 @@
       .close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer;font-size:17px}
       #cards{display:flex;flex-direction:column;gap:10px}
       .card{padding:11px;margin:0;border:1px solid #3a414f;border-radius:13px;background:#272c36;min-width:0}
+      .saved-links{display:flex;flex-wrap:wrap;gap:6px}
+      .saved-link{max-width:100%;padding:7px 9px;border:1px solid #434b5a;border-radius:8px;color:#dce5f4;background:#303744;text-decoration:none;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .saved-link:hover{background:#3a4556;border-color:#6b85ad}
       .card.dragging{opacity:.48;border-style:dashed}
       .card.drop-target{border-color:#8ca8d3;background:#2b3442}
       .card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
@@ -288,6 +291,23 @@
       });
       card.append(form);
       renderTasks();
+    }
+
+    if (enabled.links && Array.isArray(cfg.links) && cfg.links.length) {
+      const card = addCard("links", "МОИ ССЫЛКИ");
+      const list = document.createElement("div");
+      list.className = "saved-links";
+      cfg.links.slice(0, 24).forEach(entry => {
+        if (!entry || typeof entry.url !== "string" || !/^https?:\/\//i.test(entry.url)) return;
+        const link = document.createElement("a");
+        link.className = "saved-link";
+        link.href = entry.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = String(entry.title || entry.url).slice(0, 60);
+        list.append(link);
+      });
+      card.append(list);
     }
 
     if (enabled.timer) {
