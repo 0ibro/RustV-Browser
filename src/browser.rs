@@ -4134,14 +4134,23 @@ unsafe extern "system" fn window_proc(
                     hover.set(toolbar_hover);
                     changed
                 });
+                let clear_sidebar_hover = if y < WEB_TOP || x >= SIDEBAR_WIDTH {
+                    SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1)
+                } else {
+                    false
+                };
                 if changed { app.invalidate_chrome(); }
+                if clear_sidebar_hover { app.invalidate_sidebar(); }
             });
             LRESULT(0)
         }
         WM_KILLFOCUS => {
             TOOLBAR_HOVER.with(|hover| hover.set(-1));
-            SIDEBAR_HOVER.with(|hover| hover.set(-1));
-            with_app(|app| app.invalidate());
+            let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
+            with_app(|app| {
+                app.invalidate_chrome();
+                if clear_sidebar_hover { app.invalidate_sidebar(); }
+            });
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_PAINT => {
