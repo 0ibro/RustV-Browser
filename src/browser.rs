@@ -431,7 +431,7 @@ impl Browser {
             .unwrap_or_else(|_| "[]".to_string())
             .replace("</", "<\\/");
         let ai_json = serde_json::to_string(&load_ai_provider())
-            .unwrap_or_else(|_| "\\"chatgpt\\"".to_string());
+            .unwrap_or_else(|_| "\"chatgpt\"".to_string());
         NEW_TAB_HTML
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
             .replace("__BOOKMARKS_JSON__", &bookmarks_json)
@@ -897,9 +897,9 @@ impl Browser {
             match y {
                 126..174 => self.open_bookmarks(),
                 180..228 => self.open_history(),
-                260..306 => self.open_selected_ai(),
-                314..360 => self.open_password_manager(),
-                368..414 => self.open_personalization(),
+                278..326 => self.open_selected_ai(),
+                332..380 => self.open_password_manager(),
+                386..434 => self.open_personalization(),
                 _ => {}
             }
             // The sidebar owns its whole hit area. Empty space must not pass
@@ -1198,7 +1198,7 @@ impl Browser {
         let stored = match load_saved_logins() {
             Ok(entries) => entries,
             Err(error) => {
-                self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\\n{error}"));
+                self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\n{error}"));
                 return;
             }
         };

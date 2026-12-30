@@ -520,7 +520,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   function validWebUrl(value) {
     const raw = String(value || "").trim();
     if (!raw) return null;
-    const candidate = /^https?:\\/\\//i.test(raw) ? raw : "https://" + raw;
+    const candidate = /^https?:\/\//i.test(raw) ? raw : "https://" + raw;
     try {
       const parsed = new URL(candidate);
       return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname ? parsed.href : null;
