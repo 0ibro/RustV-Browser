@@ -482,11 +482,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let settings_json = serde_json::to_string(&load_newtab_settings())
             .unwrap_or_else(|_| "{}".to_string())
             .replace("</", "<\\/");
+        let (clock_text, date_text, greeting_text) = newtab_clock_values();
         NEW_TAB_HTML
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
             .replace("__AI_PROVIDER_JSON__", &ai_json)
             .replace("__NEW_TAB_SETTINGS_JSON__", &settings_json)
             .replace("__APP_VERSION__", APP_VERSION)
+            .replace("__CLOCK_VALUE__", &clock_text)
+            .replace("__DATE_VALUE__", &date_text)
+            .replace("__GREETING_VALUE__", &greeting_text)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
     }
 
@@ -781,7 +785,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn save_newtab_settings(&mut self, tab_id: usize, message: &str) {
         let Some(index) = self.tab_index(tab_id) else { return; };
-        if !self.tabs[index].is_newtab { return; }
+        let is_builtin_newtab = self.tabs[index].is_newtab
+            || self.tabs[index].url.eq_ignore_ascii_case("rustv://newtab")
+            || self.tabs[index].url.to_ascii_lowercase().starts_with("about:blank");
+        if !is_builtin_newtab { return; }
         let outer: serde_json::Value = match serde_json::from_str(message) {
             Ok(value) => value,
             Err(_) => return,
@@ -3024,6 +3031,29 @@ fn local_timestamp() -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
     )
+}
+
+fn newtab_clock_values() -> (String, String, String) {
+    let local = unsafe { GetLocalTime() };
+    const WEEKDAYS: [&str; 7] = [
+        "воскресенье", "понедельник", "вторник", "среда",
+        "четверг", "пятница", "суббота",
+    ];
+    const MONTHS: [&str; 12] = [
+        "января", "февраля", "марта", "апреля", "мая", "июня",
+        "июля", "августа", "сентября", "октября", "ноября", "декабря",
+    ];
+    let weekday = WEEKDAYS.get(local.wDayOfWeek as usize).copied().unwrap_or("сегодня");
+    let month = MONTHS.get(local.wMonth.saturating_sub(1) as usize).copied().unwrap_or("");
+    let clock = format!("{:02}:{:02}", local.wHour, local.wMinute);
+    let date = format!("{weekday}, {} {month} {} г.", local.wDay, local.wYear);
+    let greeting = match local.wHour {
+        0..=5 => "Доброй ночи",
+        6..=11 => "Доброе утро",
+        12..=17 => "Хорошего дня",
+        _ => "Добрый вечер",
+    };
+    (clock, date, greeting.to_string())
 }
 
 fn local_date_string() -> String {
