@@ -802,15 +802,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
         let script = format!(
-            r#"(() => {{{{
-              const css = {{css_json}};
+            r#"(() => {{
+              const css = {css_json};
               const active = window.__rustvInitialAdblock !== false;
               let style = document.getElementById("rustv-easylist-cosmetic-style");
-              if (!style) {{{{
+              if (!style) {{
                 style = document.createElement("style");
                 style.id = "rustv-easylist-cosmetic-style";
                 (document.head || document.documentElement).appendChild(style);
-              }}}}
+              }}
               style.textContent = css;
               style.disabled = !active;
               if (!active || window.__rustvAdblockScannerStarted || !window.chrome || !window.chrome.webview) return;
@@ -827,151 +827,96 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               let sentMessages = 0;
               let observer = null;
 
-              const collectElement = element => {{{{
+              const collectElement = element => {{
                 if (!element || element.nodeType !== 1 || seenClasses.size + seenIds.size >= MAX_NAMES) return;
                 const rawClass = typeof element.className === "string"
                   ? element.className : (element.getAttribute && element.getAttribute("class")) || "";
-                const names = rawClass.split(/\\s+/);
-                for (let i = 0; i < names.length && i < 8; i++) {{{{
+                const names = rawClass.split(/\s+/);
+                for (let i = 0; i < names.length && i < 8; i++) {{
                   const name = names[i];
-                  if (name && name.length <= 100 && !seenClasses.has(name) && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
+                  if (name && name.length <= 100 && !seenClasses.has(name) && seenClasses.size + seenIds.size < MAX_NAMES) {{
                     seenClasses.add(name);
                     pendingClasses.add(name);
-                  }}}}
-                }}}}
+                  }}
+                }}
                 const id = element.id || "";
-                if (id && id.length <= 120 && !seenIds.has(id) && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
+                if (id && id.length <= 120 && !seenIds.has(id) && seenClasses.size + seenIds.size < MAX_NAMES) {{
                   seenIds.add(id);
                   pendingIds.add(id);
-                }}}}
-              }}}};
+                }}
+              }};
 
-              const collectTree = (node, limit) => {{{{
+              const collectTree = (node, limit) => {{
                 if (!node || node.nodeType !== 1) return 0;
                 const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
                 let current = node;
                 let visited = 0;
-                while (current && visited < limit && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
+                while (current && visited < limit && seenClasses.size + seenIds.size < MAX_NAMES) {{
                   collectElement(current);
                   visited++;
                   current = walker.nextNode();
-                }}}}
+                }}
                 return visited;
-              }}}};
+              }};
 
-              const queueFlush = () => {{{{
+              const queueFlush = () => {{
                 if (!flushTimer && (pendingClasses.size || pendingIds.size)) {{
                   flushTimer = window.setTimeout(flush, 160);
                 }}
-              }}}};
+              }};
 
-              const flush = () => {{{{
+              const flush = () => {{
                 flushTimer = 0;
-                if (sentMessages >= MAX_MESSAGES) {{{{
+                if (sentMessages >= MAX_MESSAGES) {{
                   if (observer) observer.disconnect();
                   return;
-                }}}}
+                }}
                 const classes = Array.from(pendingClasses).slice(0, 120);
                 const ids = Array.from(pendingIds).slice(0, 120);
                 for (const value of classes) pendingClasses.delete(value);
                 for (const value of ids) pendingIds.delete(value);
-                if (classes.length || ids.length) {{{{
-                  try {{{{
-                    window.chrome.webview.postMessage({{{{
+                if (classes.length || ids.length) {{
+                  try {{
+                    window.chrome.webview.postMessage({{
                       type: "rustv-adblock-dom", classes, ids
-                    }}}});
+                    }});
                     sentMessages++;
-                  }}}} catch (_) {{{{}}}}
-                }}}}
+                  }} catch (_) {{}}
+                }}
                 if (pendingClasses.size || pendingIds.size) queueFlush();
-              }}}};
+              }};
 
               const root = document.documentElement;
               if (!root) return;
               collectTree(root, 1800);
               queueFlush();
 
-              observer = new MutationObserver(records => {{{{
+              observer = new MutationObserver(records => {{
                 let nodeBudget = 240;
-                for (const record of records) {{{{
-                  if (record.type === "attributes") {{{{
+                for (const record of records) {{
+                  if (nodeBudget <= 0) break;
+                  if (record.type === "attributes") {{
                     collectElement(record.target);
-                  }}}} else {{{{
-                    for (const node of record.addedNodes) {{{{
+                  }} else {{
+                    for (const node of record.addedNodes) {{
                       if (nodeBudget <= 0) break;
-                      if (node && node.nodeType === 1) {{{{
+                      if (node && node.nodeType === 1) {{
                         nodeBudget -= collectTree(node, Math.min(80, nodeBudget));
-                      }}}}
-                    }}}}
-                  }}}}
+                      }}
+                    }}
+                  }}
                   if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) break;
-                }}}}
+                }}
                 if (pendingClasses.size || pendingIds.size) queueFlush();
-                if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) {{{{
+                if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) {{
                   if (observer) observer.disconnect();
-                }}}}
-              }}}});
-              observer.observe(root, {{{{
+                }}
+              }});
+              observer.observe(root, {{
                 childList: true, subtree: true, attributes: true,
                 attributeFilter: ["class", "id"]
-              }}}});
+              }});
               window.__rustvAdblockObserver = observer;
-            }}}})();"#
-        );
-        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
-        unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
-
-        if !resources.injected_script.trim().is_empty() {
-            let injected = format!("try {{ {} }} catch (error) {{}}", resources.injected_script);
-            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
-            unsafe { let _ = webview.ExecuteScript(&HSTRING::from(injected), &handler); }
-        }
-    }
-
-    fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
-        if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
-        let Some(engine) = ADBLOCK_ENGINE.get() else { return; };
-        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
-        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
-        let Some(webview) = tab.webview.as_ref() else { return; };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return; };
-        if value.get("type").and_then(|v| v.as_str()) != Some("rustv-adblock-dom") { return; }
-
-        let read_names = |key: &str, max_len: usize| -> Vec<String> {
-            value.get(key).and_then(|v| v.as_array()).map(|items| {
-                items.iter().take(120).filter_map(|item| {
-                    let name = item.as_str()?.trim();
-                    if name.is_empty() || name.len() > max_len { return None; }
-                    Some(name.to_string())
-                }).collect()
-            }).unwrap_or_default()
-        };
-        let classes = read_names("classes", 100);
-        let ids = read_names("ids", 120);
-        if classes.is_empty() && ids.is_empty() { return; }
-
-        let resources = engine.url_cosmetic_resources(&tab.url);
-        let selectors = engine.hidden_class_id_selectors(classes.iter(), ids.iter(), &resources.exceptions);
-        if selectors.is_empty() { return; }
-        let selectors_json = serde_json::to_string(&selectors).unwrap_or_else(|_| "[]".to_string());
-        let script = format!(
-            r#"(() => {{
-              const selectors = {selectors_json};
-              if (!Array.isArray(selectors) || !selectors.length) return;
-              let style = document.getElementById("rustv-generic-cosmetic-style");
-              if (!style) {{
-                style = document.createElement("style");
-                style.id = "rustv-generic-cosmetic-style";
-                (document.head || document.documentElement).appendChild(style);
-              }}
-              const applied = window.__rustvAppliedGenericRules || (window.__rustvAppliedGenericRules = new Set());
-              let additions = "";
-              for (const selector of selectors) {{
-                if (typeof selector !== "string" || !selector || selector.length > 1800 || applied.has(selector)) continue;
-                applied.add(selector);
-                additions += selector + "{{display:none!important}}\n";
-              }}
-              if (additions) style.appendChild(document.createTextNode(additions));
             }})();"#
         );
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
