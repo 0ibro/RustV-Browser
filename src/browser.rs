@@ -11,8 +11,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CreateCoreWebView2ControllerCompletedHandler, ExecuteScriptCompletedHandler,
-    DocumentTitleChangedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
-    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    DocumentTitleChangedEventHandler, NavigationCompletedEventHandler, NewWindowRequestedEventHandler,
+    SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{w, BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -610,6 +610,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             ));
             let mut token = 0i64;
             let _ = webview.add_SourceChanged(&source_handler, &mut token);
+
+            // Re-apply site widgets after the new document has committed. The
+            // source-changed event can arrive before the page DOM exists.
+            let navigation_completed = NavigationCompletedEventHandler::create(Box::new(
+                move |_sender, _args| {
+                    with_app(|app| app.apply_site_widgets_to_tab(tab_id));
+                    Ok(())
+                },
+            ));
+            let mut token = 0i64;
+            let _ = webview.add_NavigationCompleted(&navigation_completed, &mut token);
 
             let new_window_handler = NewWindowRequestedEventHandler::create(Box::new(
                 move |_sender, args| {
