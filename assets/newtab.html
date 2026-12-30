@@ -328,8 +328,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 
   <section class="extra-widgets" id="extra-widgets">
     <article class="card widget-card photo-widget" id="photo-widget">
-      <header class="widget-head"><div><div class="widget-title">Моё фото</div><div class="widget-subtitle">Персональная фотография</div></div></header>
-      <div class="photo-frame" id="photo-frame"><div class="photo-prompt" id="photo-prompt">Здесь может быть твоя фотография.<br>Добавь её через персонализацию.</div><img id="photo-widget-image" alt="Моё фото" hidden></div>
+      <header class="widget-head"><div><div class="widget-title">Фото</div></div></header>
+      <div class="photo-frame" id="photo-frame"><div class="photo-prompt" id="photo-prompt">Добавь изображение в настройках виджетов.</div><img id="photo-widget-image" alt="Фото" hidden></div>
       <button class="ghost-button photo-pick" id="photo-widget-pick" type="button">Выбрать фото</button>
     </article>
     <article class="card widget-card todo-widget" id="todo-widget">
@@ -468,8 +468,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
-    widgets: { clock: false, weather: false, photo: false, todo: false, timer: false },
-    iconImage: "", photoImage: "", tasks: [], siteWidgetsEnabled: false, scrollbarDelay: 2, adblockEnabled: true
+    settingsVersion: 2,
+    widgets: { clock: true, weather: true, photo: false, todo: false, timer: false },
+    iconImage: "", photoImage: "", tasks: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
   };
   const pageSettings = {
     ...DEFAULT_SETTINGS,
