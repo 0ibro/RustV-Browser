@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
     DrawTextW, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, InvalidateRect,
     LineTo, MonitorFromPoint, MonitorFromWindow, MoveToEx, PAINTSTRUCT, RoundRect, ScreenToClient,
-    UpdateWindow,
+    UpdateWindow, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
@@ -102,6 +102,7 @@ thread_local! {
     static SAVED_PAGE_WIDTH: Cell<i32> = const { Cell::new(APP_MENU_WIDTH) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
     static SAVED_PAGE_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
+    static SAVED_PAGE_PREVIEW: RefCell<Option<DownloadImagePreview>> = const { RefCell::new(None) };
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_X: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
@@ -112,6 +113,13 @@ thread_local! {
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
     static ADBLOCK_ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+}
+
+struct DownloadImagePreview {
+    path: String,
+    width: i32,
+    height: i32,
+    bgra_pixels: Vec<u8>,
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -2208,6 +2216,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
         SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
+        SAVED_PAGE_PREVIEW.with(|preview| *preview.borrow_mut() = None);
         SAVED_PAGE_SCROLL.with(|scroll| scroll.set(0));
         SAVED_PAGE_ACTION.with(|value| value.set(action));
         SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
@@ -2832,6 +2841,37 @@ fn downloads_directory() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Downloads")
+}
+
+fn load_download_image_preview(path: &str) -> Option<DownloadImagePreview> {
+    let file_path = PathBuf::from(path);
+    let extension = file_path.extension()?.to_string_lossy().to_ascii_lowercase();
+    if !matches!(extension.as_str(), "jpg" | "jpeg" | "png") {
+        return None;
+    }
+    let metadata = fs::metadata(&file_path).ok()?;
+    if metadata.len() == 0 || metadata.len() > 20 * 1024 * 1024 {
+        return None;
+    }
+    let (original_width, original_height) = image::image_dimensions(&file_path).ok()?;
+    if original_width == 0 || original_height == 0
+        || (original_width as u64).saturating_mul(original_height as u64) > 16_000_000 {
+        return None;
+    }
+    let image = image::open(&file_path).ok()?;
+    let thumbnail = image.thumbnail(78, 38).to_rgba8();
+    let (width, height) = thumbnail.dimensions();
+    let mut bgra_pixels = thumbnail.into_raw();
+    for pixel in bgra_pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    Some(DownloadImagePreview {
+        path: path.to_string(),
+        width: width as i32,
+        height: height as i32,
+        bgra_pixels,
+    })
 }
 
 fn format_file_size(bytes: u64) -> String {
@@ -4320,10 +4360,11 @@ fn paint_saved_pages_menu(hdc: HDC) {
 
         let label = if title.trim().is_empty() { url.as_str() } else { title.as_str() };
         let label_left = if action == 6 || action == 7 || action == 8 { 60 } else { 55 };
+        let label_right = if action == 1 { panel_width - 104 } else { panel_width - 18 };
         draw_text(
             hdc,
             label,
-            RECT { left: label_left, top: top + 3, right: panel_width - 18, bottom: top + 25 },
+            RECT { left: label_left, top: top + 3, right: label_right, bottom: top + 25 },
             rgb(235, 237, 243),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
@@ -4358,10 +4399,62 @@ fn paint_saved_pages_menu(hdc: HDC) {
         draw_text(
             hdc,
             &secondary,
-            RECT { left: label_left, top: top + 24, right: panel_width - 18, bottom: bottom - 2 },
+            RECT { left: label_left, top: top + 24, right: label_right, bottom: bottom - 2 },
             rgb(145, 151, 164),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
+
+        if action == 1 && hovered {
+            SAVED_PAGE_PREVIEW.with(|slot| {
+                if let Some(preview) = slot.borrow().as_ref().filter(|preview| preview.path == *url) {
+                    let max_width = 78;
+                    let max_height = 38;
+                    let scale = (max_width as f32 / preview.width as f32)
+                        .min(max_height as f32 / preview.height as f32);
+                    let draw_width = (preview.width as f32 * scale).round().max(1.0) as i32;
+                    let draw_height = (preview.height as f32 * scale).round().max(1.0) as i32;
+                    let draw_left = panel_width - 91 + (max_width - draw_width) / 2;
+                    let draw_top = top + 4 + (max_height - draw_height) / 2;
+                    draw_round_rect(
+                        hdc,
+                        RECT { left: panel_width - 96, top: top + 2, right: panel_width - 7, bottom: bottom - 1 },
+                        7,
+                        rgb(25, 27, 33),
+                        rgb(66, 70, 82),
+                    );
+                    let info = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: preview.width,
+                            biHeight: -preview.height,
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB,
+                            biSizeImage: preview.bgra_pixels.len().min(u32::MAX as usize) as u32,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    unsafe {
+                        let _ = StretchDIBits(
+                            hdc,
+                            draw_left,
+                            draw_top,
+                            draw_width,
+                            draw_height,
+                            0,
+                            0,
+                            preview.width,
+                            preview.height,
+                            Some(preview.bgra_pixels.as_ptr() as *const core::ffi::c_void),
+                            &info,
+                            DIB_RGB_COLORS,
+                            SRCCOPY,
+                        );
+                    }
+                }
+            });
+        }
     }
 
     if items.len() > visible_rows {
@@ -4440,6 +4533,15 @@ unsafe extern "system" fn saved_pages_popup_proc(
                     false
                 }
             });
+            if changed && SAVED_PAGE_ACTION.with(|value| value.get()) == 1 {
+                let path = if next >= 0 {
+                    SAVED_PAGE_ITEMS.with(|items| items.borrow().get(next as usize).map(|item| item.1.clone()))
+                } else {
+                    None
+                };
+                let preview = path.as_deref().and_then(load_download_image_preview);
+                SAVED_PAGE_PREVIEW.with(|slot| *slot.borrow_mut() = preview);
+            }
             if changed || close_changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
@@ -4613,6 +4715,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 if slot.get() == hwnd.0 as isize { slot.set(0); }
             });
             SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+            SAVED_PAGE_PREVIEW.with(|preview| *preview.borrow_mut() = None);
             SAVED_PAGE_SCROLL.with(|scroll| scroll.set(0));
             SAVED_PAGE_ITEMS.with(|items| items.borrow_mut().clear());
             SAVED_PAGE_TITLE.with(|title| title.borrow_mut().clear());
