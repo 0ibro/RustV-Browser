@@ -5129,6 +5129,16 @@ unsafe extern "system" fn window_proc(
                     match saved_action {
                         1 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
                             && local_x >= width - 282 && local_x < width - 238,
+                        4 => {
+                            let sidebar_left = SIDEBAR_X.with(|value| value.get());
+                            let panel_height = app_client_height(hwnd);
+                            SIDEBAR_VISIBLE.with(|visible| visible.get())
+                                && local_y >= WEB_TOP
+                                && local_x >= sidebar_left
+                                && local_x < sidebar_left + SIDEBAR_WIDTH
+                                && local_y >= panel_height - 58
+                                && local_y <= panel_height - 8
+                        }
                         5 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
                             && local_x >= width - 236 && local_x < width - 192,
                         9 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
