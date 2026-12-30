@@ -110,7 +110,10 @@ button { color: inherit; }
   color: white; cursor: pointer; font-size: 12px; font-weight: 650;
 }
 .forecast-card { margin-top: 14px; padding: 17px 20px; overflow: hidden; }
-.forecast-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.forecast-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:34px; padding:0; cursor:pointer; }
+.forecast-heading::after { content:"⌄"; flex:0 0 auto; margin-left:auto; color:#b8c2d3; font-size:22px; line-height:1; padding:3px 8px; border:1px solid rgba(255,255,255,.12); border-radius:9px; background:rgba(255,255,255,.035); }
+details.forecast-card > summary::after { content:none; }
+details.forecast-card > summary:hover::after { background:rgba(255,255,255,.08); }
 .forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
 .forecast-heading span { color: #858792; font-size: 11px; }
 details.forecast-card > summary { list-style: none; cursor: pointer; user-select: none; }
@@ -267,6 +270,14 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .timer-input { width:86px; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#fff; padding:8px; font-size:12px; }
 .timer-actions { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
 .timer-actions .secondary { background:#3c414e; }
+.links-form { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto; gap:6px; margin-bottom:10px; }
+.links-form input { min-width:0; width:100%; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#f0f1f5; padding:9px 10px; outline:none; font-size:11px; }
+.links-form button { border:0; border-radius:9px; background:#667fae; color:#fff; padding:8px 11px; font-size:11px; font-weight:650; cursor:pointer; }
+.my-link-list { display:flex; flex-wrap:wrap; gap:7px; }
+.my-link { display:flex; align-items:center; gap:7px; max-width:100%; min-width:0; padding:7px 9px; border:1px solid rgba(255,255,255,.09); border-radius:10px; background:rgba(255,255,255,.035); color:#e8ebf2; text-decoration:none; font-size:11px; }
+.my-link:hover { background:rgba(255,255,255,.08); border-color:rgba(139,169,218,.35); }
+.my-link span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.my-link-remove { width:24px; height:24px; flex:0 0 24px; border:0; border-radius:7px; background:rgba(255,255,255,.05); color:#b9c2d2; cursor:pointer; }
 .setting-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:11px; }
 .setting-check { display:flex !important; align-items:center; gap:8px; padding:9px 10px; margin:0 !important; border:1px solid rgba(255,255,255,.075); border-radius:10px; background:rgba(255,255,255,.025); color:#d1d4de !important; font-size:11px !important; cursor:pointer; }
 .setting-check input { accent-color:#87a9dc; }
@@ -349,6 +360,15 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <button id="timer-start" type="button">Старт</button>
         <button class="secondary" id="timer-reset" type="button">Сброс</button>
       </div>
+    </article>
+    <article class="card widget-card links-widget" id="links-widget" hidden>
+      <header class="widget-head"><div><div class="widget-title">Мои ссылки</div><div class="widget-subtitle">Твои сайты в одном месте</div></div></header>
+      <form class="links-form" id="links-form">
+        <input id="link-title" maxlength="40" placeholder="Название" aria-label="Название ссылки">
+        <input id="link-url" maxlength="500" placeholder="https://example.com" aria-label="Адрес сайта">
+        <button type="submit">+</button>
+      </form>
+      <div class="my-link-list" id="my-link-list"><div class="todo-empty">Добавь первую ссылку</div></div>
     </article>
   </section>
 
@@ -437,6 +457,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <label class="setting-check"><input id="widget-photo" type="checkbox"> Фото</label>
         <label class="setting-check"><input id="widget-todo" type="checkbox"> Список дел</label>
         <label class="setting-check"><input id="widget-timer" type="checkbox"> Таймер</label>
+        <label class="setting-check"><input id="widget-links" type="checkbox"> Мои ссылки</label>
       </div>
       <label class="setting-check"><input id="widget-sites" type="checkbox"> Показывать выбранные виджеты на сайтах (закрепить справа)</label>
     </section>
@@ -471,8 +492,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
     settingsVersion: 3,
-    widgets: { clock: true, weather: true, photo: false, todo: false, timer: false },
-    iconImage: "", photoImage: "", tasks: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
+    widgets: { clock: true, weather: true, photo: false, todo: false, timer: false, links: false },
+    iconImage: "", photoImage: "", tasks: [], links: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
   };
   const pageSettings = {
     ...DEFAULT_SETTINGS,
@@ -511,7 +532,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       weather: document.getElementById("widget-weather").checked,
       photo: document.getElementById("widget-photo").checked,
       todo: document.getElementById("widget-todo").checked,
-      timer: document.getElementById("widget-timer").checked
+      timer: document.getElementById("widget-timer").checked,
+      links: document.getElementById("widget-links").checked
     };
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
@@ -544,8 +566,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     document.getElementById("photo-widget").hidden = !pageSettings.widgets.photo;
     document.getElementById("todo-widget").hidden = !pageSettings.widgets.todo;
     document.getElementById("timer-widget").hidden = !pageSettings.widgets.timer;
+    document.getElementById("links-widget").hidden = !pageSettings.widgets.links;
     document.getElementById("extra-widgets").hidden =
-      !pageSettings.widgets.photo && !pageSettings.widgets.todo && !pageSettings.widgets.timer;
+      !pageSettings.widgets.photo && !pageSettings.widgets.todo && !pageSettings.widgets.timer && !pageSettings.widgets.links;
     const mark = document.querySelector(".brand-mark");
     mark.textContent = "R";
     if (typeof pageSettings.iconImage === "string" && pageSettings.iconImage.startsWith("data:image/")) {
@@ -615,7 +638,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     renderTasks();
     sendSettings(false);
   });
-  document.getElementById("widget-photo-pick").addEventListener("click", () => document.getElementById("widget-photo-file").click());
+  document.getElementById("photo-widget-pick").addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("widget-photo-file").click();
+  });
   function resizeImageFile(file, maxWidth, maxHeight, callback) {
     if (!file || !file.type || !file.type.startsWith("image/")) {
       customizeSaveStatus.textContent = "Выбери файл изображения.";
@@ -665,10 +692,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-photo").checked = !!pageSettings.widgets.photo;
   document.getElementById("widget-todo").checked = !!pageSettings.widgets.todo;
   document.getElementById("widget-timer").checked = !!pageSettings.widgets.timer;
+  document.getElementById("widget-links").checked = !!pageSettings.widgets.links;
   document.getElementById("widget-sites").checked = !!pageSettings.siteWidgetsEnabled;
   document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
   document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
-  ["clock","weather","photo","todo","timer"].forEach(name => {
+  ["clock","weather","photo","todo","timer","links"].forEach(name => {
     document.getElementById("widget-" + name).addEventListener("change", () => {
       collectWidgetSettings();
       applyWidgetSettings();
@@ -690,6 +718,73 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   applyWidgetSettings();
   renderTasks();
 
+  function renderLinks() {
+    const list = document.getElementById("my-link-list");
+    list.replaceChildren();
+    const links = Array.isArray(pageSettings.links) ? pageSettings.links : [];
+    if (!links.length) {
+      const empty = document.createElement("div");
+      empty.className = "todo-empty";
+      empty.textContent = "Добавь первую ссылку";
+      list.append(empty);
+      return;
+    }
+    links.forEach((entry, index) => {
+      const item = document.createElement("div");
+      item.style.cssText = "display:flex;align-items:center;gap:5px;max-width:100%;";
+      const anchor = document.createElement("a");
+      anchor.className = "my-link";
+      anchor.href = entry.url;
+      anchor.target = "_self";
+      anchor.rel = "noopener";
+      const label = document.createElement("span");
+      label.textContent = entry.title || entry.url;
+      anchor.append(label);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "my-link-remove";
+      remove.textContent = "×";
+      remove.title = "Удалить ссылку";
+      remove.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        pageSettings.links.splice(index, 1);
+        renderLinks();
+        sendSettings(false);
+      });
+      item.append(anchor, remove);
+      list.append(item);
+    });
+  }
+  document.getElementById("links-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const title = document.getElementById("link-title").value.trim();
+    let url = document.getElementById("link-url").value.trim();
+    if (!url) return;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "https://" + url;
+    let parsed;
+    try { parsed = new URL(url); } catch (_) { customizeSaveStatus.textContent = "Проверь адрес ссылки."; return; }
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      customizeSaveStatus.textContent = "Разрешены только сайты http и https.";
+      return;
+    }
+    if (!Array.isArray(pageSettings.links)) pageSettings.links = [];
+    if (pageSettings.links.length >= 24) {
+      customizeSaveStatus.textContent = "Можно добавить не больше 24 ссылок.";
+      return;
+    }
+    if (pageSettings.links.some(item => item.url === parsed.href)) {
+      customizeSaveStatus.textContent = "Такая ссылка уже есть.";
+      return;
+    }
+    pageSettings.links.push({ title: (title || parsed.hostname).slice(0, 40), url: parsed.href });
+    document.getElementById("link-title").value = "";
+    document.getElementById("link-url").value = "";
+    renderLinks();
+    sendSettings(false);
+  });
+  renderLinks();
+
   let timerSeconds = 300;
   let timerInterval = null;
   const timerFace = document.getElementById("timer-face");
@@ -697,6 +792,17 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     const mins = Math.floor(timerSeconds / 60);
     const secs = timerSeconds % 60;
     timerFace.textContent = String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+  }
+  function readTimerSeconds() {
+    const field = document.getElementById("timer-minutes");
+    const value = Number(field.value);
+    if (!Number.isFinite(value) || value < 1) {
+      field.value = "1";
+      return 60;
+    }
+    const minutes = Math.max(1, Math.min(180, Math.floor(value)));
+    field.value = String(minutes);
+    return minutes * 60;
   }
   document.getElementById("timer-start").addEventListener("click", () => {
     const button = document.getElementById("timer-start");
@@ -706,9 +812,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       button.textContent = "Продолжить";
       return;
     }
-    if (timerSeconds <= 0) {
-      timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
-    }
+    if (timerSeconds <= 0 || button.textContent === "Старт") timerSeconds = readTimerSeconds();
+    paintTimer();
     button.textContent = "Пауза";
     timerInterval = window.setInterval(() => {
       timerSeconds = Math.max(0, timerSeconds - 1);
@@ -721,15 +826,15 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       }
     }, 1000);
   });
-  document.getElementById("timer-minutes").addEventListener("change", () => {
+  document.getElementById("timer-minutes").addEventListener("input", () => {
     if (timerInterval) return;
-    timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
+    timerSeconds = readTimerSeconds();
     paintTimer();
   });
   document.getElementById("timer-reset").addEventListener("click", () => {
     if (timerInterval) clearInterval(timerInterval);
     timerInterval = null;
-    timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
+    timerSeconds = readTimerSeconds();
     document.getElementById("timer-start").textContent = "Старт";
     paintTimer();
   });
@@ -766,7 +871,14 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     const query = searchInput.value.trim();
     if (!query) return;
     const looksLikeUrl = /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(query);
-    window.location.href = looksLikeUrl ? (query.startsWith("http") ? query : "https://" + query) : searchUrl(query);
+    const target = looksLikeUrl
+      ? (query.startsWith("http") ? query : "https://" + query)
+      : searchUrl(query);
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type: "rustv-navigate", url: target });
+    } else {
+      window.location.assign(target);
+    }
   });
 
   let place = { name: "Баку", latitude: 40.4093, longitude: 49.8671 };
@@ -883,7 +995,13 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         timezone: "auto",
         forecast_days: "7"
       });
-      const response = await fetch("https://api.open-meteo.com/v1/forecast?" + params.toString(), { cache: "no-store" });
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = window.setTimeout(() => { if (controller) controller.abort(); }, 10000);
+      const response = await fetch("https://api.open-meteo.com/v1/forecast?" + params.toString(), {
+        cache: "no-store",
+        credentials: "omit",
+        signal: controller ? controller.signal : undefined
+      }).finally(() => window.clearTimeout(timeout));
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
       const current = data.current;
@@ -911,7 +1029,10 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       renderDaily(data.daily);
       status.textContent = "Погода обновлена · Open-Meteo";
     } catch (error) {
-      weatherDescription.textContent = "Погода временно недоступна";
+      console.warn("RustV weather request failed:", error);
+      weatherDescription.textContent = error && error.name === "AbortError"
+        ? "Сервис погоды не ответил вовремя"
+        : "Погода временно недоступна";
       feelsLike.textContent = "—";
       humidity.textContent = "—";
       precipitation.textContent = "—";
@@ -920,11 +1041,12 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       document.getElementById("uv-index").textContent = "—";
       hourlyList.innerHTML = '<div class="hour"><span class="hour-time">Нет данных</span><span class="hour-icon">—</span><span class="hour-temp">—</span><span class="hour-rain">Проверьте сеть</span></div>';
       dailyList.innerHTML = "";
-      status.textContent = "Не удалось получить прогноз. Проверьте интернет.";
+      status.textContent = "Погода не загрузилась. Проверь интернет или попробуй обновить вкладку.";
     }
   }
 
   const forecastDetails = document.getElementById("forecast-details");
+  forecastDetails.open = false;
 
   document.getElementById("change-city").addEventListener("click", () => {
     const editor = document.getElementById("city-editor");
@@ -943,7 +1065,12 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     status.textContent = "Ищем город…";
     try {
       const params = new URLSearchParams({ name: name, count: "1", language: "ru", format: "json" });
-      const response = await fetch("https://geocoding-api.open-meteo.com/v1/search?" + params.toString());
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = window.setTimeout(() => { if (controller) controller.abort(); }, 9000);
+      const response = await fetch("https://geocoding-api.open-meteo.com/v1/search?" + params.toString(), {
+        credentials: "omit",
+        signal: controller ? controller.signal : undefined
+      }).finally(() => window.clearTimeout(timeout));
       if (!response.ok) throw new Error("Город не найден");
       const data = await response.json();
       if (!data.results || !data.results.length) throw new Error("Город не найден");
