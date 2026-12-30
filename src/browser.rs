@@ -2743,7 +2743,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 unsafe { let _ = controller.Close(); }
             }
         }
-        if self.address_font.0 != 0 {
+        if !self.address_font.0.is_null() {
             unsafe { let _ = DeleteObject(HGDIOBJ(self.address_font.0)); }
             self.address_font = HFONT::default();
         }
