@@ -775,7 +775,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let mut order = Vec::new();
         for item in items.iter().take(5) {
             let Some(name) = item.as_str() else { continue; };
-            if ["clock", "weather", "photo", "todo", "timer"].contains(&name)
+            if ["clock", "weather", "photo", "todo", "timer", "links"].contains(&name)
                 && !order.iter().any(|saved| saved == name) {
                 order.push(name.to_string());
             }
@@ -2753,9 +2753,9 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 3,
-        "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false },
-        "iconImage": "", "photoImage": "", "tasks": [], "widgetOrder": [],
+        "settingsVersion": 4,
+        "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
+        "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [],
         "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true
     })
 }
@@ -2779,7 +2779,8 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "weather": if migrate_visible_basics { true } else { widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true) },
         "photo": widget_value.get("photo").and_then(|v| v.as_bool()).unwrap_or(false),
         "todo": widget_value.get("todo").and_then(|v| v.as_bool()).unwrap_or(false),
-        "timer": widget_value.get("timer").and_then(|v| v.as_bool()).unwrap_or(false)
+        "timer": widget_value.get("timer").and_then(|v| v.as_bool()).unwrap_or(false),
+        "links": widget_value.get("links").and_then(|v| v.as_bool()).unwrap_or(false)
     });
     let image = |key: &str| -> String {
         value.get(key).and_then(|v| v.as_str())
@@ -2798,6 +2799,17 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
             }))
         }).collect())
         .unwrap_or_default();
+    let links: Vec<serde_json::Value> = value.get("links").and_then(|v| v.as_array())
+        .map(|items| items.iter().take(24).filter_map(|item| {
+            let raw_url = item.get("url").and_then(|v| v.as_str())?.trim();
+            let parsed = Url::parse(raw_url).ok()?;
+            if !matches!(parsed.scheme(), "http" | "https") { return None; }
+            let fallback_title = parsed.host_str().unwrap_or("Ссылка");
+            let title = item.get("title").and_then(|v| v.as_str()).unwrap_or(fallback_title);
+            let title: String = title.chars().take(40).collect();
+            Some(serde_json::json!({ "title": title, "url": parsed.to_string() }))
+        }).collect())
+        .unwrap_or_default();
     let delay = value.get("scrollbarDelay").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 5);
     let widget_order: Vec<String> = {
         let mut order = Vec::new();
@@ -2813,11 +2825,12 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 3,
+        "settingsVersion": 4,
         "widgets": widgets,
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
         "tasks": tasks,
+        "links": links,
         "widgetOrder": widget_order,
         "siteWidgetsEnabled": if migrate_visible_basics { true } else { value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true) },
         "scrollbarDelay": delay,
@@ -3775,6 +3788,11 @@ fn paint_saved_pages_menu(hdc: HDC) {
         .min(items.len().saturating_sub(visible_rows));
     let sidebar_preferences = if action == 4 { Some(load_sidebar_preferences()) } else { None };
     let current_ai = if action == 8 { load_ai_provider() } else { String::new() };
+    let current_search = if action == 9 {
+        settings_path().parent()
+            .and_then(|parent| fs::read_to_string(parent.join("search-provider.txt")).ok())
+            .unwrap_or_else(|| "google".to_string())
+    } else { String::new() };
 
     for (visible_index, (title, url)) in items.iter().enumerate().skip(scroll).take(visible_rows) {
         let row_index = visible_index - scroll;
@@ -3817,14 +3835,16 @@ fn paint_saved_pages_menu(hdc: HDC) {
             false
         };
         let ai_selected = action == 8 && url == &current_ai;
+        let search_selected = action == 9 && url == current_search.trim();
         let item_glyph = match action {
             4 => if sidebar_enabled { 0xE73E } else { 0xE711 },
             6 => 0xE734,
             7 => 0xE81C,
             8 => if ai_selected { 0xE73E } else { 0xE711 },
+            9 => if search_selected { 0xE73E } else { 0xE711 },
             _ => 0xE8A5,
         };
-        let item_color = if action == 4 && sidebar_enabled || ai_selected {
+        let item_color = if action == 4 && sidebar_enabled || ai_selected || search_selected {
             rgb(139, 190, 157)
         } else {
             rgb(185, 196, 215)
@@ -3863,6 +3883,8 @@ fn paint_saved_pages_menu(hdc: HDC) {
             } else {
                 "Нажми, чтобы выбрать".to_string()
             }
+        } else if action == 9 {
+            if search_selected { "Используется для поиска".to_string() } else { "Нажми, чтобы выбрать".to_string() }
         } else {
             url.clone()
         };
@@ -4050,6 +4072,9 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 }
                 8 => {
                     with_app(|app| app.select_ai_provider(&target));
+                }
+                9 => {
+                    with_app(|app| app.select_search_provider(&target));
                 }
                 _ => {
                     with_app(|app| app.navigate_to_url(target));
