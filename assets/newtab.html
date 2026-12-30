@@ -76,7 +76,6 @@ button { color: inherit; }
   height: calc(224px * var(--widget-scale-y, 1));
   min-height: calc(224px * var(--widget-scale-y, 1));
   padding: 26px 28px 24px;
-  min-height: 224px;
   background: linear-gradient(145deg, #343444, #272a35);
   position: relative; overflow: hidden;
 }
@@ -87,7 +86,7 @@ button { color: inherit; }
 .eyebrow { color: #bcbcc8; font-size: 12px; letter-spacing: .11em; font-weight: 650; }
 .clock { font-size: clamp(52px, 6.4vw, 72px); line-height: 1; font-weight: 560; letter-spacing: -.06em; margin: 26px 0 12px; font-variant-numeric: tabular-nums; position: relative; z-index: 1; }
 .date { color: #d0cfda; font-size: 14px; position: relative; z-index: 1; }
-.weather-card { width: calc(100% * var(--widget-scale-x, 1)); height: calc(224px * var(--widget-scale-y, 1)); min-height: calc(224px * var(--widget-scale-y, 1)); padding: 22px 25px 20px; overflow:auto; }
+.weather-card { width: calc(100% * var(--widget-scale-x, 1)); min-height: calc(224px * var(--widget-scale-y, 1)); padding: 22px 25px 20px; overflow:visible; }
 .weather-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .weather-place { color: #d5d5dd; font-size: 14px; font-weight: 600; }
 .weather-actions { display: flex; align-items: center; gap: 7px; }
@@ -511,9 +510,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       <p class="customize-status">Ссылки появятся на новой вкладке, когда включён виджет «Мои ссылки».</p>
     </section>
     <section class="customize-section">
-      <h3>Полный сброс</h3>
-      <button class="widget-layout-open" id="reset-all-settings" type="button">Сбросить все настройки браузера</button>
-      <p class="customize-status">Сбросятся настройки главной страницы, виджеты, фото, личные ссылки, поисковик и боковая панель. Закладки, история, пароли и скачанные файлы останутся.</p>
+      <h3>Внешний вид</h3>
+      <button class="widget-layout-open" id="reset-all-settings" type="button">Сбросить оформление</button>
+      <p class="customize-status">Вернутся стандартные размеры и видимость виджетов. Личный значок и фото будут удалены. Поисковик, ИИ, блокировка рекламы, погода, задачи и ссылки останутся без изменений.</p>
     </section>
     <section class="customize-section">
       <h3>Браузер</h3>
@@ -650,17 +649,13 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     sendSettings();
   });
   document.getElementById("reset-all-settings").addEventListener("click", () => {
-    if (!window.confirm("Сбросить все настройки RustV Browser? Закладки, историю, пароли и загрузки это не удалит.")) return;
+    if (!window.confirm("Сбросить только оформление новой вкладки? Фото и личный значок удалятся. Поисковик, ИИ, блокировка рекламы, город и единицы погоды, задачи и ссылки сохранятся.")) return;
     if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== "function") {
       customizeSaveStatus.textContent = "Не удалось связаться с RustV Browser.";
       return;
     }
-    customizeSaveStatus.textContent = "Сбрасываем настройки…";
-    try {
-      localStorage.removeItem("rustv-weather-place");
-      localStorage.removeItem("rustv-weather-unit");
-    } catch (_) {}
-    window.chrome.webview.postMessage({ type: "rustv-reset-all-settings" });
+    customizeSaveStatus.textContent = "Сбрасываем оформление…";
+    window.chrome.webview.postMessage({ type: "rustv-reset-appearance" });
   });
   aiProviderSelect.addEventListener("change", () => {
     pageSettings.ai = aiProviderSelect.value;
