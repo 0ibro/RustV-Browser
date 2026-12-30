@@ -429,29 +429,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn build_new_tab_document(&self, open_customize: bool) -> String {
-        let bookmarks_path = settings_path().with_file_name("bookmarks.txt");
-        let bookmarks: Vec<(String, String)> = fs::read_to_string(bookmarks_path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| {
-                let (title, url) = line.split_once('\t')?;
-                let url = url.trim();
-                if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return None;
-                }
-                Some((title.trim().to_string(), url.to_string()))
-            })
-            .rev()
-            .take(16)
-            .collect();
-        let bookmarks_json = serde_json::to_string(&bookmarks)
-            .unwrap_or_else(|_| "[]".to_string())
-            .replace("</", "<\\/");
         let ai_json = serde_json::to_string(&load_ai_provider())
             .unwrap_or_else(|_| "\"chatgpt\"".to_string());
         NEW_TAB_HTML
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
-            .replace("__BOOKMARKS_JSON__", &bookmarks_json)
             .replace("__AI_PROVIDER_JSON__", &ai_json)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
     }
