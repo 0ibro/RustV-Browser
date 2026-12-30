@@ -1502,6 +1502,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn toggle_sidebar(&mut self) {
+        if let Some(panel) = self.ai_panel.as_ref() {
+            if unsafe { IsWindowVisible(panel.hwnd).as_bool() } {
+                unsafe { let _ = ShowWindow(panel.hwnd, SW_HIDE); }
+            }
+        }
         let target_now = SIDEBAR_TARGET.with(|target| target.get());
         let opening = target_now < 0;
         if opening {
@@ -2818,7 +2823,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         if let Some(items) = value.get("widgetOrder").and_then(|v| v.as_array()) {
             for item in items {
                 let Some(name) = item.as_str() else { continue; };
-                if ["clock", "weather", "photo", "todo", "timer"].contains(&name)
+                if ["clock", "weather", "photo", "todo", "timer", "links"].contains(&name)
                     && !order.iter().any(|saved| saved == name) {
                     order.push(name.to_string());
                 }
