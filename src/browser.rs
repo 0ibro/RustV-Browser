@@ -808,7 +808,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let delay = clean.get("scrollbarDelay").and_then(|item| item.as_u64()).unwrap_or(2).clamp(1, 5) as u32;
         for tab in &self.tabs {
             if let Some(webview) = tab.webview.as_ref() {
-                inject_browser_ui_script(webview, delay);
+                inject_browser_ui_script(webview, delay, adblock);
                 let script = format!(
                     "if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock});"
                 );
@@ -2809,9 +2809,10 @@ fn scrollbar_hide_delay() -> u32 {
         .and_then(|value| value.as_u64()).unwrap_or(2).clamp(1, 5) as u32
 }
 
-fn browser_ui_script(delay: u32) -> String {
+fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
     format!(r#"(function(){{
       window.__rustvScrollbarDelay={delay};
+      window.__rustvInitialAdblock={adblock_enabled};
       if(window.__rustvScrollReady)return;
       window.__rustvScrollReady=true;
 
@@ -2851,45 +2852,26 @@ fn browser_ui_script(delay: u32) -> String {
 
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
+      adStyle.disabled=!window.__rustvInitialAdblock;
       adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
-      var adObserver=null;
-      var adScanTimer=0;
-      var hideAdElements=function(){{
-        if(!document.documentElement)return;
-        var selectors='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot]';
-        document.querySelectorAll(selectors).forEach(function(node){{
-          if(node && node.style) node.style.setProperty('display','none','important');
-        }});
-      }};
-      window.__rustvSetAdblockEnabled=function(enabled){{
+      window.__rustvSetAdblockEnabled=function(enabled){
         var active=!!enabled;
         adStyle.disabled=!active;
-        if(active){{
-          if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
-          hideAdElements();
-          if(!adObserver && document.documentElement){{
-            adObserver=new MutationObserver(function(){{
-              clearTimeout(adScanTimer);
-              adScanTimer=setTimeout(hideAdElements,250);
-            }});
-            adObserver.observe(document.documentElement,{{childList:true,subtree:true}});
-          }}
-        }}else if(adObserver){{
-          adObserver.disconnect();
-          adObserver=null;
-        }}
-      }};
-      var attachAdStyle=function(){{
+        if(active && !adStyle.isConnected && (document.head||document.documentElement)){
+          (document.head||document.documentElement).appendChild(adStyle);
+        }
+      };
+      var attachAdStyle=function(){
         if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
-        window.__rustvSetAdblockEnabled(true);
-      }};
+        window.__rustvSetAdblockEnabled(window.__rustvInitialAdblock);
+      };
       if(document.head||document.documentElement) attachAdStyle();
       else document.addEventListener('DOMContentLoaded',attachAdStyle,{{once:true}});
     }})();"#)
 }
 
 fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled: bool) {
-    let script = HSTRING::from(browser_ui_script(delay));
+    let script = HSTRING::from(browser_ui_script(delay, adblock_enabled));
     let completed = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
         Box::new(|_error, _script_id| Ok(()))
     );
