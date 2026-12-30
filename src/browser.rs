@@ -3335,7 +3335,7 @@ fn initialize_adblock_engine_async() {
 
 fn is_known_ad_request(uri: &str) -> bool {
     let Ok(parsed) = Url::parse(uri) else { return false; };
-    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else { return false; };
+    let Some(host) = parsed.host_str() else { return false; };
     const AD_HOSTS: &[&str] = &[
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "adservice.google.com", "adnxs.com", "criteo.com", "criteo.net",
@@ -3345,14 +3345,20 @@ fn is_known_ad_request(uri: &str) -> bool {
         "casalemedia.com", "scorecardresearch.com",
     ];
     AD_HOSTS.iter().any(|domain| {
-        host == *domain || host.strip_suffix(domain)
-            .map(|prefix| prefix.ends_with('.'))
-            .unwrap_or(false)
+        if host.eq_ignore_ascii_case(domain) {
+            return true;
+        }
+        let suffix_start = host.len().saturating_sub(domain.len());
+        suffix_start > 0
+            && host.as_bytes().get(suffix_start - 1) == Some(&b'.')
+            && host[suffix_start..].eq_ignore_ascii_case(domain)
     })
 }
 
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
-    initialize_adblock_engine_async();
+    if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
+        initialize_adblock_engine_async();
+    }
 
     unsafe {
         // Prefer the extended source-kind filter, but always install the base filter
