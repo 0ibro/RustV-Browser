@@ -115,6 +115,7 @@ thread_local! {
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
+    static LAST_HISTORY_RECORD: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
 struct DownloadImagePreview {
@@ -739,7 +740,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         if !source.is_empty() {
             self.tabs[index].url = source.clone();
             self.tabs[index].is_newtab = false;
-            self.record_history(&source, &self.tabs[index].title);
         }
         let pending_login = PENDING_LOGIN.with(|pending| {
             let mut pending = pending.borrow_mut();
@@ -1121,30 +1121,32 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         if url.is_empty() || url == "about:blank" || url.starts_with("rustv://") {
             return;
         }
-        let path = settings_path().with_file_name("history.txt");
-        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
         let safe_title = title.replace('\r', " ").replace('\n', " ").replace('\t', " ");
         let safe_url = url.replace('\r', "").replace('\n', "").replace('\t', "");
         let timestamp = local_timestamp();
+        let minute = timestamp.chars().take(16).collect::<String>();
+        let duplicate = LAST_HISTORY_RECORD.with(|last| {
+            last.borrow().as_ref()
+                .map(|(previous_url, previous_minute)| previous_url == &safe_url && previous_minute == &minute)
+                .unwrap_or(false)
+        });
+        if duplicate { return; }
+
         let line = format!("{}\t{}\t{}\n", safe_title, safe_url, timestamp);
-        let mut previous = fs::read_to_string(&path).unwrap_or_default();
-        let replace_last = previous.lines().last().map(|last| {
-            let mut fields = last.splitn(3, '\t');
-            let _old_title = fields.next();
-            let old_url = fields.next().unwrap_or("");
-            let old_timestamp = fields.next().unwrap_or("");
-            old_url == safe_url && old_timestamp.chars().take(16).eq(timestamp.chars().take(16))
-        }).unwrap_or(false);
-        if replace_last {
-            let last_start = previous.rfind('\n').map(|index| index + 1).unwrap_or(0);
-            previous.truncate(last_start);
-            let _ = fs::write(&path, previous + &line);
-        } else {
-            let _ = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+        let path = settings_path().with_file_name("history.txt");
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() { return; }
+        }
+        let written = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()))
+            .is_ok();
+        if written {
+            LAST_HISTORY_RECORD.with(|last| {
+                *last.borrow_mut() = Some((safe_url, minute));
+            });
         }
     }
 
