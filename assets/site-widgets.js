@@ -3,6 +3,7 @@
 
   const cfg = window.__RUSTV_SITE_WIDGET_SETTINGS__ || {};
   const enabled = cfg.widgets || {};
+  const widgetSizes = cfg.widgetSizes && typeof cfg.widgetSizes === "object" ? cfg.widgetSizes : {};
   const widgetIds = ["clock", "weather", "photo", "todo", "timer", "links"];
   const activeWidgets = widgetIds.filter(id => !!enabled[id]);
   const hostId = "rustv-site-widgets-host";
@@ -23,7 +24,7 @@
       *{box-sizing:border-box}
       #handle{position:fixed;right:0;top:48%;width:6px;height:28px;padding:0;border:0;border-left:2px solid rgba(183,196,218,.62);border-radius:0;background:transparent;color:transparent;display:block;font-size:0;line-height:0;cursor:pointer;pointer-events:auto;box-shadow:none;opacity:.55;transition:width .16s,border-color .16s,opacity .16s}
       #handle:hover,#handle:focus-visible{width:8px;border-left-color:rgba(205,218,239,.96);opacity:1;outline:none}
-      #panel{position:fixed;top:0;right:0;width:310px;max-width:min(88vw,340px);height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent}
+      #panel{position:fixed;top:0;right:0;width:var(--rustv-panel-width,310px);max-width:88vw;height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent}
       #panel::-webkit-scrollbar{width:3px}
       #panel::-webkit-scrollbar-track{background:transparent}
       #panel::-webkit-scrollbar-thumb{background:rgba(155,169,193,.38);border-radius:4px}
@@ -31,7 +32,7 @@
       #head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 12px;margin-bottom:10px;border-bottom:1px solid #343946;font-size:15px;font-weight:700}
       .close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer;font-size:17px}
       #cards{display:flex;flex-direction:column;gap:10px}
-      .card{padding:11px;margin:0;border:1px solid #3a414f;border-radius:13px;background:#272c36;min-width:0}
+      .card{padding:11px;margin:0;border:1px solid #3a414f;border-radius:13px;background:#272c36;min-width:0;max-width:100%;overflow:auto}
       .saved-links{display:flex;flex-wrap:wrap;gap:6px}
       .saved-link{max-width:100%;padding:7px 9px;border:1px solid #434b5a;border-radius:8px;color:#dce5f4;background:#303744;text-decoration:none;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .saved-link:hover{background:#3a4556;border-color:#6b85ad}
@@ -45,7 +46,7 @@
       .muted{font-size:11px;color:#9ba4b4;margin-top:4px}
       .weather{display:flex;align-items:center;gap:12px}
       .temp{font-size:28px;font-weight:650}
-      .photo{width:100%;max-height:190px;object-fit:cover;border-radius:9px;display:block}
+      .photo{width:100%;height:100%;max-height:100%;object-fit:cover;border-radius:9px;display:block}
       .tasks{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto}
       .task{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:8px;background:#303641}
       .task span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -67,8 +68,15 @@
     handle.title = "Открыть виджеты RustV";
     handle.setAttribute("aria-label", "Открыть виджеты");
 
+    const requestedWidths = activeWidgets.map(id => {
+      const size = widgetSizes[id] || {};
+      const scale = Math.max(0.5, Math.min(5, Number(size.width) || 1));
+      return Math.round(280 * scale) + 24;
+    });
+    const panelWidth = Math.min(Math.round(window.innerWidth * 0.88), Math.max(310, ...requestedWidths));
     const panel = document.createElement("aside");
     panel.id = "panel";
+    panel.style.setProperty("--rustv-panel-width", panelWidth + "px");
     panel.classList.add("closed");
 
     const head = document.createElement("div");
@@ -110,6 +118,13 @@
       const card = document.createElement("section");
       card.className = "card";
       card.dataset.widgetId = id;
+      const size = widgetSizes[id] || {};
+      const widthScale = Math.max(0.5, Math.min(5, Number(size.width) || 1));
+      const heightScale = Math.max(0.5, Math.min(5, Number(size.height) || 1));
+      const baseHeight = ({ clock: 110, weather: 125, photo: 190, todo: 210, timer: 145, links: 160 })[id] || 150;
+      const maxCardWidth = Math.max(120, panelWidth - 26);
+      card.style.width = Math.min(maxCardWidth, Math.round(280 * widthScale)) + "px";
+      card.style.height = Math.max(64, Math.round(baseHeight * heightScale)) + "px";
 
       const cardHead = document.createElement("header");
       cardHead.className = "card-head";
