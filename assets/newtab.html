@@ -118,7 +118,6 @@ details.forecast-card > summary::-webkit-details-marker { display: none; }
 details.forecast-card > summary::after { content: "⌄"; color: #aeb6c4; font-size: 18px; line-height: 1; margin-left: 8px; transition: transform .28s ease; }
 details.forecast-card[open] > summary::after { transform: rotate(180deg); }
 .forecast-heading-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; min-width: 0; }
-.forecast-toggle-label { color: #8fabc9 !important; font-size: 11px; margin-left: auto; white-space: nowrap; }
 .forecast-content { display: grid; grid-template-rows: 0fr; opacity: 0; padding-top: 0; transition: grid-template-rows .32s ease, opacity .24s ease, padding-top .32s ease; }
 details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opacity: 1; padding-top: 15px; }
 .forecast-inner { min-height: 0; overflow: hidden; }
@@ -496,6 +495,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 
   aiProviderSelect.value = INITIAL_AI_PROVIDER || "chatgpt";
   document.getElementById("customize-close").addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); closeCustomizePanel(); });
+  document.getElementById("customize-cancel").addEventListener("click", event => { event.preventDefault(); closeCustomizePanel(); });
   document.getElementById("customize-cancel").addEventListener("click", closeCustomizePanel);
   customizeOverlay.addEventListener("click", event => {
     if (event.target === customizeOverlay) closeCustomizePanel();
@@ -530,6 +530,10 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   window.__rustvSettingsSaved = () => { customizeSaveStatus.textContent = "Сохранено"; };
   document.getElementById("customize-save").addEventListener("click", () => {
     sendSettings();
+  });
+  aiProviderSelect.addEventListener("change", () => {
+    pageSettings.ai = aiProviderSelect.value;
+    sendSettings(false);
   });
 
 
@@ -646,14 +650,14 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     resizeImageFile(event.target.files && event.target.files[0], 256, 256, data => {
       pageSettings.iconImage = data;
       applyWidgetSettings();
-      customizeSaveStatus.textContent = "Иконка готова. Нажми «Сохранить».";
+      sendSettings(false);
     });
   });
   document.getElementById("widget-photo-file").addEventListener("change", event => {
     resizeImageFile(event.target.files && event.target.files[0], 1280, 800, data => {
       pageSettings.photoImage = data;
       applyWidgetSettings();
-      customizeSaveStatus.textContent = "Фото готово. Нажми «Сохранить».";
+      sendSettings(false);
     });
   });
   document.getElementById("widget-clock").checked = !!pageSettings.widgets.clock;
@@ -668,12 +672,12 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     document.getElementById("widget-" + name).addEventListener("change", () => {
       collectWidgetSettings();
       applyWidgetSettings();
-      customizeSaveStatus.textContent = "Изменения применены. Нажми «Сохранить», чтобы запомнить их.";
+      sendSettings(false);
     });
   });
   document.getElementById("widget-sites").addEventListener("change", () => {
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
-    customizeSaveStatus.textContent = "Нажми «Сохранить», чтобы применить панель на сайтах.";
+    sendSettings(false);
   });
   document.getElementById("scrollbar-delay").addEventListener("change", () => {
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
