@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::io::Cursor;
 use std::path::PathBuf;
+use base64::Engine as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
@@ -88,6 +90,7 @@ thread_local! {
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
     static APP_MENU_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
     static WINDOW_CONTROL_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static CUSTOM_WINDOW_ICON: Cell<isize> = const { Cell::new(0) };
     static APP_MENU_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGES_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
@@ -365,6 +368,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     ) -> Self {
         let provider = load_search_provider();
         ADBLOCK_ENABLED.store(load_adblock_setting(), Ordering::Relaxed);
+        apply_custom_window_icon(hwnd, &load_newtab_settings());
         let address = unsafe {
             create_control(
                 instance,
@@ -817,7 +821,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         };
         let mut settings = load_newtab_settings();
         let mut order = Vec::new();
-        for item in items.iter().take(5) {
+        for item in items.iter().take(6) {
             let Some(name) = item.as_str() else { continue; };
             if ["clock", "weather", "photo", "todo", "timer", "links"].contains(&name)
                 && !order.iter().any(|saved| saved == name) {
@@ -879,6 +883,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let adblock = clean.get("adblockEnabled").and_then(|item| item.as_bool()).unwrap_or(true);
         ADBLOCK_ENABLED.store(adblock, Ordering::Relaxed);
+        apply_custom_window_icon(self.hwnd, &clean);
         let delay = clean.get("scrollbarDelay").and_then(|item| item.as_u64()).unwrap_or(2).clamp(1, 5) as u32;
         for tab in &self.tabs {
             if let Some(webview) = tab.webview.as_ref() {
@@ -2039,7 +2044,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser saved pages"),
-                WS_POPUP,
+                // Static controls ignore mouse input unless SS_NOTIFY is set.
+                WINDOW_STYLE(WS_POPUP.0 | 0x0100),
                 left,
                 top,
                 width,
@@ -2157,7 +2163,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser menu"),
-                WS_POPUP,
+                // Static controls ignore mouse input unless SS_NOTIFY is set.
+                WINDOW_STYLE(WS_POPUP.0 | 0x0100),
                 left,
                 top,
                 APP_MENU_WIDTH,
@@ -2811,8 +2818,9 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 4,
+        "settingsVersion": 5,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
+        "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [],
         "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true,
         "widgetWidth": 280, "widgetHeight": 210
@@ -2870,6 +2878,18 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let delay = value.get("scrollbarDelay").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 5);
     let widget_width = value.get("widgetWidth").and_then(|v| v.as_u64()).unwrap_or(280).clamp(180, 420);
     let widget_height = value.get("widgetHeight").and_then(|v| v.as_u64()).unwrap_or(210).clamp(140, 360);
+    let mut widget_sizes = serde_json::Map::new();
+    for name in ["clock", "weather", "photo", "todo", "timer", "links"] {
+        let source = value.get("widgetSizes").and_then(|sizes| sizes.get(name));
+        let dimension = |key: &str| {
+            source.and_then(|item| item.get(key)).and_then(|item| item.as_f64())
+                .filter(|number| number.is_finite()).unwrap_or(1.0).clamp(0.5, 5.0)
+        };
+        widget_sizes.insert(name.to_string(), serde_json::json!({
+            "width": dimension("width"),
+            "height": dimension("height")
+        }));
+    }
     let widget_order: Vec<String> = {
         let mut order = Vec::new();
         if let Some(items) = value.get("widgetOrder").and_then(|v| v.as_array()) {
@@ -2884,8 +2904,9 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 4,
+        "settingsVersion": 5,
         "widgets": widgets,
+        "widgetSizes": serde_json::Value::Object(widget_sizes),
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
         "tasks": tasks,
@@ -3104,6 +3125,62 @@ fn site_widgets_script(settings: &serde_json::Value) -> String {
         .unwrap_or_else(|_| "{}".to_string())
         .replace("</", "<\\/");
     format!("window.__RUSTV_SITE_WIDGET_SETTINGS__={config};\n{}", SITE_WIDGETS_SCRIPT)
+}
+
+fn apply_custom_window_icon(hwnd: HWND, settings: &serde_json::Value) {
+    let encoded = settings.get("iconImage").and_then(|value| value.as_str())
+        .and_then(|value| value.strip_prefix("data:image/jpeg;base64,"));
+
+    let Some(encoded) = encoded else {
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0)));
+        }
+        let previous = CUSTOM_WINDOW_ICON.with(|slot| slot.replace(0));
+        if previous != 0 {
+            unsafe { let _ = DestroyIcon(HICON(previous as *mut core::ffi::c_void)); }
+        }
+        return;
+    };
+
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else { return; };
+    let Ok(source) = image::load_from_memory(&bytes) else { return; };
+    let resized = source.resize_exact(256, 256, image::imageops::FilterType::Lanczos3);
+    let mut png = Cursor::new(Vec::new());
+    if resized.write_to(&mut png, image::ImageFormat::Png).is_err() { return; }
+    let png_bytes = png.into_inner();
+    if png_bytes.is_empty() || png_bytes.len() > 2_000_000 { return; }
+
+    // A 256×256 PNG image is valid as the image payload of an ICO directory entry.
+    let mut ico = Vec::with_capacity(22 + png_bytes.len());
+    ico.extend_from_slice(&0u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&[0, 0, 0, 0]); // 256×256 is encoded as zero, zero.
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&32u16.to_le_bytes());
+    ico.extend_from_slice(&(png_bytes.len() as u32).to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend_from_slice(&png_bytes);
+
+    let path = settings_path().with_file_name("custom-window-icon.ico");
+    if let Some(parent) = path.parent() {
+        if fs::create_dir_all(parent).is_err() { return; }
+    }
+    if fs::write(&path, ico).is_err() { return; }
+    let path_string = HSTRING::from(path.to_string_lossy().as_ref());
+    let Ok(raw_icon) = (unsafe { LoadImageW(None, &path_string, IMAGE_ICON, 48, 48, LR_LOADFROMFILE) }) else {
+        return;
+    };
+    let icon = HICON(raw_icon.0);
+    unsafe {
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize)));
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
+    }
+    let previous = CUSTOM_WINDOW_ICON.with(|slot| slot.replace(icon.0 as isize));
+    if previous != 0 {
+        unsafe { let _ = DestroyIcon(HICON(previous as *mut core::ffi::c_void)); }
+    }
 }
 
 fn settings_path() -> PathBuf {
@@ -3865,14 +3942,14 @@ fn paint_saved_pages_menu(hdc: HDC) {
     draw_text(
         hdc,
         &title,
-        RECT { left: 20, top: 10, right: panel_width - 62, bottom: 39 },
+        RECT { left: 20, top: 10, right: panel_width - 56, bottom: 39 },
         rgb(244, 245, 249),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
     );
     let close_hovered = SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.get());
     draw_round_rect(
         hdc,
-        RECT { left: panel_width - 60, top: 4, right: panel_width - 5, bottom: 47 },
+        RECT { left: panel_width - 48, top: 7, right: panel_width - 8, bottom: 41 },
         9,
         if close_hovered { rgb(93, 54, 62) } else { rgb(49, 52, 62) },
         if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
@@ -3880,10 +3957,10 @@ fn paint_saved_pages_menu(hdc: HDC) {
     draw_fluent_glyph(
         hdc,
         panel_width - 28,
-        25,
+        24,
         0xE711,
         if close_hovered { rgb(255, 231, 234) } else { rgb(218, 222, 232) },
-        17,
+        14,
     );
     fill_rect(hdc, RECT { left: 18, top: 43, right: panel_width - 18, bottom: 44 }, rgb(63, 66, 77));
 
@@ -4059,7 +4136,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let height = SAVED_PAGE_HEIGHT.with(|value| value.get());
-            let close_hover = x >= width - 72 && y >= 0 && y <= 50;
+            let close_hover = x >= width - 48 && x <= width - 8 && (7..=41).contains(&y);
             let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
@@ -4157,7 +4234,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if y >= 0 && y <= 50 && x >= width - 72 {
+            if (7..=41).contains(&y) && x >= width - 48 && x <= width - 8 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
@@ -4567,7 +4644,13 @@ unsafe extern "system" fn window_proc(
                 old != control_hover
             });
             if control_changed {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+                let dirty = RECT {
+                    left: width_now - WINDOW_BUTTON_WIDTH * 3,
+                    top: 0,
+                    right: width_now,
+                    bottom: TITLEBAR_HEIGHT,
+                };
+                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
             }
             with_app(|app| {
                 let width = app.client_width();
@@ -4602,7 +4685,12 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_KILLFOCUS => {
-            WINDOW_CONTROL_HOVER.with(|hover| hover.set(-1));
+            let previous_window_hover = WINDOW_CONTROL_HOVER.with(|hover| hover.replace(-1));
+            if previous_window_hover >= 0 {
+                let width = app_client_width(hwnd);
+                let dirty = RECT { left: width - WINDOW_BUTTON_WIDTH * 3, top: 0, right: width, bottom: TITLEBAR_HEIGHT };
+                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+            }
             let previous_hover = TOOLBAR_HOVER.with(|hover| hover.replace(-1));
             let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
             with_app(|app| {
@@ -4701,6 +4789,8 @@ unsafe extern "system" fn window_proc(
         }
         WM_DESTROY => {
             with_app(|app| app.shutdown());
+            let icon = CUSTOM_WINDOW_ICON.with(|slot| slot.replace(0));
+            if icon != 0 { let _ = DestroyIcon(HICON(icon as *mut core::ffi::c_void)); }
             PostQuitMessage(0);
             LRESULT(0)
         }
