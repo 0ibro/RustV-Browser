@@ -11,7 +11,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MessageBoxW, TranslateMessage, DispatchMessageW, MB_ICONERROR, MB_OK, SW_SHOW,
+    GetMessageW, MessageBoxW, TranslateMessage, DispatchMessageW, MB_ICONERROR, MB_OK, SW_SHOWNORMAL,
     ShowWindow,
 };
 
@@ -42,7 +42,7 @@ fn run() -> Result<(), String> {
     browser::start();
 
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         let _ = UpdateWindow(hwnd);
     }
 
