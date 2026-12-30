@@ -894,13 +894,24 @@ impl Browser {
 
         let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
         if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < sidebar_width {
-            match y {
-                126..174 => self.open_bookmarks(),
-                180..228 => self.open_history(),
-                278..326 => self.open_selected_ai(),
-                332..380 => self.open_password_manager(),
-                386..434 => self.open_personalization(),
-                _ => {}
+            let panel_height = self.client_height();
+            if y >= panel_height - 58 && y <= panel_height - 8 {
+                self.open_sidebar_settings();
+                return;
+            }
+            let preferences = load_sidebar_preferences();
+            for (item, top) in sidebar_item_rows(&preferences) {
+                if (top..top + 48).contains(&y) {
+                    match item {
+                        0 => self.open_bookmarks(),
+                        1 => self.open_history(),
+                        2 => self.open_selected_ai(),
+                        3 => self.open_password_manager(),
+                        4 => self.open_personalization(),
+                        _ => {}
+                    }
+                    return;
+                }
             }
             // The sidebar owns its whole hit area. Empty space must not pass
             // clicks through to the WebView or to another item behind a popup.
@@ -972,6 +983,32 @@ impl Browser {
                 }
             }
         }
+    }
+
+    fn open_sidebar_settings(&self) {
+        let labels = [
+            "Закладки",
+            "История",
+            "ИИ-помощник",
+            "Менеджер паролей",
+            "Персонализация",
+        ];
+        let items = labels.iter().enumerate()
+            .map(|(index, label)| ((*label).to_string(), index.to_string()))
+            .collect();
+        self.show_saved_pages_popup("Настройки боковой панели", items, 4);
+    }
+
+    fn toggle_sidebar_preference(&mut self, index: usize) {
+        if index >= 5 { return; }
+        let mut preferences = load_sidebar_preferences();
+        preferences[index] = !preferences[index];
+        if let Err(error) = save_sidebar_preferences(&preferences) {
+            self.show_error(&format!("Не удалось сохранить настройки боковой панели:\n{error}"));
+            return;
+        }
+        self.invalidate();
+        self.open_sidebar_settings();
     }
 
     fn open_personalization(&mut self) {
@@ -1384,10 +1421,19 @@ impl Browser {
         }
         let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let left = (point.x - APP_MENU_WIDTH + 24)
-            .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8));
-        let top = (point.y + 10)
-            .clamp(8, (screen_height - height - 8).max(8));
+        let (left, top) = if action == 4 {
+            (
+                (point.x + 12).clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8)),
+                (point.y - height - 10).clamp(8, (screen_height - height - 8).max(8)),
+            )
+        } else {
+            (
+                (point.x - APP_MENU_WIDTH + 24)
+                    .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8)),
+                (point.y + 10)
+                    .clamp(8, (screen_height - height - 8).max(8)),
+            )
+        };
 
         let popup = unsafe {
             CreateWindowExW(
@@ -1580,6 +1626,14 @@ impl Browser {
             let _ = GetClientRect(self.hwnd, &mut client);
         }
         client.right - client.left
+    }
+
+    fn client_height(&self) -> i32 {
+        let mut client = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut client);
+        }
+        client.bottom - client.top
     }
 
     fn layout(&self) {
@@ -2013,6 +2067,59 @@ fn settings_path() -> PathBuf {
     root.join("RustV").join("Browser").join("search-provider.txt")
 }
 
+fn load_sidebar_preferences() -> [bool; 5] {
+    let path = settings_path().with_file_name("sidebar-items.json");
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<[bool; 5]>(&content).ok())
+        .unwrap_or([true, true, true, true, true])
+}
+
+fn save_sidebar_preferences(preferences: &[bool; 5]) -> Result<(), String> {
+    let path = settings_path().with_file_name("sidebar-items.json");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Не удалось создать папку настроек: {error}"))?;
+    }
+    let json = serde_json::to_vec_pretty(preferences)
+        .map_err(|error| format!("Не удалось подготовить настройки: {error}"))?;
+    fs::write(path, json)
+        .map_err(|error| format!("Не удалось сохранить настройки: {error}"))
+}
+
+fn sidebar_item_rows(preferences: &[bool; 5]) -> Vec<(usize, i32)> {
+    sidebar_layout(preferences).0
+}
+
+fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, Option<i32>) {
+    let mut rows = Vec::new();
+    let mut top = 126;
+    for index in 0..2 {
+        if preferences[index] {
+            rows.push((index, top));
+            top += 54;
+        }
+    }
+
+    if !preferences[2..].iter().any(|enabled| *enabled) {
+        return (rows, None, None);
+    }
+
+    let (divider, header, first_tool) = if rows.is_empty() {
+        (None, 126, 154)
+    } else {
+        (Some(top + 8), top + 16, top + 44)
+    };
+    top = first_tool;
+    for index in 2..5 {
+        if preferences[index] {
+            rows.push((index, top));
+            top += 54;
+        }
+    }
+    (rows, divider, Some(header))
+}
+
 fn normalize_custom_link_url(input: &str) -> Option<String> {
     let input = input.trim();
     if input.is_empty() || input.len() > 2048 { return None; }
@@ -2225,47 +2332,17 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
 
+    let preferences = load_sidebar_preferences();
     let rows = [
-        (0xE734, "Закладки", 126),
-        (0xE81C, "История", 180),
+        (0usize, 0xE734u16, "Закладки"),
+        (1usize, 0xE81Cu16, "История"),
+        (2usize, 0xE945u16, "ИИ-помощник"),
+        (3usize, 0xE8D7u16, "Менеджер паролей"),
+        (4usize, 0xE713u16, "Персонализация"),
     ];
-    for (glyph, label, top) in rows {
-        draw_round_rect(
-            hdc,
-            RECT { left: 10, top: top + 1, right: panel_width - 10, bottom: top + 47 },
-            11,
-            rgb(38, 40, 48),
-            rgb(48, 50, 60),
-        );
-        draw_fluent_glyph(hdc, 34, top + 24, glyph, rgb(190, 198, 213), 18);
-        draw_text(
-            hdc,
-            label,
-            RECT { left: 62, top: top + 5, right: panel_width - 18, bottom: top + 43 },
-            rgb(232, 233, 239),
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-        );
-    }
-
-    fill_rect(
-        hdc,
-        RECT { left: 18, top: 242, right: panel_width - 18, bottom: 243 },
-        rgb(59, 61, 71),
-    );
-    draw_text(
-        hdc,
-        "ИНСТРУМЕНТЫ",
-        RECT { left: 20, top: 250, right: panel_width - 18, bottom: 272 },
-        rgb(145, 151, 165),
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-    );
-
-    let tools = [
-        (0xE945, "ИИ-помощник", 278),
-        (0xE8D7, "Менеджер паролей", 332),
-        (0xE713, "Персонализация", 386),
-    ];
-    for (glyph, label, top) in tools {
+    let (positions, divider_y, tools_header_y) = sidebar_layout(&preferences);
+    for (index, top) in positions {
+        let (_, glyph, label) = rows[index];
         draw_round_rect(
             hdc,
             RECT { left: 10, top: top + 1, right: panel_width - 10, bottom: top + 47 },
@@ -2282,6 +2359,45 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
     }
+
+    if let Some(y) = divider_y {
+        fill_rect(
+            hdc,
+            RECT { left: 18, top: y, right: panel_width - 18, bottom: y + 1 },
+            rgb(59, 61, 71),
+        );
+    }
+    if let Some(y) = tools_header_y {
+        draw_text(
+            hdc,
+            "ИНСТРУМЕНТЫ",
+            RECT { left: 20, top: y, right: panel_width - 18, bottom: y + 22 },
+            rgb(145, 151, 165),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    let settings_top = (height - 58).max(WEB_TOP + 8);
+    fill_rect(
+        hdc,
+        RECT { left: 0, top: settings_top - 8, right: panel_width, bottom: settings_top - 7 },
+        rgb(59, 61, 71),
+    );
+    draw_round_rect(
+        hdc,
+        RECT { left: 10, top: settings_top, right: panel_width - 10, bottom: settings_top + 46 },
+        11,
+        rgb(38, 40, 48),
+        rgb(48, 50, 60),
+    );
+    draw_fluent_glyph(hdc, 34, settings_top + 23, 0xE713, rgb(190, 198, 213), 18);
+    draw_text(
+        hdc,
+        "Настройки панели",
+        RECT { left: 62, top: settings_top + 4, right: panel_width - 18, bottom: settings_top + 42 },
+        rgb(232, 233, 239),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
 }
 
 fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
@@ -2500,6 +2616,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
 
     let action = SAVED_PAGE_ACTION.with(|value| value.get());
     let items = SAVED_PAGE_ITEMS.with(|value| value.borrow().clone());
+    let sidebar_preferences = if action == 4 { Some(load_sidebar_preferences()) } else { None };
     for (index, (title, url)) in items.iter().take(9).enumerate() {
         let top = 54 + index as i32 * 48;
         let bottom = top + 46;
@@ -2513,7 +2630,24 @@ fn paint_saved_pages_menu(hdc: HDC) {
                 rgb(55, 60, 72),
             );
         }
-        draw_fluent_glyph(hdc, 29, top + 23, 0xE8A5, rgb(185, 196, 215), 18);
+        let sidebar_enabled = if action == 4 {
+            url.parse::<usize>().ok()
+                .and_then(|item| sidebar_preferences.as_ref().and_then(|values| values.get(item)).copied())
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        let item_glyph = if action == 4 {
+            if sidebar_enabled { 0xE73E } else { 0xE711 }
+        } else {
+            0xE8A5
+        };
+        let item_color = if action == 4 && sidebar_enabled {
+            rgb(139, 190, 157)
+        } else {
+            rgb(185, 196, 215)
+        };
+        draw_fluent_glyph(hdc, 29, top + 23, item_glyph, item_color, 18);
         let label = if title.trim().is_empty() { url.as_str() } else { title.as_str() };
         draw_text(
             hdc,
@@ -2528,6 +2662,12 @@ fn paint_saved_pages_menu(hdc: HDC) {
                     entries.borrow().get(saved_index).map(|entry| entry.origin.clone())
                 }))
                 .unwrap_or_default()
+        } else if action == 4 {
+            if sidebar_enabled {
+                "Включено · нажми, чтобы скрыть".to_string()
+            } else {
+                "Выключено · нажми, чтобы показать".to_string()
+            }
         } else {
             url.clone()
         };
@@ -2622,13 +2762,20 @@ unsafe extern "system" fn saved_pages_popup_proc(
                         with_app(|app| app.open_login_origin(login));
                     }
                 }
+                4 => {
+                    if let Some(item) = target.and_then(|value| value.parse::<usize>().ok()) {
+                        with_app(|app| app.toggle_sidebar_preference(item));
+                    }
+                }
                 _ => {
                     if let Some(url) = target {
                         with_app(|app| app.navigate_to_url(url));
                     }
                 }
             }
-            let _ = SetForegroundWindow(parent);
+            if action != 4 {
+                let _ = SetForegroundWindow(parent);
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == 0x1B => {
