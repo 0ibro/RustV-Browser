@@ -1035,7 +1035,23 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
 
-        close_transient_popups(self.hwnd);
+        let app_menu = APP_MENU_WINDOW.with(|slot| slot.replace(0));
+        let saved_pages = SAVED_PAGES_WINDOW.with(|slot| slot.replace(0));
+        APP_MENU_HOVER.with(|hover| hover.set(-1));
+        SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+        APP_MENU_CLOSE_HOVER.with(|hover| hover.set(false));
+        SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
+        POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_SIDEBAR);
+            if app_menu != 0 { let _ = DestroyWindow(HWND(app_menu as *mut core::ffi::c_void)); }
+            if saved_pages != 0 { let _ = DestroyWindow(HWND(saved_pages as *mut core::ffi::c_void)); }
+            let _ = ShowWindow(self.sidebar, SW_HIDE);
+            if let Some(panel) = self.ai_panel.as_ref() { let _ = ShowWindow(panel.hwnd, SW_HIDE); }
+        }
+        SIDEBAR_VISIBLE.with(|visible| visible.set(false));
+        SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
+        SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
         self.update_webview_bounds();
         self.invalidate();
     }
