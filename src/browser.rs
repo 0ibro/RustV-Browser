@@ -1200,7 +1200,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn translate_page_to_russian(&self) {
-        const SCRIPT: &str = r#"(() => {
+        const SCRIPT: &str = r##"(() => {
           const showStatus = (message, done = false) => {
             let panel = document.getElementById("rustv-translate-status");
             if (!panel) {
@@ -1280,7 +1280,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
           })().catch(() => showStatus("Перевод не удался. Проверь интернет-соединение.", true));
           return "translation-started";
-        })()"#;
+        })()"##;
         if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.as_ref()) {
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
             if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(SCRIPT), &handler) } {
@@ -1290,7 +1290,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn restore_page_translation(&self) {
-        const SCRIPT: &str = r#"(() => {
+        const SCRIPT: &str = r##"(() => {
           if (!window.__rustvOriginalTexts) return "no-translation";
           for (const item of window.__rustvOriginalTexts) {
             if (item.node && item.node.isConnected) item.node.nodeValue = item.original;
@@ -1299,7 +1299,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
           const panel = document.getElementById("rustv-translate-status");
           if (panel) panel.remove();
           return "restored";
-        })()"#;
+        })()"##;
         if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.as_ref()) {
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
             if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(SCRIPT), &handler) } {
