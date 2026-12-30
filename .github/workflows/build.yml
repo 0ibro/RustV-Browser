@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: rustv-browser-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-x64:
     name: Windows x64 browser and bootstrap installer
