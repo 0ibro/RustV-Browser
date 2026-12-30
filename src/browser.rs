@@ -1172,7 +1172,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     self.translate_current_page();
                 } else if x >= width - 192 && x < width - 148 {
                     self.toggle_bookmark();
-                } else if x >= width - 97 && x < width - 53 {
+                } else if x >= width - 49 && x < width - 5 {
                     self.show_app_menu(x, y);
                 }
             }
@@ -1591,8 +1591,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             .collect();
 
         if items.is_empty() {
-            self.show_info("Загрузок пока нет. Скачанные файлы появятся здесь.");
-            return;
+            SAVED_PAGE_EMPTY_MESSAGE.with(|value| {
+                *value.borrow_mut() = "Загрузок пока нет. Скачанные файлы появятся здесь.".to_string();
+            });
+        } else {
+            SAVED_PAGE_EMPTY_MESSAGE.with(|value| value.borrow_mut().clear());
         }
         self.show_saved_pages_popup("Загрузки", items, 1);
     }
@@ -1925,7 +1928,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             unsafe { let _ = DestroyWindow(popup); }
             if same_menu { return; }
         }
-        if entries.is_empty() && action != 6 && action != 7 {
+        if entries.is_empty() && action != 1 && action != 6 && action != 7 {
             return;
         }
         if action != 2 && action != 3 {
@@ -1944,6 +1947,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let height = match action {
             6 | 7 => SAVED_PAGE_PANEL_HEIGHT,
             8 => (66 + count as i32 * SAVED_PAGE_ROW_HEIGHT + 14).clamp(250, 480),
+            _ if count == 0 => 132,
             _ => 66 + count.min(9) as i32 * SAVED_PAGE_ROW_HEIGHT + 12,
         };
         SAVED_PAGE_WIDTH.with(|value| value.set(width));
@@ -1985,7 +1989,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser saved pages"),
                 WS_POPUP,
@@ -2103,7 +2107,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser menu"),
                 WS_POPUP,
@@ -2428,7 +2432,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             "bookmark"
         };
         draw_toolbar_button(hdc, width - 170, 62, bookmark_kind, 6, true);
-        draw_toolbar_button(hdc, width - 75, 62, "menu", 7, true);
+        draw_toolbar_button(hdc, width - 27, 62, "menu", 7, true);
 
     }
 
@@ -3623,22 +3627,6 @@ fn paint_app_menu(hdc: HDC) {
         rgb(238, 239, 245),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    let close_hovered = APP_MENU_CLOSE_HOVER.with(|hover| hover.get());
-    draw_round_rect(
-        hdc,
-        RECT { left: APP_MENU_WIDTH - 60, top: 3, right: APP_MENU_WIDTH - 5, bottom: 41 },
-        8,
-        if close_hovered { rgb(93, 54, 62) } else { rgb(50, 53, 63) },
-        if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
-    );
-    draw_fluent_glyph(
-        hdc,
-        APP_MENU_WIDTH - 28,
-        21,
-        0xE711,
-        if close_hovered { rgb(255, 231, 234) } else { rgb(218, 222, 232) },
-        16,
-    );
     fill_rect(hdc, RECT { left: 18, top: 38, right: APP_MENU_WIDTH - 18, bottom: 39 }, rgb(63, 65, 75));
 
     let rows = [
@@ -3709,14 +3697,7 @@ unsafe extern "system" fn app_menu_popup_proc(
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
-            let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let close_hover = x >= APP_MENU_WIDTH - 64 && y >= 0 && y <= 46;
-            let close_changed = APP_MENU_CLOSE_HOVER.with(|hover| {
-                let changed = hover.get() != close_hover;
-                hover.set(close_hover);
-                changed
-            });
             let command = app_menu_command_for_y(y) as i32;
             let changed = APP_MENU_HOVER.with(|hover| {
                 if hover.get() != command {
@@ -3726,7 +3707,7 @@ unsafe extern "system" fn app_menu_popup_proc(
                     false
                 }
             });
-            if changed || close_changed {
+            if changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
@@ -3739,8 +3720,7 @@ unsafe extern "system" fn app_menu_popup_proc(
             let _ = ReleaseCapture();
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let close_clicked = y >= 0 && y <= 48 && x >= APP_MENU_WIDTH - 64;
-            let command = if close_clicked { 0 } else { app_menu_command_for_y(y) };
+            let command = app_menu_command_for_y(y);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
@@ -3987,7 +3967,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
-            let close_hover = x >= width - 64 && y >= 1 && y <= 50;
+            let close_hover = x >= width - 88 && y >= 0 && y <= 56;
             let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
@@ -4044,7 +4024,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if y >= 1 && y <= 51 && x >= width - 64 {
+            if y >= 0 && y <= 58 && x >= width - 88 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
@@ -4300,6 +4280,36 @@ unsafe extern "system" fn address_subclass_proc(
     DefSubclassProc(hwnd, message, wparam, lparam)
 }
 
+fn close_transient_popups(owner: HWND) {
+    let app_menu = APP_MENU_WINDOW.with(|slot| slot.replace(0));
+    let saved_pages = SAVED_PAGES_WINDOW.with(|slot| slot.replace(0));
+    APP_MENU_HOVER.with(|hover| hover.set(-1));
+    SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+    APP_MENU_CLOSE_HOVER.with(|hover| hover.set(false));
+    SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
+    POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.set(false));
+
+    unsafe {
+        let _ = KillTimer(Some(owner), TIMER_SIDEBAR);
+        if app_menu != 0 {
+            let _ = DestroyWindow(HWND(app_menu as *mut core::ffi::c_void));
+        }
+        if saved_pages != 0 {
+            let _ = DestroyWindow(HWND(saved_pages as *mut core::ffi::c_void));
+        }
+    }
+
+    SIDEBAR_VISIBLE.with(|visible| visible.set(false));
+    SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
+    SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
+    with_app(|app| unsafe {
+        let _ = ShowWindow(app.sidebar, SW_HIDE);
+        if let Some(panel) = app.ai_panel.as_ref() {
+            let _ = ShowWindow(panel.hwnd, SW_HIDE);
+        }
+    });
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -4407,6 +4417,10 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_SIZE if wparam.0 == 1 => {
+            close_transient_popups(hwnd);
+            LRESULT(0)
+        }
         WM_SIZE => {
             with_app(|app| app.layout());
             LRESULT(0)
@@ -4438,7 +4452,7 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 282 && x < width - 238 { 4 }
                     else if x >= width - 236 && x < width - 192 { 5 }
                     else if x >= width - 192 && x < width - 148 { 6 }
-                    else if x >= width - 97 && x < width - 53 { 7 }
+                    else if x >= width - 49 && x < width - 5 { 7 }
                     else { -1 }
                 } else { -1 };
                 let previous_hover = TOOLBAR_HOVER.with(|hover| {
@@ -4484,18 +4498,37 @@ unsafe extern "system" fn window_proc(
                 y: ((lparam.0 >> 16) as u16 as i16) as i32,
             };
             let _ = ClientToScreen(hwnd, &mut point);
+            let local_x = (lparam.0 as u16 as i16) as i32;
+            let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width = app_client_width(hwnd);
+            let address_right = width - 300;
+            let saved_action = SAVED_PAGE_ACTION.with(|action| action.get());
             let popup_values = [
                 APP_MENU_WINDOW.with(|slot| slot.get()),
                 SAVED_PAGES_WINDOW.with(|slot| slot.get()),
             ];
-            for value in popup_values {
+            for (popup_index, value) in popup_values.into_iter().enumerate() {
                 if value == 0 { continue; }
                 let popup = HWND(value as *mut core::ffi::c_void);
                 let mut popup_rect = RECT::default();
                 let _ = GetWindowRect(popup, &mut popup_rect);
                 let inside = point.x >= popup_rect.left && point.x < popup_rect.right
                     && point.y >= popup_rect.top && point.y < popup_rect.bottom;
-                if !inside {
+                let same_trigger = if popup_index == 0 {
+                    (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
+                        && local_x >= width - 49 && local_x < width - 5
+                } else {
+                    match saved_action {
+                        1 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
+                            && local_x >= width - 282 && local_x < width - 238,
+                        5 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
+                            && local_x >= width - 236 && local_x < width - 192,
+                        9 => (TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&local_y)
+                            && local_x >= address_right - 94 && local_x <= address_right,
+                        _ => false,
+                    }
+                };
+                if !inside && !same_trigger {
                     APP_MENU_WINDOW.with(|slot| {
                         if slot.get() == value { slot.set(0); }
                     });
