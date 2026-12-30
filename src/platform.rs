@@ -40,9 +40,10 @@ fn user_data_directory() -> Result<PathBuf, String> {
     let path = root.join("RustV").join("Browser").join("UserData");
     std::fs::create_dir_all(&path)
         .map_err(|error| format!("Не удалось создать постоянный профиль RustV Browser:\n{}\n\n{error}", path.display()))?;
-    let canonical = std::fs::canonicalize(&path)
-        .map_err(|error| format!("Не удалось определить постоянную папку профиля RustV Browser:\n{}\n\n{error}", path.display()))?;
-    Ok(canonical)
+    if !path.is_absolute() {
+        return Err(format!("Папка профиля RustV Browser должна быть абсолютным путём: {}", path.display()));
+    }
+    Ok(path)
 }
 
 pub fn create_environment() -> Result<ICoreWebView2Environment, String> {
