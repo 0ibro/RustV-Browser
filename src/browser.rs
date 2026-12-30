@@ -3038,6 +3038,14 @@ fn initialize_adblock_engine() {
             include_str!("../assets/easyprivacy.txt").to_string(),
             ParseOptions::default(),
         );
+        // RU AdList's upstream advblock.txt is a manifest containing %include
+        // directives, which the filter parser intentionally treats as invalid
+        // lines. Bundle its component lists flattened in the original upstream
+        // order so Russian-site network and cosmetic rules are actually loaded.
+        filters.add_filter_list(
+            include_str!("../assets/ruadlist.txt").to_string(),
+            ParseOptions::default(),
+        );
         *slot.borrow_mut() = Some(Engine::new_with_filter_set(filters));
     });
 }
