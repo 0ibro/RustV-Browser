@@ -75,7 +75,9 @@ const TOOLBAR_HEIGHT: i32 = 44;
 const WEB_TOP: i32 = 84;
 const WINDOW_BUTTON_WIDTH: i32 = 46;
 const TIMER_SIDEBAR: usize = 0x5256;
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
+const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -479,6 +481,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
             .replace("__AI_PROVIDER_JSON__", &ai_json)
             .replace("__NEW_TAB_SETTINGS_JSON__", &settings_json)
+            .replace("__APP_VERSION__", APP_VERSION)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
     }
 
@@ -570,6 +573,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             app.save_newtab_settings(tab_id, &message);
                                         } else if app.tabs[index].url == "rustv://passwords" {
                                             app.handle_password_manager_message(tab_id, &message);
+                                        } else if app.tabs[index].url.starts_with("http://")
+                                            || app.tabs[index].url.starts_with("https://") {
+                                            app.save_site_widget_tasks(&message);
                                         }
                                     }
                                 });
@@ -635,7 +641,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
 
         if index == self.active {
-            let caption = format!("{} — RustV Browser", self.tabs[index].title);
+            let caption = format!("{} — RustV Browser v{}", self.tabs[index].title, APP_VERSION);
             unsafe {
                 let _ = SetWindowTextW(self.hwnd, &HSTRING::from(caption));
             }
@@ -674,6 +680,48 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             if let Some(login) = pending_login {
                 self.fill_saved_login(login);
             }
+        }
+        self.apply_site_widgets_to_tab(tab_id);
+    }
+
+    fn apply_site_widgets_to_tab(&self, tab_id: usize) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
+        let script = site_widgets_script(&load_newtab_settings());
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+    }
+
+    fn save_site_widget_tasks(&mut self, message: &str) {
+        let outer: serde_json::Value = match serde_json::from_str(message) {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        if outer.get("type").and_then(|value| value.as_str()) != Some("rustv-site-widget-tasks") {
+            return;
+        }
+        let Some(tasks) = outer.get("payload").and_then(|value| value.get("tasks")).and_then(|value| value.as_array()) else {
+            return;
+        };
+        if tasks.len() > 40 { return; }
+        let mut settings = load_newtab_settings();
+        settings["tasks"] = serde_json::Value::Array(tasks.iter().take(40).filter_map(|item| {
+            let text = item.get("text").and_then(|value| value.as_str())?.trim();
+            if text.is_empty() { return None; }
+            let text: String = text.chars().take(140).collect();
+            Some(serde_json::json!({
+                "text": text,
+                "done": item.get("done").and_then(|value| value.as_bool()).unwrap_or(false)
+            }))
+        }).collect());
+        let clean = sanitize_newtab_settings(&settings);
+        let path = settings_path().with_file_name("newtab-settings.json");
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() { return; }
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&clean) {
+            let _ = fs::write(path, bytes);
         }
     }
 
@@ -729,6 +777,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
             }
         }
+        let tab_ids: Vec<usize> = self.tabs.iter().map(|tab| tab.id).collect();
+        for id in tab_ids { self.apply_site_widgets_to_tab(id); }
 
         if let Some(webview) = self.tabs[index].webview.as_ref() {
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
@@ -793,7 +843,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         self.active = index;
         self.refresh_address();
-        let caption = format!("{} — RustV Browser", self.tabs[index].title);
+        let caption = format!("{} — RustV Browser v{}", self.tabs[index].title, APP_VERSION);
         unsafe {
             let _ = SetWindowTextW(self.hwnd, &HSTRING::from(caption));
         }
@@ -2048,7 +2098,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 self.change_search_provider(point.x, point.y);
             }
             MENU_APP_UNINSTALL => self.uninstall_browser(),
-            MENU_APP_ABOUT => self.show_info("RustV Browser 0.3\\nБраузерная оболочка на Rust с движком WebView2."),
+            MENU_APP_ABOUT => self.show_info(&format!("RustV Browser v{}\nБраузерная оболочка на Rust с движком WebView2.", APP_VERSION)),
             _ => {}
         }
     }
@@ -2313,14 +2363,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
-    fn invalidate(&self) {
-        // Toolbar/titlebar updates must never invalidate the live WebView2
-        // surface. Paint only the native chrome; the website owns its surface.
+    fn invalidate_chrome(&self) {
+        // Toolbar hover changes repaint only the native chrome, never the sidebar.
         let width = self.client_width();
         let chrome = RECT { left: 0, top: 0, right: width, bottom: WEB_TOP };
-        unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), Some(&chrome), false);
-        }
+        unsafe { let _ = InvalidateRect(Some(self.hwnd), Some(&chrome), false); }
+    }
+
+    fn invalidate(&self) {
+        self.invalidate_chrome();
         self.invalidate_sidebar();
     }
 
@@ -2368,6 +2419,12 @@ pub struct Browser {
     ai_panel: Option<AiPanel>,
 }
 
+
+fn app_client_width(hwnd: HWND) -> i32 {
+    let mut rect = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut rect); }
+    rect.right - rect.left
+}
 
 fn tab_width_for(width: i32, count: usize) -> i32 {
     let visible_count = count.max(1) as i32;
@@ -2591,9 +2648,9 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "widgets": { "clock": true, "weather": true, "photo": false, "todo": true, "timer": false },
+        "widgets": { "clock": false, "weather": false, "photo": false, "todo": false, "timer": false },
         "iconImage": "", "photoImage": "", "tasks": [],
-        "scrollbarDelay": 2, "adblockEnabled": true
+        "siteWidgetsEnabled": false, "scrollbarDelay": 2, "adblockEnabled": true
     })
 }
 
@@ -2610,10 +2667,10 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let defaults = default_newtab_settings();
     let widget_value = value.get("widgets").unwrap_or(&defaults["widgets"]);
     let widgets = serde_json::json!({
-        "clock": widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true),
-        "weather": widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(true),
+        "clock": widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(false),
+        "weather": widget_value.get("weather").and_then(|v| v.as_bool()).unwrap_or(false),
         "photo": widget_value.get("photo").and_then(|v| v.as_bool()).unwrap_or(false),
-        "todo": widget_value.get("todo").and_then(|v| v.as_bool()).unwrap_or(true),
+        "todo": widget_value.get("todo").and_then(|v| v.as_bool()).unwrap_or(false),
         "timer": widget_value.get("timer").and_then(|v| v.as_bool()).unwrap_or(false)
     });
     let image = |key: &str| -> String {
@@ -2639,6 +2696,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
         "tasks": tasks,
+        "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true)
     })
@@ -2743,6 +2801,13 @@ fn is_blocked_ad_resource(uri: &str) -> bool {
         "adsafeprotected.com", "quantserve.com", "zedo.com"
     ];
     AD_HOSTS.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+}
+
+fn site_widgets_script(settings: &serde_json::Value) -> String {
+    let config = serde_json::to_string(settings)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace("</", "<\\/");
+    format!("window.__RUSTV_SITE_WIDGET_SETTINGS__={config};\n{}", SITE_WIDGETS_SCRIPT)
 }
 
 fn settings_path() -> PathBuf {
@@ -3193,8 +3258,12 @@ unsafe extern "system" fn sidebar_window_proc(
             }
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => LRESULT(0),
+        WM_LBUTTONDOWN => {
+            let _ = SetCapture(hwnd);
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
             let x = (lparam.0 as u16 as i16) as i32;
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
             with_app(|app| app.on_mouse_up(x, local_y + WEB_TOP));
@@ -3295,7 +3364,7 @@ fn paint_app_menu(hdc: HDC) {
 
     draw_text(
         hdc,
-        "RustV Browser",
+        &format!("RustV Browser · v{}", APP_VERSION),
         RECT { left: 20, top: 9, right: APP_MENU_WIDTH - 18, bottom: 36 },
         rgb(238, 239, 245),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
@@ -3385,7 +3454,12 @@ unsafe extern "system" fn app_menu_popup_proc(
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            let _ = SetCapture(hwnd);
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let command = app_menu_command_for_y(y);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
@@ -3418,7 +3492,8 @@ unsafe extern "system" fn app_menu_popup_proc(
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let _ = InvalidateRect(Some(parent), None, false);
+            let chrome = RECT { left: 0, top: 0, right: app_client_width(parent), bottom: WEB_TOP };
+            let _ = InvalidateRect(Some(parent), Some(&chrome), false);
             let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
@@ -3777,7 +3852,8 @@ unsafe extern "system" fn saved_pages_popup_proc(
             LOGIN_POPUP_LOGINS.with(|entries| entries.borrow_mut().clear());
             let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let _ = InvalidateRect(Some(parent), None, false);
+            let chrome = RECT { left: 0, top: 0, right: app_client_width(parent), bottom: WEB_TOP };
+            let _ = InvalidateRect(Some(parent), Some(&chrome), false);
             let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
@@ -3936,6 +4012,8 @@ unsafe extern "system" fn window_proc(
         // CreateWindowExW fail with the misleading ERROR_SUCCESS (0x00000000).
         WM_NCCREATE => LRESULT(1),
         WM_NCCALCSIZE => LRESULT(0),
+        WM_NCPAINT => LRESULT(0),
+        WM_NCACTIVATE => LRESULT(1),
         WM_GETMINMAXINFO => {
             let limits = &mut *(lparam.0 as *mut MINMAXINFO);
             let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -4056,9 +4134,7 @@ unsafe extern "system" fn window_proc(
                     hover.set(toolbar_hover);
                     changed
                 });
-                let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
-                if changed { app.invalidate(); }
-                if clear_sidebar_hover { app.invalidate_sidebar(); }
+                if changed { app.invalidate_chrome(); }
             });
             LRESULT(0)
         }
@@ -4076,7 +4152,12 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        WM_LBUTTONDOWN => {
+            let _ = SetCapture(hwnd);
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
         WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
             if POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.replace(false)) {
                 return LRESULT(0);
             }
