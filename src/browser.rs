@@ -3626,7 +3626,7 @@ fn paint_app_menu(hdc: HDC) {
     let close_hovered = APP_MENU_CLOSE_HOVER.with(|hover| hover.get());
     draw_round_rect(
         hdc,
-        RECT { left: APP_MENU_WIDTH - 50, top: 5, right: APP_MENU_WIDTH - 7, bottom: 37 },
+        RECT { left: APP_MENU_WIDTH - 60, top: 3, right: APP_MENU_WIDTH - 5, bottom: 41 },
         8,
         if close_hovered { rgb(93, 54, 62) } else { rgb(50, 53, 63) },
         if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
@@ -3711,7 +3711,7 @@ unsafe extern "system" fn app_menu_popup_proc(
         WM_MOUSEMOVE => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let close_hover = x >= APP_MENU_WIDTH - 56 && y >= 3 && y <= 40;
+            let close_hover = x >= APP_MENU_WIDTH - 64 && y >= 0 && y <= 46;
             let close_changed = APP_MENU_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
@@ -3739,7 +3739,7 @@ unsafe extern "system" fn app_menu_popup_proc(
             let _ = ReleaseCapture();
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let close_clicked = y >= 3 && y <= 42 && x >= APP_MENU_WIDTH - 56;
+            let close_clicked = y >= 0 && y <= 48 && x >= APP_MENU_WIDTH - 64;
             let command = if close_clicked { 0 } else { app_menu_command_for_y(y) };
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
@@ -3801,7 +3801,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
     let close_hovered = SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.get());
     draw_round_rect(
         hdc,
-        RECT { left: panel_width - 50, top: 7, right: panel_width - 7, bottom: 43 },
+        RECT { left: panel_width - 60, top: 4, right: panel_width - 5, bottom: 47 },
         9,
         if close_hovered { rgb(93, 54, 62) } else { rgb(49, 52, 62) },
         if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
@@ -3987,7 +3987,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
-            let close_hover = x >= width - 52 && y >= 5 && y <= 46;
+            let close_hover = x >= width - 64 && y >= 1 && y <= 50;
             let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
@@ -4044,7 +4044,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if y >= 4 && y <= 48 && x >= width - 56 {
+            if y >= 1 && y <= 51 && x >= width - 64 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
