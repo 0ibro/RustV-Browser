@@ -10,6 +10,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, ExecuteScriptCompletedHandler,
     DocumentTitleChangedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    WebMessageReceivedEventHandler,
 };
 use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -83,6 +84,8 @@ thread_local! {
     static SIDEBAR_ANIM_TARGET: Cell<i32> = const { Cell::new(0) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
+    static OPEN_CUSTOMIZE_NEXT_TAB: Cell<bool> = const { Cell::new(false) };
+    static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -401,6 +404,11 @@ impl Browser {
     }
 
     fn new_tab_document(&self) -> String {
+        let open_customize = OPEN_CUSTOMIZE_NEXT_TAB.with(|flag| flag.replace(false));
+        self.build_new_tab_document(open_customize)
+    }
+
+    fn build_new_tab_document(&self, open_customize: bool) -> String {
         let bookmarks_path = settings_path().with_file_name("bookmarks.txt");
         let bookmarks: Vec<(String, String)> = fs::read_to_string(bookmarks_path)
             .unwrap_or_default()
@@ -416,13 +424,20 @@ impl Browser {
             .rev()
             .take(16)
             .collect();
-        let serialized = serde_json::to_string(&bookmarks).unwrap_or_else(|_| "[]".to_string());
-        // Prevent a saved title or URL containing a closing script tag from
-        // escaping the embedded JSON literal in the new-tab document.
-        let bookmarks_json = serialized.replace("</", "<\\/");
+        let bookmarks_json = serde_json::to_string(&bookmarks)
+            .unwrap_or_else(|_| "[]".to_string())
+            .replace("</", "<\\/");
+        let custom_links_json = serde_json::to_string(&load_custom_links())
+            .unwrap_or_else(|_| "[]".to_string())
+            .replace("</", "<\\/");
+        let ai_json = serde_json::to_string(&load_ai_provider())
+            .unwrap_or_else(|_| "\\"chatgpt\\"".to_string());
         NEW_TAB_HTML
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
             .replace("__BOOKMARKS_JSON__", &bookmarks_json)
+            .replace("__CUSTOM_LINKS_JSON__", &custom_links_json)
+            .replace("__AI_PROVIDER_JSON__", &ai_json)
+            .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
     }
 
     fn tab_index(&self, id: usize) -> Option<usize> {
@@ -495,6 +510,30 @@ impl Browser {
             let mut token = 0i64;
             let _ = webview.add_DocumentTitleChanged(&title_handler, &mut token);
 
+            // Only the built-in new-tab page may write personalization data.
+            let message_handler = WebMessageReceivedEventHandler::create(Box::new(
+                move |_sender, args| {
+                    if let Some(args) = args {
+                        let mut raw = PWSTR::null();
+                        if args.WebMessageAsJson(&mut raw).is_ok() {
+                            let message = take_wide_string(raw);
+                            if message.len() <= 64 * 1024 {
+                                with_app(|app| {
+                                    if let Some(index) = app.tab_index(tab_id) {
+                                        if app.tabs[index].is_newtab {
+                                            app.save_newtab_settings(tab_id, &message);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            ));
+            let mut token = 0i64;
+            let _ = webview.add_WebMessageReceived(&message_handler, &mut token);
+
             let source_handler = SourceChangedEventHandler::create(Box::new(
                 move |sender, _args| {
                     if let Some(sender) = sender {
@@ -563,12 +602,82 @@ impl Browser {
             self.tabs[index].is_newtab = false;
             self.record_history(&source, &self.tabs[index].title);
         }
+        let pending_login = PENDING_LOGIN.with(|pending| {
+            let mut pending = pending.borrow_mut();
+            let matches = pending.as_ref().map(|login| {
+                Url::parse(&source)
+                    .map(|url| url.origin().ascii_serialization().eq_ignore_ascii_case(&login.origin))
+                    .unwrap_or(false)
+            }).unwrap_or(false);
+            if matches { pending.take() } else { None }
+        });
         if index == self.active {
             unsafe {
                 let _ = SetWindowTextW(self.address, &HSTRING::from(source));
             }
             self.invalidate();
+            if let Some(login) = pending_login {
+                self.fill_saved_login(login);
+            }
         }
+    }
+
+    fn save_newtab_settings(&mut self, tab_id: usize, message: &str) {
+        let Some(index) = self.tab_index(tab_id) else { return; };
+        if !self.tabs[index].is_newtab { return; }
+        let outer: serde_json::Value = match serde_json::from_str(message) {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        if outer.get("type").and_then(|value| value.as_str()) != Some("rustv-settings") {
+            return;
+        }
+        let Some(value) = outer.get("payload") else { return; };
+
+        let ai = value.get("ai").and_then(|item| item.as_str()).unwrap_or("chatgpt");
+        let ai = if is_supported_ai_provider(ai) { ai } else { "chatgpt" };
+        let mut links: Vec<(String, String)> = Vec::new();
+        if let Some(items) = value.get("links").and_then(|items| items.as_array()) {
+            for item in items.iter().take(16) {
+                let Some(name) = item.get("name").and_then(|item| item.as_str()) else { continue; };
+                let Some(raw_url) = item.get("url").and_then(|item| item.as_str()) else { continue; };
+                let name: String = name.trim().chars().take(48).collect();
+                if name.is_empty() { continue; }
+                let Some(url) = normalize_custom_link_url(raw_url) else { continue; };
+                if links.iter().any(|(_, saved)| saved.eq_ignore_ascii_case(&url)) { continue; }
+                links.push((name, url));
+            }
+        }
+
+        let links_path = settings_path().with_file_name("custom_links.json");
+        let ai_path = settings_path().with_file_name("ai-provider.txt");
+        let result = (|| -> Result<(), String> {
+            if let Some(parent) = links_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("Не удалось создать папку настроек: {error}"))?;
+            }
+            let json = serde_json::to_vec_pretty(&links)
+                .map_err(|error| format!("Не удалось подготовить список ссылок: {error}"))?;
+            fs::write(&links_path, json)
+                .map_err(|error| format!("Не удалось сохранить ссылки: {error}"))?;
+            fs::write(&ai_path, ai)
+                .map_err(|error| format!("Не удалось сохранить ИИ-помощника: {error}"))?;
+            Ok(())
+        })();
+
+        if let Err(error) = result {
+            self.show_error(&error);
+        }
+        self.tabs[index].url = "rustv://newtab".to_string();
+        self.tabs[index].is_newtab = true;
+        let document = self.build_new_tab_document(true);
+        if let Some(webview) = self.tabs[index].webview.clone() {
+            let _ = unsafe { webview.NavigateToString(&HSTRING::from(document)) };
+        }
+        if index == self.active {
+            self.refresh_address();
+        }
+        self.invalidate();
     }
 
     fn record_history(&self, url: &str, title: &str) {
@@ -788,6 +897,9 @@ impl Browser {
             match y {
                 126..174 => self.open_bookmarks(),
                 180..228 => self.open_history(),
+                260..306 => self.open_selected_ai(),
+                314..360 => self.open_password_manager(),
+                368..414 => self.open_personalization(),
                 _ => {}
             }
             // The sidebar owns its whole hit area. Empty space must not pass
@@ -852,12 +964,41 @@ impl Browser {
                 } else if x >= width - 282 && x < width - 238 {
                     self.open_downloads();
                 } else if x >= width - 236 && x < width - 192 {
+                    self.translate_current_page();
+                } else if x >= width - 192 && x < width - 148 {
                     self.toggle_bookmark();
-                } else if x >= width - 148 && x < width - 104 {
+                } else if x >= width - 97 && x < width - 53 {
                     self.show_app_menu(x, y);
                 }
             }
         }
+    }
+
+    fn open_personalization(&mut self) {
+        OPEN_CUSTOMIZE_NEXT_TAB.with(|flag| flag.set(true));
+        self.add_tab(None);
+    }
+
+    fn open_selected_ai(&mut self) {
+        let provider = load_ai_provider();
+        self.navigate_to_url(ai_provider_url(&provider).to_string());
+    }
+
+    fn translate_current_page(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        let current = tab.url.clone();
+        let parsed = match Url::parse(&current) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => url,
+            _ => {
+                self.show_info("Открой страницу сайта, затем нажми кнопку перевода.");
+                return;
+            }
+        };
+        let translated = format!(
+            "https://translate.google.com/translate?sl=auto&tl=ru&u={}",
+            urlencoding::encode(parsed.as_str())
+        );
+        self.navigate_to_url(translated);
     }
 
     fn toggle_sidebar(&mut self) {
@@ -1051,6 +1192,39 @@ impl Browser {
         self.show_info(&format!(
             "Импорт завершён. Обработано записей: {imported_count}.\n\nПароли RustV хранятся в зашифрованной базе Windows для твоей учётной записи.\n\nВажно: CSV-экспорт Firefox остаётся обычным текстовым файлом с паролями. Удали его после проверки импорта."
         ));
+    }
+
+    fn open_password_manager(&self) {
+        let stored = match load_saved_logins() {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\\n{error}"));
+                return;
+            }
+        };
+        if stored.is_empty() {
+            self.show_info("Менеджер паролей пока пуст. Импортируй пароли Firefox через главное меню — они будут храниться в зашифрованной базе Windows.");
+            return;
+        }
+        let rows: Vec<(String, String)> = stored.iter().enumerate().map(|(index, entry)| {
+            let host = Url::parse(&entry.origin).ok()
+                .and_then(|url| url.host_str().map(str::to_string))
+                .unwrap_or_else(|| entry.origin.clone());
+            let label = if entry.username.trim().is_empty() {
+                host
+            } else {
+                format!("{host} · {}", entry.username)
+            };
+            (label, index.to_string())
+        }).collect();
+        LOGIN_POPUP_LOGINS.with(|value| *value.borrow_mut() = stored);
+        self.show_saved_pages_popup("Менеджер паролей", rows, 3);
+    }
+
+    fn open_login_origin(&mut self, login: LoginEntry) {
+        let target = login.origin.clone();
+        PENDING_LOGIN.with(|pending| *pending.borrow_mut() = Some(login));
+        self.navigate_to_url(target);
     }
 
     fn open_saved_passwords(&self) {
@@ -1558,13 +1732,14 @@ impl Browser {
         draw_toolbar_button(hdc, 101, 62, "forward");
         draw_toolbar_button(hdc, 137, 62, "reload");
         draw_toolbar_button(hdc, width - 260, 62, "download");
+        draw_toolbar_button(hdc, width - 215, 62, "translate");
         let bookmark_kind = if self.tabs.get(self.active).map(|tab| self.is_bookmarked(&tab.url)).unwrap_or(false) {
             "bookmark-filled"
         } else {
             "bookmark"
         };
-        draw_toolbar_button(hdc, width - 215, 62, bookmark_kind);
-        draw_toolbar_button(hdc, width - 126, 62, "menu");
+        draw_toolbar_button(hdc, width - 170, 62, bookmark_kind);
+        draw_toolbar_button(hdc, width - 75, 62, "menu");
 
         let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
         if sidebar_width > 0 {
@@ -1838,6 +2013,60 @@ fn settings_path() -> PathBuf {
     root.join("RustV").join("Browser").join("search-provider.txt")
 }
 
+fn normalize_custom_link_url(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 2048 { return None; }
+    let candidate = if input.starts_with("https://") || input.starts_with("http://") {
+        input.to_string()
+    } else {
+        format!("https://{input}")
+    };
+    let parsed = Url::parse(&candidate).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+fn load_custom_links() -> Vec<(String, String)> {
+    let path = settings_path().with_file_name("custom_links.json");
+    let stored: Vec<(String, String)> = fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str(&content).ok())
+        .unwrap_or_default();
+    let mut result: Vec<(String, String)> = Vec::new();
+    for (name, raw_url) in stored {
+        let name: String = name.trim().chars().take(48).collect();
+        let Some(url) = normalize_custom_link_url(&raw_url) else { continue; };
+        if name.is_empty() || result.len() >= 16 { continue; }
+        if result.iter().any(|(_, saved)| saved.eq_ignore_ascii_case(&url)) { continue; }
+        result.push((name, url));
+    }
+    result
+}
+
+fn is_supported_ai_provider(value: &str) -> bool {
+    matches!(value, "chatgpt" | "claude" | "gemini" | "copilot" | "perplexity" | "deepseek")
+}
+
+fn load_ai_provider() -> String {
+    let path = settings_path().with_file_name("ai-provider.txt");
+    let value = fs::read_to_string(path).unwrap_or_else(|_| "chatgpt".to_string());
+    let value = value.trim();
+    if is_supported_ai_provider(value) { value.to_string() } else { "chatgpt".to_string() }
+}
+
+fn ai_provider_url(provider: &str) -> &'static str {
+    match provider {
+        "claude" => "https://claude.ai/",
+        "gemini" => "https://gemini.google.com/",
+        "copilot" => "https://copilot.microsoft.com/",
+        "perplexity" => "https://www.perplexity.ai/",
+        "deepseek" => "https://chat.deepseek.com/",
+        _ => "https://chatgpt.com/",
+    }
+}
+
 fn load_search_provider() -> SearchProvider {
     let path = settings_path();
     if let Some(parent) = path.parent() {
@@ -1944,6 +2173,7 @@ fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
         "shield" => 0xE72E,
         "sliders" => 0xE713,
         "download" => 0xE896,
+        "translate" => 0xE8E2,
         "bookmark" => 0xE734,
         "bookmark-filled" => 0xE735,
         "extensions" => 0xE8A5,
@@ -2019,16 +2249,39 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
 
     fill_rect(
         hdc,
-        RECT { left: 18, top: 246, right: panel_width - 18, bottom: 247 },
+        RECT { left: 18, top: 242, right: panel_width - 18, bottom: 243 },
         rgb(59, 61, 71),
     );
     draw_text(
         hdc,
-        "Закладки и история",
-        RECT { left: 20, top: 260, right: panel_width - 18, bottom: 282 },
-        rgb(134, 142, 159),
+        "ИНСТРУМЕНТЫ",
+        RECT { left: 20, top: 250, right: panel_width - 18, bottom: 272 },
+        rgb(145, 151, 165),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
+
+    let tools = [
+        (0xE945, "ИИ-помощник", 278),
+        (0xE8D7, "Менеджер паролей", 332),
+        (0xE713, "Персонализация", 386),
+    ];
+    for (glyph, label, top) in tools {
+        draw_round_rect(
+            hdc,
+            RECT { left: 10, top: top + 1, right: panel_width - 10, bottom: top + 47 },
+            11,
+            rgb(38, 40, 48),
+            rgb(48, 50, 60),
+        );
+        draw_fluent_glyph(hdc, 34, top + 24, glyph, rgb(190, 198, 213), 18);
+        draw_text(
+            hdc,
+            label,
+            RECT { left: 62, top: top + 5, right: panel_width - 18, bottom: top + 43 },
+            rgb(232, 233, 239),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+    }
 }
 
 fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
@@ -2245,6 +2498,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
     );
     fill_rect(hdc, RECT { left: 18, top: 43, right: APP_MENU_WIDTH - 18, bottom: 44 }, rgb(63, 66, 77));
 
+    let action = SAVED_PAGE_ACTION.with(|value| value.get());
     let items = SAVED_PAGE_ITEMS.with(|value| value.borrow().clone());
     for (index, (title, url)) in items.iter().take(9).enumerate() {
         let top = 54 + index as i32 * 48;
@@ -2268,9 +2522,18 @@ fn paint_saved_pages_menu(hdc: HDC) {
             rgb(235, 237, 243),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
+        let secondary = if action == 2 || action == 3 {
+            url.parse::<usize>().ok()
+                .and_then(|saved_index| LOGIN_POPUP_LOGINS.with(|entries| {
+                    entries.borrow().get(saved_index).map(|entry| entry.origin.clone())
+                }))
+                .unwrap_or_default()
+        } else {
+            url.clone()
+        };
         draw_text(
             hdc,
-            url,
+            &secondary,
             RECT { left: 55, top: top + 24, right: APP_MENU_WIDTH - 14, bottom: bottom - 2 },
             rgb(145, 151, 164),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
@@ -2318,7 +2581,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let index = if y >= 54 { ((y - 54) / 48) as usize } else { usize::MAX };
             let target = SAVED_PAGE_ITEMS.with(|value| value.borrow().get(index).map(|entry| entry.1.clone()));
             let action = SAVED_PAGE_ACTION.with(|value| value.get());
-            let login = if action == 2 {
+            let login = if action == 2 || action == 3 {
                 target.as_deref()
                     .and_then(|value| value.parse::<usize>().ok())
                     .and_then(|selected| LOGIN_POPUP_LOGINS.with(|entries| entries.borrow().get(selected).cloned()))
@@ -2352,6 +2615,11 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 2 => {
                     if let Some(login) = login {
                         with_app(|app| app.fill_saved_login(login));
+                    }
+                }
+                3 => {
+                    if let Some(login) = login {
+                        with_app(|app| app.open_login_origin(login));
                     }
                 }
                 _ => {
