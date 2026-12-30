@@ -36,9 +36,7 @@ use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS_NAME: PCWSTR = w!("RustVBrowserWindow");
@@ -60,7 +58,6 @@ const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
-const TOOLBAR_HOVER_TIMER: usize = 11;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -80,12 +77,6 @@ thread_local! {
     static SAVED_PAGE_ACTION: Cell<i32> = const { Cell::new(0) };
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
-    static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(0) };
-    static TOOLBAR_HOVER_PROGRESS: Cell<i32> = const { Cell::new(0) };
-    static TAB_DRAG_FROM: Cell<i32> = const { Cell::new(-1) };
-    static TAB_DRAG_TO: Cell<i32> = const { Cell::new(-1) };
-    static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-    static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -1428,15 +1419,13 @@ impl Browser {
                 bottom: TAB_TOP + TAB_HEIGHT,
             };
 
-            let dragged_to = TAB_DRAG_TO.with(|value| value.get() == index as i32)
-                && TAB_DRAGGING.with(|value| value.get());
-            if index == self.active || dragged_to {
+            if index == self.active {
                 draw_round_rect(
                     hdc,
                     rect,
                     13,
-                    if dragged_to { rgb(57, 67, 88) } else { rgb(52, 53, 62) },
-                    rgb(72, 88, 116),
+                    rgb(52, 53, 62),
+                    rgb(72, 74, 85),
                 );
                 fill_rect(
                     hdc,
@@ -1509,18 +1498,18 @@ impl Browser {
         draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
 
         // One downloads button, one stateful bookmark star, and one application menu.
-        draw_toolbar_button_animated(hdc, 27, 62, "sidebar", 1);
-        draw_toolbar_button_animated(hdc, 65, 62, "back", 2);
-        draw_toolbar_button_animated(hdc, 101, 62, "forward", 3);
-        draw_toolbar_button_animated(hdc, 137, 62, "reload", 4);
-        draw_toolbar_button_animated(hdc, width - 260, 62, "download", 5);
+        draw_toolbar_button(hdc, 27, 62, "sidebar");
+        draw_toolbar_button(hdc, 65, 62, "back");
+        draw_toolbar_button(hdc, 101, 62, "forward");
+        draw_toolbar_button(hdc, 137, 62, "reload");
+        draw_toolbar_button(hdc, width - 260, 62, "download");
         let bookmark_kind = if self.tabs.get(self.active).map(|tab| self.is_bookmarked(&tab.url)).unwrap_or(false) {
             "bookmark-filled"
         } else {
             "bookmark"
         };
-        draw_toolbar_button_animated(hdc, width - 215, 62, bookmark_kind, 6);
-        draw_toolbar_button_animated(hdc, width - 126, 62, "menu", 7);
+        draw_toolbar_button(hdc, width - 215, 62, bookmark_kind);
+        draw_toolbar_button(hdc, width - 126, 62, "menu");
 
         if SIDEBAR_VISIBLE.with(|value| value.get()) {
             paint_sidebar_panel(hdc, height);
@@ -1566,17 +1555,6 @@ pub struct Browser {
     search_provider: SearchProvider,
 }
 
-fn toolbar_button_id(x: i32, y: i32, width: i32) -> i32 {
-    if !(TOOLBAR_TOP..=TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) { return 0; }
-    if (10..44).contains(&x) { return 1; }
-    if (48..82).contains(&x) { return 2; }
-    if (84..118).contains(&x) { return 3; }
-    if (120..154).contains(&x) { return 4; }
-    if x >= width - 282 && x < width - 238 { return 5; }
-    if x >= width - 236 && x < width - 192 { return 6; }
-    if x >= width - 148 && x < width - 104 { return 7; }
-    0
-}
 
 fn tab_width_for(width: i32, count: usize) -> i32 {
     let visible_count = count.max(1) as i32;
@@ -1998,21 +1976,6 @@ fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str) {
     draw_vector_icon(hdc, cx, cy, kind, rgb(216, 213, 226));
 }
 
-fn draw_toolbar_button_animated(hdc: HDC, cx: i32, cy: i32, kind: &str, id: i32) {
-    let hovered = TOOLBAR_HOVER.with(|value| value.get() == id);
-    if hovered {
-        let progress = TOOLBAR_HOVER_PROGRESS.with(|value| value.get()).clamp(0, 4);
-        let lift = (progress * 3) as u8;
-        draw_round_rect(
-            hdc,
-            RECT { left: cx - 18, top: cy - 18, right: cx + 18, bottom: cy + 18 },
-            24,
-            rgb(46 + lift, 48 + lift, 59 + lift),
-            rgb(62 + lift, 66 + lift, 80 + lift),
-        );
-    }
-    draw_vector_icon(hdc, cx, cy, kind, rgb(224, 226, 235));
-}
 
 fn draw_window_control(hdc: HDC, left: i32, kind: &str, color: COLORREF) {
     let cx = left + WINDOW_BUTTON_WIDTH / 2;
@@ -2462,12 +2425,6 @@ unsafe extern "system" fn window_proc(
             with_app(|app| app.layout());
             LRESULT(0)
         }
-        WM_CAPTURECHANGED | WM_CANCELMODE => {
-            TAB_DRAG_FROM.with(|value| value.set(-1));
-            TAB_DRAG_TO.with(|value| value.set(-1));
-            TAB_DRAGGING.with(|value| value.set(false));
-            DefWindowProcW(hwnd, message, wparam, lparam)
-        }
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut paint);
@@ -2476,115 +2433,11 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
-        WM_LBUTTONDOWN => {
-            let x = (lparam.0 as u16 as i16) as i32;
-            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let from = APP.with(|slot| {
-                slot.try_borrow().ok().and_then(|value| {
-                    let app = value.as_ref()?;
-                    if !(0..TITLEBAR_HEIGHT).contains(&y) { return None; }
-                    let width = app.client_width();
-                    let tab_width = tab_width_for(width, app.tabs.len());
-                    let step = tab_width + 4;
-                    let index = ((x - 12) / step).max(0) as usize;
-                    if index >= app.tabs.len() { return None; }
-                    let left = 12 + index as i32 * step;
-                    let right = left + tab_width;
-                    if x < left || x > right || x >= right - 18 { return None; }
-                    Some(index as i32)
-                })
-            });
-            if let Some(index) = from {
-                TAB_DRAG_FROM.with(|value| value.set(index));
-                TAB_DRAG_TO.with(|value| value.set(index));
-                TAB_DRAG_START.with(|value| value.set((x, y)));
-                TAB_DRAGGING.with(|value| value.set(false));
-                let _ = SetCapture(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_MOUSEMOVE => {
-            let x = (lparam.0 as u16 as i16) as i32;
-            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let width = APP.with(|slot| {
-                slot.try_borrow().ok().and_then(|value| value.as_ref().map(|app| app.client_width())).unwrap_or(0)
-            });
-            let hover = toolbar_button_id(x, y, width);
-            let old_hover = TOOLBAR_HOVER.with(|value| value.get());
-            if hover != old_hover {
-                TOOLBAR_HOVER.with(|value| value.set(hover));
-                TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
-                let _ = SetTimer(Some(hwnd), TOOLBAR_HOVER_TIMER, 16, None);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            let mut tracking = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            let _ = TrackMouseEvent(&mut tracking);
-
-            let from = TAB_DRAG_FROM.with(|value| value.get());
-            if from >= 0 {
-                let start = TAB_DRAG_START.with(|value| value.get());
-                if !TAB_DRAGGING.with(|value| value.get())
-                    && ((x - start.0).abs() > 6 || (y - start.1).abs() > 5)
-                {
-                    TAB_DRAGGING.with(|value| value.set(true));
-                }
-                if TAB_DRAGGING.with(|value| value.get()) {
-                    APP.with(|slot| {
-                        if let Ok(value) = slot.try_borrow() {
-                            if let Some(app) = value.as_ref() {
-                                let tab_width = tab_width_for(app.client_width(), app.tabs.len());
-                                let target = ((x - 12) / (tab_width + 4)).clamp(0, app.tabs.len() as i32 - 1);
-                                TAB_DRAG_TO.with(|value| value.set(target));
-                                app.invalidate();
-                            }
-                        }
-                    });
-                }
-            }
-            LRESULT(0)
-        }
-        WM_MOUSELEAVE => {
-            TOOLBAR_HOVER.with(|value| value.set(0));
-            TOOLBAR_HOVER_PROGRESS.with(|value| value.set(0));
-            let _ = SetTimer(Some(hwnd), TOOLBAR_HOVER_TIMER, 16, None);
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == TOOLBAR_HOVER_TIMER => {
-            let progress = TOOLBAR_HOVER_PROGRESS.with(|value| {
-                let next = (value.get() + 1).min(4);
-                value.set(next);
-                next
-            });
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            if progress >= 4 {
-                let _ = KillTimer(Some(hwnd), TOOLBAR_HOVER_TIMER);
-            }
-            LRESULT(0)
-        }
         WM_LBUTTONUP => {
-            let from = TAB_DRAG_FROM.with(|value| value.replace(-1));
-            if from >= 0 {
-                let to = TAB_DRAG_TO.with(|value| value.replace(-1));
-                let dragging = TAB_DRAGGING.with(|value| value.replace(false));
-                let _ = ReleaseCapture();
-                if dragging {
-                    with_app(|app| app.reorder_tab(from as usize, to.max(0) as usize));
-                } else {
-                    with_app(|app| app.activate_tab(from as usize));
-                }
-                LRESULT(0)
-            } else {
-                let x = (lparam.0 as u16 as i16) as i32;
-                let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-                with_app(|app| app.on_mouse_up(x, y));
-                LRESULT(0)
-            }
+            let x = (lparam.0 as u16 as i16) as i32;
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            with_app(|app| app.on_mouse_up(x, y));
+            LRESULT(0)
         }
         WM_COMMAND => {
             let command_id = (wparam.0 & 0xFFFF) as i32;
