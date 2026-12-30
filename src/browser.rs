@@ -427,15 +427,11 @@ impl Browser {
         let bookmarks_json = serde_json::to_string(&bookmarks)
             .unwrap_or_else(|_| "[]".to_string())
             .replace("</", "<\\/");
-        let custom_links_json = serde_json::to_string(&load_custom_links())
-            .unwrap_or_else(|_| "[]".to_string())
-            .replace("</", "<\\/");
         let ai_json = serde_json::to_string(&load_ai_provider())
             .unwrap_or_else(|_| "\"chatgpt\"".to_string());
         NEW_TAB_HTML
             .replace("__SEARCH_PROVIDER__", self.search_provider.key())
             .replace("__BOOKMARKS_JSON__", &bookmarks_json)
-            .replace("__CUSTOM_LINKS_JSON__", &custom_links_json)
             .replace("__AI_PROVIDER_JSON__", &ai_json)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
     }
@@ -633,40 +629,18 @@ impl Browser {
             return;
         }
         let Some(value) = outer.get("payload") else { return; };
-
         let ai = value.get("ai").and_then(|item| item.as_str()).unwrap_or("chatgpt");
         let ai = if is_supported_ai_provider(ai) { ai } else { "chatgpt" };
-        let mut links: Vec<(String, String)> = Vec::new();
-        if let Some(items) = value.get("links").and_then(|items| items.as_array()) {
-            for item in items.iter().take(16) {
-                let Some(name) = item.get("name").and_then(|item| item.as_str()) else { continue; };
-                let Some(raw_url) = item.get("url").and_then(|item| item.as_str()) else { continue; };
-                let name: String = name.trim().chars().take(48).collect();
-                if name.is_empty() { continue; }
-                let Some(url) = normalize_custom_link_url(raw_url) else { continue; };
-                if links.iter().any(|(_, saved)| saved.eq_ignore_ascii_case(&url)) { continue; }
-                links.push((name, url));
+        let ai_path = settings_path().with_file_name("ai-provider.txt");
+        if let Some(parent) = ai_path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                self.show_error(&format!("Не удалось создать папку настроек: {error}"));
+                return;
             }
         }
-
-        let links_path = settings_path().with_file_name("custom_links.json");
-        let ai_path = settings_path().with_file_name("ai-provider.txt");
-        let result = (|| -> Result<(), String> {
-            if let Some(parent) = links_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|error| format!("Не удалось создать папку настроек: {error}"))?;
-            }
-            let json = serde_json::to_vec_pretty(&links)
-                .map_err(|error| format!("Не удалось подготовить список ссылок: {error}"))?;
-            fs::write(&links_path, json)
-                .map_err(|error| format!("Не удалось сохранить ссылки: {error}"))?;
-            fs::write(&ai_path, ai)
-                .map_err(|error| format!("Не удалось сохранить ИИ-помощника: {error}"))?;
-            Ok(())
-        })();
-
-        if let Err(error) = result {
-            self.show_error(&error);
+        if let Err(error) = fs::write(&ai_path, ai) {
+            self.show_error(&format!("Не удалось сохранить ИИ-помощника: {error}"));
+            return;
         }
         self.tabs[index].url = "rustv://newtab".to_string();
         self.tabs[index].is_newtab = true;
@@ -903,7 +877,6 @@ impl Browser {
             for (item, top) in sidebar_item_rows(&preferences) {
                 if (top..top + 48).contains(&y) {
                     match item {
-                        0 => self.open_bookmarks(),
                         1 => self.open_history(),
                         2 => self.open_selected_ai(),
                         3 => self.open_password_manager(),
@@ -987,20 +960,19 @@ impl Browser {
 
     fn open_sidebar_settings(&self) {
         let labels = [
-            "Закладки",
-            "История",
-            "ИИ-помощник",
-            "Менеджер паролей",
-            "Персонализация",
+            (1usize, "История"),
+            (2usize, "ИИ-помощник"),
+            (3usize, "Менеджер паролей"),
+            (4usize, "Персонализация"),
         ];
-        let items = labels.iter().enumerate()
+        let items = labels.iter()
             .map(|(index, label)| ((*label).to_string(), index.to_string()))
             .collect();
         self.show_saved_pages_popup("Настройки боковой панели", items, 4);
     }
 
     fn toggle_sidebar_preference(&mut self, index: usize) {
-        if index >= 5 { return; }
+        if !(1..5).contains(&index) { return; }
         let mut preferences = load_sidebar_preferences();
         preferences[index] = !preferences[index];
         if let Err(error) = save_sidebar_preferences(&preferences) {
@@ -2069,10 +2041,13 @@ fn settings_path() -> PathBuf {
 
 fn load_sidebar_preferences() -> [bool; 5] {
     let path = settings_path().with_file_name("sidebar-items.json");
-    fs::read_to_string(path)
+    let mut preferences = fs::read_to_string(path)
         .ok()
         .and_then(|content| serde_json::from_str::<[bool; 5]>(&content).ok())
-        .unwrap_or([true, true, true, true, true])
+        .unwrap_or([false, true, true, true, true]);
+    // Bookmarks remain available from the toolbar and new-tab page.
+    preferences[0] = false;
+    preferences
 }
 
 fn save_sidebar_preferences(preferences: &[bool; 5]) -> Result<(), String> {
@@ -2094,7 +2069,7 @@ fn sidebar_item_rows(preferences: &[bool; 5]) -> Vec<(usize, i32)> {
 fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, Option<i32>) {
     let mut rows = Vec::new();
     let mut top = 126;
-    for index in 0..2 {
+    for index in 1..2 {
         if preferences[index] {
             rows.push((index, top));
             top += 54;
@@ -2118,38 +2093,6 @@ fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, O
         }
     }
     (rows, divider, Some(header))
-}
-
-fn normalize_custom_link_url(input: &str) -> Option<String> {
-    let input = input.trim();
-    if input.is_empty() || input.len() > 2048 { return None; }
-    let candidate = if input.starts_with("https://") || input.starts_with("http://") {
-        input.to_string()
-    } else {
-        format!("https://{input}")
-    };
-    let parsed = Url::parse(&candidate).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return None;
-    }
-    Some(parsed.to_string())
-}
-
-fn load_custom_links() -> Vec<(String, String)> {
-    let path = settings_path().with_file_name("custom_links.json");
-    let stored: Vec<(String, String)> = fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str(&content).ok())
-        .unwrap_or_default();
-    let mut result: Vec<(String, String)> = Vec::new();
-    for (name, raw_url) in stored {
-        let name: String = name.trim().chars().take(48).collect();
-        let Some(url) = normalize_custom_link_url(&raw_url) else { continue; };
-        if name.is_empty() || result.len() >= 16 { continue; }
-        if result.iter().any(|(_, saved)| saved.eq_ignore_ascii_case(&url)) { continue; }
-        result.push((name, url));
-    }
-    result
 }
 
 fn is_supported_ai_provider(value: &str) -> bool {
