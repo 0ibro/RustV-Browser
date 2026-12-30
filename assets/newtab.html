@@ -279,20 +279,21 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 @media (max-width:900px) { .extra-widgets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:600px) { .extra-widgets { grid-template-columns:1fr; } .setting-grid,.upload-grid { grid-template-columns:1fr; } }
 
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main class="page">
   <header class="top">
     <div class="brand"><div class="brand-mark">R</div><span>RustV Browser</span><span class="version-tag">v__APP_VERSION__</span></div>
-    <div class="top-actions"><div class="greeting" id="greeting">Хорошего дня</div><button class="ghost-button customize-open" id="open-customize" type="button">Персонализация</button></div>
+    <div class="top-actions"><div class="greeting" id="greeting">__GREETING_VALUE__</div><button class="ghost-button customize-open" id="open-customize" type="button">Персонализация</button></div>
   </header>
 
   <section class="dashboard">
     <article class="card time-card">
       <div class="eyebrow">СЕЙЧАС</div>
-      <div class="clock" id="clock">00:00</div>
-      <div class="date" id="date">Загрузка даты…</div>
+      <div class="clock" id="clock">__CLOCK_VALUE__</div>
+      <div class="date" id="date">__DATE_VALUE__</div>
     </article>
 
     <article class="card weather-card">
@@ -328,18 +329,18 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   </section>
 
 
-  <section class="extra-widgets" id="extra-widgets">
-    <article class="card widget-card photo-widget" id="photo-widget">
+  <section class="extra-widgets" id="extra-widgets" hidden>
+    <article class="card widget-card photo-widget" id="photo-widget" hidden>
       <header class="widget-head"><div><div class="widget-title">Фото</div></div></header>
       <div class="photo-frame" id="photo-frame"><div class="photo-prompt" id="photo-prompt">Добавь изображение в настройках виджетов.</div><img id="photo-widget-image" alt="Фото" hidden></div>
       <button class="ghost-button photo-pick" id="photo-widget-pick" type="button">Выбрать фото</button>
     </article>
-    <article class="card widget-card todo-widget" id="todo-widget">
+    <article class="card widget-card todo-widget" id="todo-widget" hidden>
       <header class="widget-head"><div><div class="widget-title">Список дел</div><div class="widget-subtitle">Задачи сохраняются в профиле</div></div></header>
       <form class="todo-add" id="todo-form"><input id="todo-input" maxlength="140" placeholder="Добавить задачу…" autocomplete="off"><button type="submit">Добавить</button></form>
       <div class="todo-list" id="todo-list"><div class="todo-empty">Пока нет задач</div></div>
     </article>
-    <article class="card widget-card timer-widget" id="timer-widget">
+    <article class="card widget-card timer-widget" id="timer-widget" hidden>
       <header class="widget-head"><div><div class="widget-title">Таймер</div><div class="widget-subtitle">Простой таймер без лишних окон</div></div></header>
       <div class="timer-face" id="timer-face">05:00</div>
       <div class="timer-actions">
