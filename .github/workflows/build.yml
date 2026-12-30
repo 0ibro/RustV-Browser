@@ -2,7 +2,7 @@ name: Build RustV Browser
 
 on:
   push:
-    branches: [build-disabled-during-maintenance]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
