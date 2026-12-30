@@ -61,4 +61,9 @@ MIT. See LICENSE.
 
 ## Ad blocking and bundled filter lists
 
-RustV Browser 0.5.3 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
+RustV Browser 0.5.4 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
+
+
+## Performance notes for 0.5.4
+
+The adblock rule engine is initialized once in the background and shared safely across WebView2 tabs. Cosmetic page scanning is bounded, site-widget timers are cleaned up when widgets are re-created, and history writes append only new visits rather than rewriting the complete history file.
