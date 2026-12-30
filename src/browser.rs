@@ -759,7 +759,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 self.fill_saved_login(login);
             }
         }
-        self.apply_site_widgets_to_tab(tab_id);
     }
 
     fn apply_site_widgets_to_tab(&self, tab_id: usize) {
