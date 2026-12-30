@@ -500,7 +500,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let html = self.new_tab_document();
             unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); }
         } else if url == "rustv://passwords" {
-            match password_manager_document() {
+            match Self::password_manager_document() {
                 Ok(html) => unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); },
                 Err(error) => self.show_error(&format!("Не удалось открыть менеджер паролей:\n{error}")),
             }
@@ -791,7 +791,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         tab.is_newtab = false;
         if let Some(webview) = tab.webview.clone() {
             if url == "rustv://passwords" {
-                match password_manager_document() {
+                match Self::password_manager_document() {
                     Ok(html) => unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); },
                     Err(error) => self.show_error(&format!("Не удалось открыть менеджер паролей:\n{error}")),
                 }
@@ -1502,7 +1502,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn open_password_manager(&mut self) {
-        let html = match password_manager_document() {
+        let html = match Self::password_manager_document() {
             Ok(document) => document,
             Err(error) => {
                 self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\n{error}"));
@@ -1550,7 +1550,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn refresh_password_manager_page(&self) {
         if let Some(tab) = self.tabs.get(self.active).filter(|tab| tab.url == "rustv://passwords") {
-            if let (Some(webview), Ok(html)) = (tab.webview.as_ref(), password_manager_document()) {
+            if let (Some(webview), Ok(html)) = (tab.webview.as_ref(), Self::password_manager_document()) {
                 let _ = unsafe { webview.NavigateToString(&HSTRING::from(html)) };
             }
         }
