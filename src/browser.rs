@@ -58,6 +58,7 @@ const APP_MENU_SUBCLASS_ID: usize = 3;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
+const SIDEBAR_ANIMATION_TIMER_ID: usize = 0x5256;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -78,6 +79,8 @@ thread_local! {
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
+    static SIDEBAR_RENDER_WIDTH: Cell<i32> = const { Cell::new(0) };
+    static SIDEBAR_ANIM_TARGET: Cell<i32> = const { Cell::new(0) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
 }
@@ -780,7 +783,8 @@ impl Browser {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
-        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < SIDEBAR_WIDTH {
+        let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
+        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < sidebar_width {
             match y {
                 126..174 => self.open_bookmarks(),
                 180..228 => self.open_history(),
@@ -857,9 +861,37 @@ impl Browser {
     }
 
     fn toggle_sidebar(&mut self) {
-        SIDEBAR_VISIBLE.with(|value| value.set(!value.get()));
+        let current_target = SIDEBAR_ANIM_TARGET.with(|value| value.get());
+        let target = if current_target > 0 { 0 } else { SIDEBAR_WIDTH };
+        SIDEBAR_ANIM_TARGET.with(|value| value.set(target));
+        let current = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
+        SIDEBAR_VISIBLE.with(|value| value.set(current > 0 || target > 0));
+
+        // A short, finite timer animates only the transition. It is stopped
+        // as soon as the sidebar reaches its target width, so it adds no idle CPU.
+        unsafe {
+            let _ = SetTimer(self.hwnd, SIDEBAR_ANIMATION_TIMER_ID, 15, None);
+        }
+    }
+
+    fn animate_sidebar_step(&mut self) {
+        let target = SIDEBAR_ANIM_TARGET.with(|value| value.get());
+        let current = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
+        let next = if current < target {
+            (current + 32).min(target)
+        } else {
+            (current - 32).max(target)
+        };
+        SIDEBAR_RENDER_WIDTH.with(|value| value.set(next));
+        if next == 0 {
+            SIDEBAR_VISIBLE.with(|value| value.set(false));
+        }
         self.layout();
-        self.invalidate();
+        if next == target {
+            unsafe {
+                let _ = KillTimer(self.hwnd, SIDEBAR_ANIMATION_TIMER_ID);
+            }
+        }
     }
 
     fn focus_address_select_all(&self) {
@@ -1397,7 +1429,7 @@ impl Browser {
             );
         }
 
-        let web_left = if SIDEBAR_VISIBLE.with(|value| value.get()) { SIDEBAR_WIDTH } else { 0 };
+        let web_left = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
         let web_bounds = RECT {
             left: web_left,
             top: WEB_TOP,
@@ -1534,8 +1566,9 @@ impl Browser {
         draw_toolbar_button(hdc, width - 215, 62, bookmark_kind);
         draw_toolbar_button(hdc, width - 126, 62, "menu");
 
-        if SIDEBAR_VISIBLE.with(|value| value.get()) {
-            paint_sidebar_panel(hdc, height);
+        let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
+        if sidebar_width > 0 {
+            paint_sidebar_panel(hdc, height, sidebar_width);
         }
     }
 
@@ -1943,21 +1976,21 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     }
 }
 
-fn paint_sidebar_panel(hdc: HDC, height: i32) {
+fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
     fill_rect(
         hdc,
-        RECT { left: 0, top: WEB_TOP, right: SIDEBAR_WIDTH, bottom: height },
+        RECT { left: 0, top: WEB_TOP, right: panel_width, bottom: height },
         rgb(29, 30, 37),
     );
     fill_rect(
         hdc,
-        RECT { left: SIDEBAR_WIDTH - 1, top: WEB_TOP, right: SIDEBAR_WIDTH, bottom: height },
+        RECT { left: panel_width - 1, top: WEB_TOP, right: panel_width, bottom: height },
         rgb(59, 61, 71),
     );
     draw_text(
         hdc,
         "БИБЛИОТЕКА",
-        RECT { left: 20, top: 101, right: SIDEBAR_WIDTH - 18, bottom: 124 },
+        RECT { left: 20, top: 101, right: panel_width - 18, bottom: 124 },
         rgb(145, 151, 165),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
@@ -1969,7 +2002,7 @@ fn paint_sidebar_panel(hdc: HDC, height: i32) {
     for (glyph, label, top) in rows {
         draw_round_rect(
             hdc,
-            RECT { left: 10, top: top + 1, right: SIDEBAR_WIDTH - 10, bottom: top + 47 },
+            RECT { left: 10, top: top + 1, right: panel_width - 10, bottom: top + 47 },
             11,
             rgb(38, 40, 48),
             rgb(48, 50, 60),
@@ -1978,7 +2011,7 @@ fn paint_sidebar_panel(hdc: HDC, height: i32) {
         draw_text(
             hdc,
             label,
-            RECT { left: 62, top: top + 5, right: SIDEBAR_WIDTH - 18, bottom: top + 43 },
+            RECT { left: 62, top: top + 5, right: panel_width - 18, bottom: top + 43 },
             rgb(232, 233, 239),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
@@ -1986,13 +2019,13 @@ fn paint_sidebar_panel(hdc: HDC, height: i32) {
 
     fill_rect(
         hdc,
-        RECT { left: 18, top: 246, right: SIDEBAR_WIDTH - 18, bottom: 247 },
+        RECT { left: 18, top: 246, right: panel_width - 18, bottom: 247 },
         rgb(59, 61, 71),
     );
     draw_text(
         hdc,
         "Закладки и история",
-        RECT { left: 20, top: 260, right: SIDEBAR_WIDTH - 18, bottom: 282 },
+        RECT { left: 20, top: 260, right: panel_width - 18, bottom: 282 },
         rgb(134, 142, 159),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
@@ -2473,6 +2506,10 @@ unsafe extern "system" fn window_proc(
         }
         WM_SIZE => {
             with_app(|app| app.layout());
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == SIDEBAR_ANIMATION_TIMER_ID => {
+            with_app(|app| app.animate_sidebar_step());
             LRESULT(0)
         }
         WM_PAINT => {
