@@ -2821,7 +2821,7 @@ fn default_newtab_settings() -> serde_json::Value {
         "settingsVersion": 5,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
-        "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [],
+        "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
         "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true,
         "widgetWidth": 280, "widgetHeight": 210
     })
@@ -2907,6 +2907,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "settingsVersion": 5,
         "widgets": widgets,
         "widgetSizes": serde_json::Value::Object(widget_sizes),
+        "iconSize": value.get("iconSize").and_then(|v| v.as_u64()).unwrap_or(29).clamp(16, 64),
         "iconImage": image("iconImage"),
         "photoImage": image("photoImage"),
         "tasks": tasks,
