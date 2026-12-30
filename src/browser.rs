@@ -406,6 +406,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             environment,
             address,
             sidebar,
+            webview_bounds: None,
             input_brush: unsafe { CreateSolidBrush(rgb(43, 43, 51)) },
             tabs: Vec::new(),
             active: 0,
@@ -428,6 +429,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             is_newtab,
             controller: None,
             webview: None,
+            bounds_initialized: false,
+            controller_visible: false,
         });
         self.active = self.tabs.len() - 1;
         self.layout();
@@ -2052,11 +2055,25 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             right: width,
             bottom: height.max(WEB_TOP),
         };
-        for (index, tab) in self.tabs.iter().enumerate() {
+        let bounds_changed = self.webview_bounds.map(|old| {
+            old.left != web_bounds.left
+                || old.top != web_bounds.top
+                || old.right != web_bounds.right
+                || old.bottom != web_bounds.bottom
+        }).unwrap_or(true);
+        self.webview_bounds = Some(web_bounds);
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(controller) = &tab.controller {
                 unsafe {
-                    let _ = controller.SetBounds(web_bounds);
-                    let _ = controller.SetIsVisible(index == self.active);
+                    if bounds_changed || !tab.bounds_initialized {
+                        let _ = controller.SetBounds(web_bounds);
+                        tab.bounds_initialized = true;
+                    }
+                    let should_be_visible = index == self.active;
+                    if tab.controller_visible != should_be_visible {
+                        let _ = controller.SetIsVisible(should_be_visible);
+                        tab.controller_visible = should_be_visible;
+                    }
                 }
             }
         }
@@ -2215,6 +2232,22 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     }
 
+    fn shutdown(&mut self) {
+        // Explicitly close controllers before the message loop exits. WebView2
+        // commits profile databases (including cookies) during orderly shutdown.
+        for tab in &mut self.tabs {
+            tab.webview.take();
+            if let Some(controller) = tab.controller.take() {
+                unsafe { let _ = controller.Close(); }
+            }
+        }
+        if let Some(panel) = self.ai_panel.take() {
+            if let Some(controller) = panel.controller {
+                unsafe { let _ = controller.Close(); }
+            }
+        }
+    }
+
     fn invalidate_sidebar(&self) {
         if !SIDEBAR_VISIBLE.with(|value| value.get()) {
             return;
@@ -2256,6 +2289,8 @@ struct Tab {
     is_newtab: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
+    bounds_initialized: bool,
+    controller_visible: bool,
 }
 
 struct AiPanel {
@@ -2270,6 +2305,7 @@ pub struct Browser {
     environment: ICoreWebView2Environment,
     address: HWND,
     sidebar: HWND,
+    webview_bounds: Option<RECT>,
     input_brush: HBRUSH,
     tabs: Vec<Tab>,
     active: usize,
@@ -3826,6 +3862,7 @@ unsafe extern "system" fn window_proc(
             LRESULT(brush.0 as isize)
         }
         WM_DESTROY => {
+            with_app(|app| app.shutdown());
             PostQuitMessage(0);
             LRESULT(0)
         }
