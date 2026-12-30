@@ -310,13 +310,21 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .upload-box input { width:100%; min-width:0; color:#aeb3c0; font-size:10px; }
 .setting-line { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:12px; color:#c3c6d0; font-size:11px; }
 .setting-line .customize-select { width:100px; }
-.widget-size-settings { display:grid; gap:10px; margin-top:12px; padding:12px; border:1px solid rgba(255,255,255,.07); border-radius:10px; background:rgba(255,255,255,.02); }
-.widget-scale-row { padding:10px 0; border-bottom:1px solid rgba(255,255,255,.06); }
+.widget-layout-open { width:100%; margin-top:12px; padding:11px 13px; border:1px solid rgba(138,180,248,.22); border-radius:11px; color:#e5edf9; background:rgba(103,132,179,.13); cursor:pointer; text-align:left; font-size:12px; font-weight:650; }
+.widget-layout-open:hover { background:rgba(103,132,179,.22); border-color:rgba(138,180,248,.4); }
+#widget-layout-overlay { z-index:1002; }
+.widget-layout-dialog { width:min(720px,100%); }
+.widget-layout-hint { margin:0 0 12px; color:#9da8ba; font-size:11px; line-height:1.55; }
+.widget-size-settings { display:grid; gap:10px; margin-top:10px; padding:12px; border:1px solid rgba(255,255,255,.07); border-radius:12px; background:rgba(255,255,255,.02); }
+.widget-scale-row { padding:11px 0; border-bottom:1px solid rgba(255,255,255,.06); }
 .widget-scale-row:last-child { border-bottom:0; padding-bottom:0; }
-.widget-scale-title { color:#e1e4ec; font-size:12px; font-weight:650; margin-bottom:7px; }
-.widget-scale-line { display:grid; grid-template-columns:52px minmax(0,1fr) 38px; align-items:center; gap:9px; margin-top:5px; color:#aeb4c1; font-size:10px; }
+.widget-scale-title { color:#e1e4ec; font-size:12px; font-weight:650; margin-bottom:8px; }
+.widget-scale-line { display:grid; grid-template-columns:52px minmax(0,1fr) 38px; align-items:center; gap:9px; margin-top:7px; color:#aeb4c1; font-size:10px; }
 .widget-scale-line input { width:100%; accent-color:#87a9dc; }
 .widget-scale-line output { color:#e6e9f0; text-align:right; font-variant-numeric:tabular-nums; }
+.widget-position-line { display:grid; grid-template-columns:52px minmax(0,1fr); align-items:center; gap:9px; margin:3px 0 9px; color:#aeb4c1; font-size:10px; }
+.widget-position-select { width:100%; padding:7px 9px; border:1px solid #454956; border-radius:8px; color:#eef1f7; background:#1b1d24; font:inherit; font-size:11px; }
+.widget-position-select:focus { outline:1px solid #87a9dc; }
 .tile-icon-size-line { display:grid; grid-template-columns:1fr minmax(100px,1.4fr) 44px; align-items:center; gap:10px; margin-top:12px; color:#c3c6d0; font-size:11px; }
 .tile-icon-size-line input { width:100%; accent-color:#87a9dc; }
 .tile-icon-size-line output { color:#e6e9f0; text-align:right; }
@@ -485,8 +493,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <label class="setting-check"><input id="widget-links" type="checkbox"> Мои ссылки</label>
       </div>
       <label class="setting-check"><input id="widget-sites" type="checkbox"> Показывать выбранные виджеты на сайтах (закрепить справа)</label>
-      <div class="widget-size-settings" id="widget-size-settings"></div>
-      <button class="customize-cancel" id="widget-layout-reset" type="button">Сбросить размеры и расположение</button>
+      <button class="widget-layout-open" id="open-widget-layout" type="button">Настроить размер и расположение виджетов →</button>
       <label class="tile-icon-size-line" for="tile-icon-size"><span>Размер иконок на главной</span><input id="tile-icon-size" type="range" min="16" max="64" step="2"><output id="tile-icon-size-value">29 px</output></label>
     </section>
     <section class="customize-section">
@@ -508,15 +515,33 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     </section>
     <section class="customize-section">
       <h3>Браузер</h3>
-      <label class="setting-check"><input id="adblock-toggle" type="checkbox"> Блокировка рекламы и трекеров (EasyList + EasyPrivacy)</label>
+      <label class="setting-check"><input id="adblock-toggle" type="checkbox"> Блокировка рекламы и трекеров (EasyList + uBlock + EasyPrivacy)</label>
       <div class="setting-line"><span>Скрывать полосу прокрутки через</span><select class="customize-select" id="scrollbar-delay"><option value="1">1 сек.</option><option value="2">2 сек.</option><option value="3">3 сек.</option><option value="4">4 сек.</option><option value="5">5 сек.</option></select></div>
-      <p class="customize-status">Используются сетевые и косметические правила EasyList и EasyPrivacy. Часть встроенной рекламы (например, объявления внутри видеопотока) может не блокироваться без нарушения воспроизведения.</p>
+      <p class="customize-status">Используются универсальные сетевые и косметические правила EasyList, uBlock filters, EasyPrivacy и RU AdList. Скрываются также рекламные блоки, встроенные в страницы. Реклама, встроенная непосредственно в видеопоток, может оставаться.</p>
     </section>
     <div class="customize-actions">
       <button class="customize-cancel" id="customize-cancel" type="button">Закрыть</button>
       <button class="customize-save" id="customize-save" type="button">Сохранить</button>
     </div>
     <p class="customize-status" id="customize-save-status" aria-live="polite"></p>
+  </section>
+</div>
+
+<div class="customize-overlay" id="widget-layout-overlay" aria-hidden="true">
+  <section class="customize-dialog widget-layout-dialog" role="dialog" aria-modal="true" aria-labelledby="widget-layout-title">
+    <header class="customize-head">
+      <div>
+        <div class="customize-kicker">RUSTV BROWSER · МАКЕТ</div>
+        <h2 id="widget-layout-title">Размер и расположение</h2>
+      </div>
+      <button class="customize-close" id="widget-layout-close-x" type="button" aria-label="Закрыть">×</button>
+    </header>
+    <p class="widget-layout-hint">Настрой каждый виджет отдельно. Масштаб ширины и высоты — от 0,5× до 5×. Положение задаёт порядок карточки на странице; можно также перетаскивать виджеты за значок ⠿ прямо на главной.</p>
+    <div class="widget-size-settings" id="widget-size-settings"></div>
+    <div class="customize-actions">
+      <button class="customize-cancel" id="widget-layout-reset" type="button">Сбросить</button>
+      <button class="customize-save" id="widget-layout-done" type="button">Готово</button>
+    </div>
   </section>
 </div>
 
@@ -572,6 +597,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   }
   const widgetBoard = buildWidgetBoard();
   const customizeOverlay = document.getElementById("customize-overlay");
+  const widgetLayoutOverlay = document.getElementById("widget-layout-overlay");
   const aiProviderSelect = document.getElementById("ai-provider-select");
   const customizeSaveStatus = document.getElementById("customize-save-status");
 
@@ -585,6 +611,22 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   }
   window.__rustvOpenCustomize = openCustomizePanel;
   document.getElementById("open-customize").addEventListener("click", openCustomizePanel);
+  const openWidgetLayout = () => {
+    applyWidgetSettings();
+    buildWidgetSizeControls();
+    widgetLayoutOverlay.classList.add("show");
+    widgetLayoutOverlay.setAttribute("aria-hidden", "false");
+  };
+  const closeWidgetLayout = () => {
+    widgetLayoutOverlay.classList.remove("show");
+    widgetLayoutOverlay.setAttribute("aria-hidden", "true");
+  };
+  document.getElementById("open-widget-layout").addEventListener("click", openWidgetLayout);
+  document.getElementById("widget-layout-close-x").addEventListener("click", closeWidgetLayout);
+  document.getElementById("widget-layout-done").addEventListener("click", closeWidgetLayout);
+  widgetLayoutOverlay.addEventListener("click", event => {
+    if (event.target === widgetLayoutOverlay) closeWidgetLayout();
+  });
 
   aiProviderSelect.value = INITIAL_AI_PROVIDER || "chatgpt";
   document.getElementById("customize-close").addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); closeCustomizePanel(); });
@@ -593,7 +635,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     if (event.target === customizeOverlay) closeCustomizePanel();
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && customizeOverlay.classList.contains("show")) closeCustomizePanel();
+    if (event.key === "Escape" && widgetLayoutOverlay.classList.contains("show")) {
+      closeWidgetLayout();
+    } else if (event.key === "Escape" && customizeOverlay.classList.contains("show")) {
+      closeCustomizePanel();
+    }
   });
 
   function collectWidgetSettings() {
@@ -680,6 +726,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   function buildWidgetSizeControls() {
     const host = document.getElementById("widget-size-settings");
     host.replaceChildren();
+    const order = Array.isArray(pageSettings.widgetOrder) && pageSettings.widgetOrder.length
+      ? pageSettings.widgetOrder
+      : [...DEFAULT_WIDGET_ORDER];
     DEFAULT_WIDGET_ORDER.forEach(id => {
       const row = document.createElement("div");
       row.className = "widget-scale-row";
@@ -687,6 +736,36 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       title.className = "widget-scale-title";
       title.textContent = WIDGET_LABELS[id];
       row.appendChild(title);
+
+      const positionLine = document.createElement("label");
+      positionLine.className = "widget-position-line";
+      const positionLabel = document.createElement("span");
+      positionLabel.textContent = "Место";
+      const position = document.createElement("select");
+      position.className = "widget-position-select";
+      position.setAttribute("aria-label", WIDGET_LABELS[id] + " — место на странице");
+      DEFAULT_WIDGET_ORDER.forEach((_, index) => {
+        const option = document.createElement("option");
+        option.value = String(index + 1);
+        option.textContent = (index + 1) + (index === 0 ? " · первым" : index === 1 ? " · вторым" : " · " + (index + 1) + "-м");
+        position.appendChild(option);
+      });
+      position.value = String(Math.max(1, order.indexOf(id) + 1));
+      position.addEventListener("change", () => {
+        const nextOrder = [...pageSettings.widgetOrder];
+        const oldIndex = nextOrder.indexOf(id);
+        if (oldIndex < 0) return;
+        const nextIndex = Math.max(0, Math.min(nextOrder.length - 1, Number(position.value) - 1));
+        nextOrder.splice(oldIndex, 1);
+        nextOrder.splice(nextIndex, 0, id);
+        pageSettings.widgetOrder = nextOrder;
+        applyWidgetSettings();
+        buildWidgetSizeControls();
+        sendSettings(false);
+      });
+      positionLine.append(positionLabel, position);
+      row.appendChild(positionLine);
+
       ["width", "height"].forEach(axis => {
         const line = document.createElement("label");
         line.className = "widget-scale-line";
@@ -760,8 +839,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-layout-reset").addEventListener("click", () => {
     pageSettings.widgetSizes = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.widgetSizes));
     pageSettings.widgetOrder = [...DEFAULT_WIDGET_ORDER];
-    buildWidgetSizeControls();
     applyWidgetSettings();
+    buildWidgetSizeControls();
     sendSettings(false);
   });
   document.getElementById("tile-icon-size").addEventListener("input", event => {
@@ -893,9 +972,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
     sendSettings(false);
   });
+  applyWidgetSettings();
   buildWidgetSizeControls();
   setupWidgetDragging();
-  applyWidgetSettings();
   renderTasks();
 
   function renderLinks() {
