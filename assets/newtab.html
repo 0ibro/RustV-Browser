@@ -233,6 +233,46 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   .search-hint { display: none; }
   .forecast-heading span { display: none; }
 }
+
+/* Personal widgets */
+[hidden] { display: none !important; }
+.brand-mark { overflow: hidden; position: relative; }
+.brand-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.extra-widgets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0 18px; }
+.widget-card { min-width: 0; min-height: 210px; padding: 18px; overflow: hidden; }
+.widget-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:13px; }
+.widget-title { font-size:13px; color:#e6e7ed; font-weight:650; }
+.widget-subtitle { font-size:10px; color:#9295a2; margin-top:3px; }
+.photo-frame { height:145px; border:1px dashed rgba(255,255,255,.16); border-radius:14px; background:rgba(255,255,255,.025); overflow:hidden; display:grid; place-items:center; color:#9da2b1; font-size:12px; text-align:center; }
+.photo-frame img { width:100%; height:100%; object-fit:cover; display:block; }
+.photo-prompt { padding:12px; line-height:1.6; }
+.photo-pick { margin-top:9px; }
+.todo-add { display:flex; gap:7px; margin-bottom:10px; }
+.todo-add input { min-width:0; flex:1; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#f0f1f5; padding:9px 10px; outline:none; font-size:12px; }
+.todo-add button, .timer-actions button { border:0; border-radius:9px; background:#667fae; color:#fff; padding:8px 11px; font-size:11px; font-weight:650; cursor:pointer; }
+.todo-list { display:flex; flex-direction:column; gap:6px; max-height:116px; overflow:auto; }
+.todo-item { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:9px; background:rgba(255,255,255,.035); min-width:0; }
+.todo-item input { accent-color:#86a8dc; }
+.todo-item span { flex:1; min-width:0; color:#dfe1e8; font-size:11px; overflow-wrap:anywhere; }
+.todo-item.done span { color:#858997; text-decoration:line-through; }
+.todo-remove { border:0; background:transparent; color:#a0a5b1; font-size:16px; cursor:pointer; padding:0 3px; }
+.todo-empty { color:#868b98; font-size:11px; padding:12px 4px; }
+.timer-face { font-size:39px; font-weight:600; letter-spacing:-.045em; font-variant-numeric:tabular-nums; margin:14px 0; color:#f1f2f6; }
+.timer-input { width:86px; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#fff; padding:8px; font-size:12px; }
+.timer-actions { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
+.timer-actions .secondary { background:#3c414e; }
+.setting-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:11px; }
+.setting-check { display:flex !important; align-items:center; gap:8px; padding:9px 10px; margin:0 !important; border:1px solid rgba(255,255,255,.075); border-radius:10px; background:rgba(255,255,255,.025); color:#d1d4de !important; font-size:11px !important; cursor:pointer; }
+.setting-check input { accent-color:#87a9dc; }
+.upload-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.upload-box { min-width:0; border:1px solid rgba(255,255,255,.08); background:rgba(255,255,255,.025); border-radius:11px; padding:10px; }
+.upload-box label { display:block; margin-bottom:7px; color:#c7cad4; font-size:11px; }
+.upload-box input { width:100%; min-width:0; color:#aeb3c0; font-size:10px; }
+.setting-line { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:12px; color:#c3c6d0; font-size:11px; }
+.setting-line .customize-select { width:100px; }
+@media (max-width:900px) { .extra-widgets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) { .extra-widgets { grid-template-columns:1fr; } .setting-grid,.upload-grid { grid-template-columns:1fr; } }
+
 </style>
 </head>
 <body>
@@ -277,6 +317,30 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       <div class="city-editor" id="city-editor">
         <input id="city-input" type="text" placeholder="Например, Баку" autocomplete="off">
         <button id="city-save" type="button">Сохранить</button>
+      </div>
+    </article>
+  </section>
+
+
+  <section class="extra-widgets" id="extra-widgets">
+    <article class="card widget-card photo-widget" id="photo-widget">
+      <header class="widget-head"><div><div class="widget-title">Моё фото</div><div class="widget-subtitle">Персональная фотография</div></div></header>
+      <div class="photo-frame" id="photo-frame"><div class="photo-prompt" id="photo-prompt">Здесь может быть твоя фотография.<br>Добавь её через персонализацию.</div><img id="photo-widget-image" alt="Моё фото" hidden></div>
+      <button class="ghost-button photo-pick" id="photo-widget-pick" type="button">Выбрать фото</button>
+    </article>
+    <article class="card widget-card todo-widget" id="todo-widget">
+      <header class="widget-head"><div><div class="widget-title">Список дел</div><div class="widget-subtitle">Задачи сохраняются в профиле</div></div></header>
+      <form class="todo-add" id="todo-form"><input id="todo-input" maxlength="140" placeholder="Добавить задачу…" autocomplete="off"><button type="submit">Добавить</button></form>
+      <div class="todo-list" id="todo-list"><div class="todo-empty">Пока нет задач</div></div>
+    </article>
+    <article class="card widget-card timer-widget" id="timer-widget">
+      <header class="widget-head"><div><div class="widget-title">Таймер</div><div class="widget-subtitle">Простой таймер без лишних окон</div></div></header>
+      <div class="timer-face" id="timer-face">05:00</div>
+      <div class="timer-actions">
+        <input class="timer-input" id="timer-minutes" type="number" min="1" max="180" value="5" aria-label="Минуты">
+        <span class="widget-subtitle">минут</span>
+        <button id="timer-start" type="button">Старт</button>
+        <button class="secondary" id="timer-reset" type="button">Сброс</button>
       </div>
     </article>
   </section>
@@ -358,6 +422,31 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       <p class="customize-status">Выбранный помощник будет открываться кнопкой «ИИ-помощник» в боковой панели.</p>
     </section>
 
+
+    <section class="customize-section">
+      <h3>Виджеты новой вкладки</h3>
+      <div class="setting-grid">
+        <label class="setting-check"><input id="widget-clock" type="checkbox"> Часы и дата</label>
+        <label class="setting-check"><input id="widget-weather" type="checkbox"> Погода и прогноз</label>
+        <label class="setting-check"><input id="widget-photo" type="checkbox"> Фото</label>
+        <label class="setting-check"><input id="widget-todo" type="checkbox"> Список дел</label>
+        <label class="setting-check"><input id="widget-timer" type="checkbox"> Таймер</label>
+      </div>
+    </section>
+    <section class="customize-section">
+      <h3>Фотографии</h3>
+      <div class="upload-grid">
+        <div class="upload-box"><label for="brand-photo-file">Фотография вместо значка RustV</label><input id="brand-photo-file" type="file" accept="image/*"></div>
+        <div class="upload-box"><label for="widget-photo-file">Фотография для виджета</label><input id="widget-photo-file" type="file" accept="image/*"></div>
+      </div>
+      <p class="customize-status">Изображения уменьшаются перед сохранением, чтобы не раздувать профиль браузера.</p>
+    </section>
+    <section class="customize-section">
+      <h3>Браузер</h3>
+      <label class="setting-check"><input id="adblock-toggle" type="checkbox"> Встроенная блокировка рекламных сетей</label>
+      <div class="setting-line"><span>Скрывать полосу прокрутки через</span><select class="customize-select" id="scrollbar-delay"><option value="1">1 сек.</option><option value="2">2 сек.</option><option value="3">3 сек.</option><option value="4">4 сек.</option><option value="5">5 сек.</option></select></div>
+      <p class="customize-status">На YouTube и Spotify часть рекламы использует те же домены, что и само видео или музыка, поэтому полное удаление всех объявлений без поломки воспроизведения не гарантируется.</p>
+    </section>
     <div class="customize-actions">
       <button class="customize-cancel" id="customize-cancel" type="button">Закрыть</button>
       <button class="customize-save" id="customize-save" type="button">Сохранить</button>
@@ -372,6 +461,16 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const SEARCH_PROVIDER = "__SEARCH_PROVIDER__";
   const INITIAL_AI_PROVIDER = __AI_PROVIDER_JSON__;
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
+  const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
+  const DEFAULT_SETTINGS = {
+    widgets: { clock: true, weather: true, photo: false, todo: true, timer: false },
+    iconImage: "", photoImage: "", tasks: [], scrollbarDelay: 2, adblockEnabled: true
+  };
+  const pageSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(INITIAL_SETTINGS && typeof INITIAL_SETTINGS === "object" ? INITIAL_SETTINGS : {}),
+    widgets: { ...DEFAULT_SETTINGS.widgets, ...(INITIAL_SETTINGS && INITIAL_SETTINGS.widgets || {}) }
+  };
   const customizeOverlay = document.getElementById("customize-overlay");
   const aiProviderSelect = document.getElementById("ai-provider-select");
   const customizeSaveStatus = document.getElementById("customize-save-status");
@@ -395,16 +494,207 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     if (event.key === "Escape" && customizeOverlay.classList.contains("show")) closeCustomizePanel();
   });
 
-  document.getElementById("customize-save").addEventListener("click", () => {
+  function collectWidgetSettings() {
+    pageSettings.ai = aiProviderSelect.value;
+    pageSettings.widgets = {
+      clock: document.getElementById("widget-clock").checked,
+      weather: document.getElementById("widget-weather").checked,
+      photo: document.getElementById("widget-photo").checked,
+      todo: document.getElementById("widget-todo").checked,
+      timer: document.getElementById("widget-timer").checked
+    };
+    pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
+    pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
+  }
+  function sendSettings() {
+    collectWidgetSettings();
     if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== "function") {
       customizeSaveStatus.textContent = "Не удалось связаться с RustV Browser.";
       return;
     }
-    customizeSaveStatus.textContent = "Сохраняем настройки…";
-    window.chrome.webview.postMessage({
-      type: "rustv-settings",
-      payload: { ai: aiProviderSelect.value }
+    customizeSaveStatus.textContent = "Сохраняем…";
+    window.chrome.webview.postMessage({ type: "rustv-settings", payload: pageSettings });
+  }
+  window.__rustvSettingsSaved = () => { customizeSaveStatus.textContent = "Сохранено"; };
+  document.getElementById("customize-save").addEventListener("click", () => {
+    sendSettings();
+  });
+
+
+  function applyWidgetSettings() {
+    document.querySelector(".time-card").hidden = !pageSettings.widgets.clock;
+    document.querySelector(".weather-card").hidden = !pageSettings.widgets.weather;
+    document.getElementById("forecast-details").hidden = !pageSettings.widgets.weather;
+    document.getElementById("photo-widget").hidden = !pageSettings.widgets.photo;
+    document.getElementById("todo-widget").hidden = !pageSettings.widgets.todo;
+    document.getElementById("timer-widget").hidden = !pageSettings.widgets.timer;
+    document.getElementById("extra-widgets").hidden =
+      !pageSettings.widgets.photo && !pageSettings.widgets.todo && !pageSettings.widgets.timer;
+    const mark = document.querySelector(".brand-mark");
+    mark.textContent = "R";
+    if (typeof pageSettings.iconImage === "string" && pageSettings.iconImage.startsWith("data:image/")) {
+      const image = document.createElement("img");
+      image.src = pageSettings.iconImage;
+      image.alt = "Личная иконка";
+      mark.replaceChildren(image);
+    }
+    const photo = document.getElementById("photo-widget-image");
+    if (typeof pageSettings.photoImage === "string" && pageSettings.photoImage.startsWith("data:image/")) {
+      photo.src = pageSettings.photoImage;
+      photo.hidden = false;
+      document.getElementById("photo-prompt").hidden = true;
+    } else {
+      photo.hidden = true;
+      document.getElementById("photo-prompt").hidden = false;
+    }
+  }
+  function renderTasks() {
+    const list = document.getElementById("todo-list");
+    list.replaceChildren();
+    const tasks = Array.isArray(pageSettings.tasks) ? pageSettings.tasks : [];
+    if (!tasks.length) {
+      const empty = document.createElement("div");
+      empty.className = "todo-empty";
+      empty.textContent = "Пока нет задач";
+      list.append(empty);
+      return;
+    }
+    tasks.forEach((task, index) => {
+      const item = document.createElement("label");
+      item.className = "todo-item" + (task.done ? " done" : "");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = !!task.done;
+      check.addEventListener("change", () => { task.done = check.checked; item.classList.toggle("done", task.done); sendSettings(); });
+      const title = document.createElement("span");
+      title.textContent = String(task.text || "");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "todo-remove";
+      remove.textContent = "×";
+      remove.title = "Удалить задачу";
+      remove.addEventListener("click", event => {
+        event.preventDefault();
+        pageSettings.tasks.splice(index, 1);
+        renderTasks();
+        sendSettings();
+      });
+      item.append(check, title, remove);
+      list.append(item);
     });
+  }
+  document.getElementById("todo-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const input = document.getElementById("todo-input");
+    const text = input.value.trim();
+    if (!text) return;
+    if (!Array.isArray(pageSettings.tasks)) pageSettings.tasks = [];
+    if (pageSettings.tasks.length >= 40) {
+      customizeSaveStatus.textContent = "Можно добавить не больше 40 задач.";
+      return;
+    }
+    pageSettings.tasks.push({ text: text.slice(0, 140), done: false });
+    input.value = "";
+    renderTasks();
+    sendSettings();
+  });
+  document.getElementById("widget-photo-pick").addEventListener("click", () => document.getElementById("widget-photo-file").click());
+  function resizeImageFile(file, maxWidth, maxHeight, callback) {
+    if (!file || !file.type || !file.type.startsWith("image/")) {
+      customizeSaveStatus.textContent = "Выбери файл изображения.";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => { customizeSaveStatus.textContent = "Не удалось прочитать изображение."; };
+    reader.onload = () => {
+      const source = new Image();
+      source.onerror = () => { customizeSaveStatus.textContent = "Не удалось открыть изображение."; };
+      source.onload = () => {
+        const scale = Math.min(1, maxWidth / source.naturalWidth, maxHeight / source.naturalHeight);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(source.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(source.naturalHeight * scale));
+        const context = canvas.getContext("2d");
+        if (!context) { customizeSaveStatus.textContent = "Не удалось обработать изображение."; return; }
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        let data = canvas.toDataURL("image/jpeg", 0.78);
+        if (data.length > 480000) data = canvas.toDataURL("image/jpeg", 0.58);
+        if (data.length > 520000) {
+          customizeSaveStatus.textContent = "Файл слишком большой даже после сжатия. Выбери другое фото.";
+          return;
+        }
+        callback(data);
+      };
+      source.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  }
+  document.getElementById("brand-photo-file").addEventListener("change", event => {
+    resizeImageFile(event.target.files && event.target.files[0], 256, 256, data => {
+      pageSettings.iconImage = data;
+      applyWidgetSettings();
+      customizeSaveStatus.textContent = "Иконка готова. Нажми «Сохранить».";
+    });
+  });
+  document.getElementById("widget-photo-file").addEventListener("change", event => {
+    resizeImageFile(event.target.files && event.target.files[0], 1280, 800, data => {
+      pageSettings.photoImage = data;
+      applyWidgetSettings();
+      customizeSaveStatus.textContent = "Фото готово. Нажми «Сохранить».";
+    });
+  });
+  document.getElementById("widget-clock").checked = !!pageSettings.widgets.clock;
+  document.getElementById("widget-weather").checked = !!pageSettings.widgets.weather;
+  document.getElementById("widget-photo").checked = !!pageSettings.widgets.photo;
+  document.getElementById("widget-todo").checked = !!pageSettings.widgets.todo;
+  document.getElementById("widget-timer").checked = !!pageSettings.widgets.timer;
+  document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
+  document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
+  document.getElementById("scrollbar-delay").addEventListener("change", () => {
+    pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
+    sendSettings();
+  });
+  document.getElementById("adblock-toggle").addEventListener("change", () => sendSettings());
+  applyWidgetSettings();
+  renderTasks();
+
+  let timerSeconds = 300;
+  let timerInterval = null;
+  const timerFace = document.getElementById("timer-face");
+  function paintTimer() {
+    const mins = Math.floor(timerSeconds / 60);
+    const secs = timerSeconds % 60;
+    timerFace.textContent = String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+  }
+  document.getElementById("timer-start").addEventListener("click", () => {
+    const button = document.getElementById("timer-start");
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      button.textContent = "Продолжить";
+      return;
+    }
+    if (timerSeconds <= 0) {
+      timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
+    }
+    button.textContent = "Пауза";
+    timerInterval = window.setInterval(() => {
+      timerSeconds = Math.max(0, timerSeconds - 1);
+      paintTimer();
+      if (timerSeconds === 0) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+        button.textContent = "Старт";
+        timerFace.textContent = "Время!";
+      }
+    }, 1000);
+  });
+  document.getElementById("timer-reset").addEventListener("click", () => {
+    if (timerInterval) clearInterval(timerInterval);
+    timerInterval = null;
+    timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
+    document.getElementById("timer-start").textContent = "Старт";
+    paintTimer();
   });
 
   if (OPEN_CUSTOMIZE) openCustomizePanel();
