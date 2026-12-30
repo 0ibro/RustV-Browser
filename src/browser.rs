@@ -2829,6 +2829,12 @@ fn app_client_width(hwnd: HWND) -> i32 {
     rect.right - rect.left
 }
 
+fn app_client_height(hwnd: HWND) -> i32 {
+    let mut rect = RECT::default();
+    unsafe { let _ = GetClientRect(hwnd, &mut rect); }
+    rect.bottom - rect.top
+}
+
 fn tab_width_for(width: i32, count: usize) -> i32 {
     let visible_count = count.max(1) as i32;
     let right_reserved = WINDOW_BUTTON_WIDTH * 3 + 40;
