@@ -802,85 +802,121 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
         let script = format!(
-            r#"(() => {{
-              const css = {css_json};
+            r#"(() => {{{{
+              const css = {{css_json}};
               const active = window.__rustvInitialAdblock !== false;
               let style = document.getElementById("rustv-easylist-cosmetic-style");
-              if (!style) {{
+              if (!style) {{{{
                 style = document.createElement("style");
                 style.id = "rustv-easylist-cosmetic-style";
                 (document.head || document.documentElement).appendChild(style);
-              }}
+              }}}}
               style.textContent = css;
               style.disabled = !active;
               if (!active || window.__rustvAdblockScannerStarted || !window.chrome || !window.chrome.webview) return;
+
+              // Keep cosmetic scanning bounded on large dynamic pages.
               window.__rustvAdblockScannerStarted = true;
+              const MAX_NAMES = 1800;
+              const MAX_MESSAGES = 14;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
               const pendingIds = new Set();
               let flushTimer = 0;
-              const flush = () => {{
-                flushTimer = 0;
-                const classes = Array.from(pendingClasses);
-                const ids = Array.from(pendingIds);
-                pendingClasses.clear();
-                pendingIds.clear();
-                while (classes.length || ids.length) {{
-                  const batchClasses = classes.splice(0, 120);
-                  const batchIds = ids.splice(0, 120);
-                  try {{
-                    window.chrome.webview.postMessage({{
-                      type: "rustv-adblock-dom", classes: batchClasses, ids: batchIds
-                    }});
-                  }} catch (_) {{}}
-                }}
-              }};
-              const queueFlush = () => {{
-                if (!flushTimer) flushTimer = setTimeout(flush, 45);
-              }};
-              const collectElement = element => {{
-                if (!element || element.nodeType !== 1) return;
+              let sentMessages = 0;
+              let observer = null;
+
+              const collectElement = element => {{{{
+                if (!element || element.nodeType !== 1 || seenClasses.size + seenIds.size >= MAX_NAMES) return;
                 const rawClass = typeof element.className === "string"
                   ? element.className : (element.getAttribute && element.getAttribute("class")) || "";
-                for (const name of rawClass.split(/\s+/)) {{
-                  if (name && name.length <= 100 && !seenClasses.has(name) && seenClasses.size < 12000) {{
+                const names = rawClass.split(/\\s+/);
+                for (let i = 0; i < names.length && i < 8; i++) {{{{
+                  const name = names[i];
+                  if (name && name.length <= 100 && !seenClasses.has(name) && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
                     seenClasses.add(name);
                     pendingClasses.add(name);
-                  }}
-                }}
+                  }}}}
+                }}}}
                 const id = element.id || "";
-                if (id && id.length <= 120 && !seenIds.has(id) && seenIds.size < 12000) {{
+                if (id && id.length <= 120 && !seenIds.has(id) && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
                   seenIds.add(id);
                   pendingIds.add(id);
+                }}}}
+              }}}};
+
+              const collectTree = (node, limit) => {{{{
+                if (!node || node.nodeType !== 1) return 0;
+                const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+                let current = node;
+                let visited = 0;
+                while (current && visited < limit && seenClasses.size + seenIds.size < MAX_NAMES) {{{{
+                  collectElement(current);
+                  visited++;
+                  current = walker.nextNode();
+                }}}}
+                return visited;
+              }}}};
+
+              const queueFlush = () => {{{{
+                if (!flushTimer && (pendingClasses.size || pendingIds.size)) {{
+                  flushTimer = window.setTimeout(flush, 160);
                 }}
-                if (pendingClasses.size + pendingIds.size >= 100) queueFlush();
-              }};
-              const collectTree = node => {{
-                if (!node) return;
-                if (node.nodeType === 1) {{
-                  collectElement(node);
-                  const descendants = node.querySelectorAll ? node.querySelectorAll("[class],[id]") : [];
-                  for (const child of descendants) collectElement(child);
-                }}
-              }};
+              }}}};
+
+              const flush = () => {{{{
+                flushTimer = 0;
+                if (sentMessages >= MAX_MESSAGES) {{{{
+                  if (observer) observer.disconnect();
+                  return;
+                }}}}
+                const classes = Array.from(pendingClasses).slice(0, 120);
+                const ids = Array.from(pendingIds).slice(0, 120);
+                for (const value of classes) pendingClasses.delete(value);
+                for (const value of ids) pendingIds.delete(value);
+                if (classes.length || ids.length) {{{{
+                  try {{{{
+                    window.chrome.webview.postMessage({{{{
+                      type: "rustv-adblock-dom", classes, ids
+                    }}}});
+                    sentMessages++;
+                  }}}} catch (_) {{{{}}}}
+                }}}}
+                if (pendingClasses.size || pendingIds.size) queueFlush();
+              }}}};
+
               const root = document.documentElement;
               if (!root) return;
-              collectTree(root);
+              collectTree(root, 1800);
               queueFlush();
-              const observer = new MutationObserver(records => {{
-                for (const record of records) {{
-                  if (record.type === "attributes") collectElement(record.target);
-                  else for (const node of record.addedNodes) collectTree(node);
-                }}
+
+              observer = new MutationObserver(records => {{{{
+                let nodeBudget = 240;
+                for (const record of records) {{{{
+                  if (record.type === "attributes") {{{{
+                    collectElement(record.target);
+                  }}}} else {{{{
+                    for (const node of record.addedNodes) {{{{
+                      if (nodeBudget <= 0) break;
+                      if (node && node.nodeType === 1) {{{{
+                        nodeBudget -= collectTree(node, Math.min(80, nodeBudget));
+                      }}}}
+                    }}}}
+                  }}}}
+                  if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) break;
+                }}}}
                 if (pendingClasses.size || pendingIds.size) queueFlush();
-              }});
-              observer.observe(root, {{
+                if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) {{{{
+                  if (observer) observer.disconnect();
+                }}}}
+              }}}});
+              observer.observe(root, {{{{
                 childList: true, subtree: true, attributes: true,
                 attributeFilter: ["class", "id"]
-              }});
+              }}}});
               window.__rustvAdblockObserver = observer;
-            }})();"#
+            }}}})();"#
         );
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
@@ -3276,6 +3312,13 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
         if(easyStyle) easyStyle.disabled=!active;
         var genericStyle=document.getElementById('rustv-generic-cosmetic-style');
         if(genericStyle) genericStyle.disabled=!active;
+        if(!active){{
+          if(window.__rustvAdblockObserver){{
+            try{{window.__rustvAdblockObserver.disconnect();}}catch(_){{}}
+            window.__rustvAdblockObserver=null;
+          }}
+          window.__rustvAdblockScannerStarted=false;
+        }}
       }};
       var attachAdStyle=function(){{
         if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
