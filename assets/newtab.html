@@ -111,8 +111,7 @@ button { color: inherit; }
 }
 .forecast-card { margin-top: 14px; padding: 17px 20px; overflow: hidden; }
 .forecast-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:34px; padding:0; cursor:pointer; }
-.forecast-heading::after { content:"⌄"; flex:0 0 auto; margin-left:auto; color:#b8c2d3; font-size:22px; line-height:1; padding:3px 8px; border:1px solid rgba(255,255,255,.12); border-radius:9px; background:rgba(255,255,255,.035); }
-details.forecast-card > summary::after { content:none; }
+details.forecast-card > summary::after { content:"⌄"; flex:0 0 auto; margin-left:auto; color:#b8c2d3; font-size:22px; line-height:1; padding:3px 8px; border:1px solid rgba(255,255,255,.12); border-radius:9px; background:rgba(255,255,255,.035); }
 details.forecast-card > summary:hover::after { background:rgba(255,255,255,.08); }
 .forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
 .forecast-heading span { color: #858792; font-size: 11px; }
@@ -363,11 +362,6 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     </article>
     <article class="card widget-card links-widget" id="links-widget" hidden>
       <header class="widget-head"><div><div class="widget-title">Мои ссылки</div><div class="widget-subtitle">Твои сайты в одном месте</div></div></header>
-      <form class="links-form" id="links-form">
-        <input id="link-title" maxlength="40" placeholder="Название" aria-label="Название ссылки">
-        <input id="link-url" maxlength="500" placeholder="https://example.com" aria-label="Адрес сайта">
-        <button type="submit">+</button>
-      </form>
       <div class="my-link-list" id="my-link-list"><div class="todo-empty">Добавь первую ссылку</div></div>
     </article>
   </section>
@@ -468,6 +462,15 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <div class="upload-box"><label for="widget-photo-file">Фотография для виджета</label><input id="widget-photo-file" type="file" accept="image/*"></div>
       </div>
       <p class="customize-status">Изображения уменьшаются перед сохранением, чтобы не раздувать профиль браузера.</p>
+    </section>
+    <section class="customize-section">
+      <h3>Мои ссылки</h3>
+      <form class="links-form" id="links-form">
+        <input id="link-title" maxlength="40" placeholder="Название" aria-label="Название ссылки">
+        <input id="link-url" maxlength="500" placeholder="https://example.com" aria-label="Адрес сайта">
+        <button type="submit">Добавить</button>
+      </form>
+      <p class="customize-status">Ссылки появятся на новой вкладке, когда включён виджет «Мои ссылки».</p>
     </section>
     <section class="customize-section">
       <h3>Браузер</h3>
@@ -925,14 +928,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     if ([96, 99].includes(code)) return ["strong_thunderstorms.svg", "Сильная гроза", "⛈️"];
     return ["partly_cloudy_day.svg", "Погодные условия", "⛅"];
   }
-  function googleWeatherIcon(name) {
-    return "https://cdn.jsdelivr.net/gh/mrdarrengriffin/google-weather-icons@main/sets/set-4/light/" + name;
-  }
-  function iconMarkup(name, alt, emoji) {
-    const safeAlt = alt.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  function iconMarkup(_name, _alt, emoji) {
     const safeEmoji = emoji || "⛅";
-    return '<span class="weather-icon-wrap"><img src="' + googleWeatherIcon(name) + '" alt="' + safeAlt +
-      '" loading="lazy" decoding="async" onerror="this.parentElement.classList.add(\'failed\')"><span class="weather-fallback" aria-hidden="true">' +
+    return '<span class="weather-icon-wrap"><span class="weather-fallback" aria-hidden="true" style="display:block">' +
       safeEmoji + '</span></span>';
   }
   function hourLabel(value, index) {
