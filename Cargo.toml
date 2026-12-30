@@ -15,7 +15,7 @@ name = "rustv-setup"
 path = "src/installer.rs"
 
 [dependencies]
-adblock = "0.14"
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.10"
