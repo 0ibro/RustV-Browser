@@ -105,27 +105,35 @@ button { color: inherit; }
   border: 0; border-radius: 10px; padding: 0 14px; background: #667fae;
   color: white; cursor: pointer; font-size: 12px; font-weight: 650;
 }
-.forecast-card { margin-top: 14px; padding: 17px 20px; }
+.forecast-card { margin-top: 14px; padding: 17px 20px; overflow: hidden; }
 .forecast-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
 .forecast-heading span { color: #858792; font-size: 11px; }
 details.forecast-card > summary { list-style: none; cursor: pointer; user-select: none; }
 details.forecast-card > summary::-webkit-details-marker { display: none; }
-details.forecast-card > summary::after { content: "⌄"; color: #aeb6c4; font-size: 17px; line-height: 1; margin-left: auto; transition: transform .16s; }
+details.forecast-card > summary::after { content: "⌄"; color: #aeb6c4; font-size: 18px; line-height: 1; margin-left: 8px; transition: transform .28s ease; }
 details.forecast-card[open] > summary::after { transform: rotate(180deg); }
-.forecast-toggle-label { color: #8fabc9 !important; font-size: 11px; margin-left: 4px; }
-.forecast-content { padding-top: 14px; }
+.forecast-heading-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; min-width: 0; }
+.forecast-toggle-label { color: #8fabc9 !important; font-size: 11px; margin-left: auto; white-space: nowrap; }
+.forecast-content { display: grid; grid-template-rows: 0fr; opacity: 0; padding-top: 0; transition: grid-template-rows .32s ease, opacity .24s ease, padding-top .32s ease; }
+details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opacity: 1; padding-top: 15px; }
+.forecast-inner { min-height: 0; overflow: hidden; }
+.forecast-section + .forecast-section { margin-top: 16px; padding-top: 15px; border-top: 1px solid rgba(255,255,255,.075); }
+.forecast-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 1px 10px; }
+.forecast-section-heading h3 { margin: 0; color: #dfe0e8; font-size: 12px; font-weight: 650; }
+.forecast-section-heading span { color: #858792; font-size: 10px; }
 .hourly-list { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px; }
 .hour {
   display: flex; align-items: center; flex-direction: column; gap: 7px;
   padding: 10px 5px 9px; border-radius: 12px; background: rgba(255,255,255,.032);
-  min-width: 0;
+  min-width: 0; transition: background .18s, transform .18s;
 }
+.hour:hover { background: rgba(255,255,255,.06); transform: translateY(-2px); }
 .hour-time { color: #a6a7b1; font-size: 11px; }
 .hour-icon { font-size: 22px; line-height: 1.1; }
 .hour-temp { color: #ececf1; font-size: 14px; font-weight: 650; }
 .hour-rain { color: #8fb9e9; font-size: 10px; min-height: 12px; }
-.daily-list { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 7px; margin-top: 11px; }
+.daily-list { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 7px; margin-top: 0; }
 .day {
   display: flex; align-items: center; flex-direction: column; gap: 6px;
   padding: 9px 4px; border-radius: 11px; border: 1px solid rgba(255,255,255,.04);
@@ -135,7 +143,22 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
 .day-icon { font-size: 19px; line-height: 1; }
 .day-range { color: #dfdfe7; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .day-rain { color: #86b4e8; font-size: 10px; }
-.search { margin: 23px 0 27px; position: relative; }
+.bookmark-area { margin: 22px 0 26px; animation: rise-in .48s .13s both; }
+.bookmark-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
+.bookmark-card {
+  min-width: 0; min-height: 68px; display: flex; align-items: center; gap: 11px;
+  padding: 11px 13px; border: 1px solid rgba(255,255,255,.065); border-radius: 14px;
+  color: inherit; text-decoration: none; background: rgba(35,36,44,.82);
+  transition: transform .18s ease, background .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.bookmark-card:hover { transform: translateY(-2px); background: #2a2c35; border-color: rgba(172,190,220,.24); box-shadow: 0 9px 22px rgba(0,0,0,.14); }
+.bookmark-favicon { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; background: rgba(255,255,255,.07); color: #b9c8e4; font-size: 17px; overflow: hidden; }
+.bookmark-favicon img { width: 23px; height: 23px; object-fit: contain; }
+.bookmark-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bookmark-name { color: #e4e5ec; font-size: 12px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bookmark-url { color: #858894; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bookmark-empty { grid-column: 1 / -1; padding: 17px 18px; border: 1px dashed rgba(255,255,255,.11); border-radius: 14px; color: #9295a1; font-size: 12px; }
+.search { margin: 23px 0 22px; position: relative; }
 .search-box {
   height: 58px; display: flex; align-items: center; gap: 13px; padding: 0 17px;
   background: #24252d; border: 1px solid #3a3b46; border-radius: 17px;
@@ -179,6 +202,16 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
 .duckduckgo { background: #f1a340; }
 .footer { margin-top: 21px; color: #70727c; font-size: 10px; display: flex; justify-content: space-between; gap: 10px; }
 .status { color: #777984; font-size: 10px; text-align: right; }
+@keyframes rise-in { from { opacity: 0; transform: translateY(11px); } to { opacity: 1; transform: translateY(0); } }
+.top { animation: rise-in .42s ease both; }
+.dashboard { animation: rise-in .48s .04s both; }
+#forecast-details { animation: rise-in .48s .08s both; }
+.search { animation: rise-in .48s .11s both; }
+.bookmark-card { animation: rise-in .34s ease both; }
+.tile { animation: rise-in .38s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
 @media (max-width: 900px) {
   .page { width: min(100% - 32px, 700px); padding-top: 25px; }
   .dashboard { grid-template-columns: 1fr; }
@@ -246,22 +279,29 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
     </article>
   </section>
 
-  <details class="card forecast-card" id="hourly-forecast">
+  <details class="card forecast-card" id="forecast-details">
     <summary class="forecast-heading">
-      <h2>Почасовой прогноз</h2>
-      <span id="forecast-location">Ближайшие часы</span>
+      <div class="forecast-heading-copy">
+        <h2>Прогноз погоды</h2>
+        <span id="forecast-location">Почасовой и на 7 дней · Баку</span>
+      </div>
       <span class="forecast-toggle-label" id="forecast-toggle-label">Показать</span>
     </summary>
     <div class="forecast-content">
-      <div class="hourly-list" id="hourly-list">
-        <div class="hour"><span class="hour-time">Сейчас</span><span class="hour-icon">—</span><span class="hour-temp">—°</span><span class="hour-rain">—</span></div>
+      <div class="forecast-inner">
+        <section class="forecast-section">
+          <div class="forecast-section-heading"><h3>Почасовой прогноз</h3><span>Ближайшие часы</span></div>
+          <div class="hourly-list" id="hourly-list">
+            <div class="hour"><span class="hour-time">Сейчас</span><span class="hour-icon">—</span><span class="hour-temp">—°</span><span class="hour-rain">—</span></div>
+          </div>
+        </section>
+        <section class="forecast-section">
+          <div class="forecast-section-heading"><h3>Прогноз на 7 дней</h3><span>Температура и осадки</span></div>
+          <div class="daily-list" id="daily-list"></div>
+        </section>
       </div>
     </div>
   </details>
-  <section class="card forecast-card">
-    <div class="forecast-heading" style="margin-bottom:13px"><h2>Прогноз на 7 дней</h2><span>Температура и осадки</span></div>
-    <div class="daily-list" id="daily-list"></div>
-  </section>
 
   <form class="search" id="search-form">
     <div class="search-box">
@@ -272,7 +312,17 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
     </div>
   </form>
 
-  <div class="section-title">
+  <section class="bookmark-area">
+    <div class="section-title">
+      <h2>Закладки</h2>
+      <span>Добавляй страницы кнопкой ☆ в панели браузера</span>
+    </div>
+    <div class="bookmark-grid" id="bookmark-grid">
+      <div class="bookmark-empty">Закладок пока нет. Открой страницу и нажми звёздочку в панели браузера.</div>
+    </div>
+  </section>
+
+  <div class="section-title" id="quick-access-title">
     <h2>Быстрый доступ</h2>
     <span>Любимые сайты в один клик</span>
   </div>
@@ -296,8 +346,62 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
 (() => {
   "use strict";
   const SEARCH_PROVIDER = "__SEARCH_PROVIDER__";
+  const INITIAL_BOOKMARKS = __BOOKMARKS_JSON__;
   const providerNames = { google: "Google", duckduckgo: "DuckDuckGo", duck: "Duck.com", youtube: "YouTube", wikipedia: "Wikipedia" };
   document.getElementById("provider-label").textContent = providerNames[SEARCH_PROVIDER] || "Google";
+
+  function renderBookmarks() {
+    const grid = document.getElementById("bookmark-grid");
+    if (!grid) return;
+    grid.replaceChildren();
+    let count = 0;
+    for (const entry of Array.isArray(INITIAL_BOOKMARKS) ? INITIAL_BOOKMARKS : []) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const title = String(entry[0] || "").trim();
+      const address = String(entry[1] || "").trim();
+      let parsed;
+      try { parsed = new URL(address); } catch (_) { continue; }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+
+      const card = document.createElement("a");
+      card.className = "bookmark-card";
+      card.href = parsed.href;
+      card.title = title || parsed.hostname;
+
+      const favicon = document.createElement("span");
+      favicon.className = "bookmark-favicon";
+      const image = document.createElement("img");
+      image.alt = "";
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.src = "https://www.google.com/s2/favicons?domain_url=" + encodeURIComponent(parsed.href) + "&sz=128";
+      image.addEventListener("error", () => {
+        favicon.textContent = "◇";
+      }, { once: true });
+      favicon.appendChild(image);
+
+      const copy = document.createElement("span");
+      copy.className = "bookmark-copy";
+      const name = document.createElement("span");
+      name.className = "bookmark-name";
+      name.textContent = title || parsed.hostname;
+      const host = document.createElement("span");
+      host.className = "bookmark-url";
+      host.textContent = parsed.hostname;
+      copy.append(name, host);
+      card.append(favicon, copy);
+      grid.appendChild(card);
+      count++;
+      if (count >= 16) break;
+    }
+    if (count === 0) {
+      const empty = document.createElement("div");
+      empty.className = "bookmark-empty";
+      empty.textContent = "Закладок пока нет. Открой страницу и нажми звёздочку в панели браузера.";
+      grid.appendChild(empty);
+    }
+  }
+  renderBookmarks();
 
   const clock = document.getElementById("clock");
   const date = document.getElementById("date");
@@ -432,7 +536,7 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
 
   async function loadWeather() {
     weatherPlace.textContent = "Погода · " + place.name;
-    document.getElementById("forecast-location").textContent = "Ближайшие часы · " + place.name;
+    document.getElementById("forecast-location").textContent = "Часовой и на 7 дней · " + place.name;
     weatherDescription.textContent = "Обновляем данные…";
     status.textContent = "Подключаемся к погодному сервису";
     unitToggle.textContent = unit === "fahrenheit" ? "°F" : "°C";
@@ -487,10 +591,10 @@ details.forecast-card[open] > summary::after { transform: rotate(180deg); }
     }
   }
 
-  const hourlyDetails = document.getElementById("hourly-forecast");
-  const hourlyToggleLabel = document.getElementById("forecast-toggle-label");
-  hourlyDetails.addEventListener("toggle", () => {
-    hourlyToggleLabel.textContent = hourlyDetails.open ? "Скрыть" : "Показать";
+  const forecastDetails = document.getElementById("forecast-details");
+  const forecastToggleLabel = document.getElementById("forecast-toggle-label");
+  forecastDetails.addEventListener("toggle", () => {
+    forecastToggleLabel.textContent = forecastDetails.open ? "Скрыть" : "Показать";
   });
 
   document.getElementById("change-city").addEventListener("click", () => {
