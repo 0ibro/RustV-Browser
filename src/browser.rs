@@ -2502,7 +2502,7 @@ fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
     COLORREF((red as u32) | ((green as u32) << 8) | ((blue as u32) << 16))
 }
 
-fn fill_rect(hdc: HDC, rect: RECT, color: COLORREF) {unsafe fn set_popup_border_color(hwnd: HWND, color: COLORREF) {
+unsafe fn set_popup_border_color(hwnd: HWND, color: COLORREF) {
     let value = color.0;
     let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
         hwnd,
@@ -2512,7 +2512,7 @@ fn fill_rect(hdc: HDC, rect: RECT, color: COLORREF) {unsafe fn set_popup_border_
     );
 }
 
-
+fn fill_rect(hdc: HDC, rect: RECT, color: COLORREF) {
     unsafe {
         let brush = CreateSolidBrush(color);
         let _ = FillRect(hdc, &rect, brush);
