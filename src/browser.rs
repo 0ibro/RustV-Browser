@@ -61,6 +61,7 @@ const MENU_APP_IMPORT_FIREFOX: usize = 6211;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const AI_PANEL_SUBCLASS_ID: usize = 5;
 const AI_PANEL_HEADER_HEIGHT: i32 = 44;
+const AI_PANEL_WIDTH: i32 = 384;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
@@ -85,6 +86,7 @@ thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
     static APP_MENU_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
+    static WINDOW_CONTROL_HOVER: Cell<i32> = const { Cell::new(-1) };
     static APP_MENU_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGES_WINDOW: Cell<isize> = const { Cell::new(0) };
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
@@ -248,8 +250,8 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
         let work = monitor_info.rcWork;
         let work_width = (work.right - work.left).max(800);
         let work_height = (work.bottom - work.top).max(600);
-        let window_width = 1320.min(work_width - 48).max(760);
-        let window_height = 860.min(work_height - 48).max(520);
+        let window_width = 1180.min(work_width - 96).max(760);
+        let window_height = 700.min(work_height - 96).max(520);
         let window_x = work.left + (work_width - window_width) / 2;
         let window_y = work.top + (work_height - window_height) / 2;
 
@@ -578,7 +580,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                             if message.len() <= 1_250 * 1024 {
                                 with_app(|app| {
                                     if let Some(index) = app.tab_index(tab_id) {
-                                        if app.tabs[index].is_newtab {
+                                        let message_type = serde_json::from_str::<serde_json::Value>(&message)
+                                            .ok()
+                                            .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
+                                            .unwrap_or_default();
+                                        if message_type == "rustv-navigate" {
+                                            app.navigate_tab_from_newtab(tab_id, &message);
+                                        } else if app.tabs[index].is_newtab {
                                             app.save_newtab_settings(tab_id, &message);
                                         } else if app.tabs[index].url == "rustv://passwords" {
                                             app.handle_password_manager_message(tab_id, &message);
@@ -968,6 +976,26 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
+    fn navigate_tab_from_newtab(&mut self, tab_id: usize, message: &str) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return; };
+        if value.get("type").and_then(|item| item.as_str()) != Some("rustv-navigate") { return; }
+        let Some(raw_url) = value.get("url").and_then(|item| item.as_str()) else { return; };
+        let Ok(parsed) = Url::parse(raw_url) else { return; };
+        if !matches!(parsed.scheme(), "http" | "https") { return; }
+        let url = parsed.to_string();
+        let Some(index) = self.tab_index(tab_id) else { return; };
+        if !self.tabs[index].is_newtab { return; }
+        self.tabs[index].url = url.clone();
+        self.tabs[index].is_newtab = false;
+        if let Some(webview) = self.tabs[index].webview.clone() {
+            unsafe { let _ = webview.Navigate(&HSTRING::from(url)); }
+        }
+        if index == self.active {
+            self.refresh_address();
+            self.invalidate();
+        }
+    }
+
     fn navigate_to_url(&mut self, url: String) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return; };
         tab.url = url.clone();
@@ -1023,63 +1051,33 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
-    fn change_search_provider(&mut self, x: i32, y: i32) {
-        let menu = match unsafe { CreatePopupMenu() } {
-            Ok(menu) => menu,
-            Err(_) => return,
-        };
+    fn change_search_provider(&mut self, _x: i32, _y: i32) {
+        let entries = [
+            ("Google", "google"),
+            ("DuckDuckGo", "duckduckgo"),
+            ("Duck.com", "duck"),
+            ("YouTube", "youtube"),
+            ("Wikipedia", "wikipedia"),
+        ].iter().map(|(label, key)| (label.to_string(), key.to_string())).collect();
+        self.show_saved_pages_popup("Поисковая система", entries, 9);
+    }
 
-        unsafe {
-            let entries = [
-                (MENU_SEARCH_BASE, w!("Google")),
-                (MENU_SEARCH_BASE + 1, w!("DuckDuckGo")),
-                (MENU_SEARCH_BASE + 2, w!("Duck.com")),
-                (MENU_SEARCH_BASE + 3, w!("YouTube")),
-                (MENU_SEARCH_BASE + 4, w!("Wikipedia")),
-            ];
-            for (id, label) in entries {
-                let mut flags = MF_STRING;
-                if id - MENU_SEARCH_BASE == self.search_provider.index() {
-                    flags |= MF_CHECKED;
-                }
-                let _ = AppendMenuW(menu, flags, id, label);
-            }
-
-            let mut point = POINT { x, y };
-            let _ = ClientToScreen(self.hwnd, &mut point);
-            let selected = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x,
-                point.y,
-                Some(0),
-                self.hwnd,
-                None,
-            );
-            let selected_id = selected.0 as usize;
-            let _ = DestroyMenu(menu);
-
-            if selected_id >= MENU_SEARCH_BASE
-                && selected_id < MENU_SEARCH_BASE + 5
-            {
-                let provider = SearchProvider::from_index(selected_id - MENU_SEARCH_BASE);
-                self.search_provider = provider;
-                let path = settings_path();
-                if let Some(parent) = path.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                let _ = fs::write(path, provider.key());
-                // Changing the provider changes only the search target. It must not
-                // navigate away from the current page or open the provider homepage.
-                let document = self.new_tab_document();
-                for tab in self.tabs.iter().filter(|tab| tab.is_newtab) {
-                    if let Some(webview) = tab.webview.as_ref() {
-                        let _ = webview.NavigateToString(&HSTRING::from(document.clone()));
-                    }
-                }
-                self.invalidate();
+    fn select_search_provider(&mut self, key: &str) {
+        let provider = SearchProvider::from_saved(key);
+        self.search_provider = provider;
+        let path = settings_path();
+        if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
+        if let Err(error) = fs::write(path, provider.key()) {
+            self.show_error(&format!("Не удалось сохранить поисковую систему: {error}"));
+            return;
+        }
+        let document = self.new_tab_document();
+        for tab in self.tabs.iter().filter(|tab| tab.is_newtab) {
+            if let Some(webview) = tab.webview.as_ref() {
+                unsafe { let _ = webview.NavigateToString(&HSTRING::from(document.clone())); }
             }
         }
+        self.invalidate();
     }
 
     fn on_mouse_up(&mut self, x: i32, y: i32) {
