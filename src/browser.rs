@@ -2821,7 +2821,7 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
       scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:6px;height:6px}}'
         +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track{{background:transparent}}'
         +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border:1px solid transparent;border-radius:8px}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.68);border-color:rgba(170,180,199,.12)}}'
+        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.68);border-color:rgba(170,180,199,.12)}}'
         +'html{{scrollbar-width:thin;scrollbar-color:transparent transparent}}'
         +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.68) transparent}}';
       var attachScrollStyle=function(){{
@@ -2847,24 +2847,22 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
         if(document.documentElement) document.documentElement.classList.remove('rustv-scroll-on');
       }};
       window.addEventListener('scroll',showScrollbar,{{passive:true,capture:true}});
-      window.addEventListener('wheel',showScrollbar,{{passive:true,capture:true}});
-      window.addEventListener('touchmove',showScrollbar,{{passive:true,capture:true}});
 
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
       adStyle.disabled=!window.__rustvInitialAdblock;
       adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
-      window.__rustvSetAdblockEnabled=function(enabled){
+      window.__rustvSetAdblockEnabled=function(enabled){{
         var active=!!enabled;
         adStyle.disabled=!active;
-        if(active && !adStyle.isConnected && (document.head||document.documentElement)){
+        if(active && !adStyle.isConnected && (document.head||document.documentElement)){{
           (document.head||document.documentElement).appendChild(adStyle);
-        }
-      };
-      var attachAdStyle=function(){
+        }}
+      }};
+      var attachAdStyle=function(){{
         if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
         window.__rustvSetAdblockEnabled(window.__rustvInitialAdblock);
-      };
+      }};
       if(document.head||document.documentElement) attachAdStyle();
       else document.addEventListener('DOMContentLoaded',attachAdStyle,{{once:true}});
     }})();"#)
