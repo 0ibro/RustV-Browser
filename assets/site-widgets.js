@@ -3,7 +3,7 @@
 
   const cfg = window.__RUSTV_SITE_WIDGET_SETTINGS__ || {};
   const enabled = cfg.widgets || {};
-  const widgetIds = ["clock", "weather", "photo", "todo", "timer"];
+  const widgetIds = ["clock", "weather", "photo", "todo", "timer", "links"];
   const activeWidgets = widgetIds.filter(id => !!enabled[id]);
   const hostId = "rustv-site-widgets-host";
   const previous = document.getElementById(hostId);
@@ -256,7 +256,9 @@
           remove.className = "close";
           remove.textContent = "×";
           remove.title = "Удалить";
-          remove.addEventListener("click", () => {
+          remove.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
             tasks.splice(index, 1);
             renderTasks();
             saveTasks();
