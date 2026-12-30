@@ -39,9 +39,9 @@ fn user_data_directory() -> Result<PathBuf, String> {
         .ok_or_else(|| "Windows не предоставила LOCALAPPDATA или USERPROFILE. Невозможно создать постоянный профиль браузера.".to_string())?;
     let path = root.join("RustV").join("Browser").join("UserData");
     std::fs::create_dir_all(&path)
-        .map_err(|error| format!("Не удалось создать постоянный профиль RustV Browser:\\n{}\\n\\n{error}", path.display()))?;
+        .map_err(|error| format!("Не удалось создать постоянный профиль RustV Browser:\n{}\n\n{error}", path.display()))?;
     let canonical = std::fs::canonicalize(&path)
-        .map_err(|error| format!("Не удалось определить постоянную папку профиля RustV Browser:\\n{}\\n\\n{error}", path.display()))?;
+        .map_err(|error| format!("Не удалось определить постоянную папку профиля RustV Browser:\n{}\n\n{error}", path.display()))?;
     Ok(canonical)
 }
 
