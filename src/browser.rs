@@ -3170,7 +3170,7 @@ unsafe extern "system" fn app_menu_popup_proc(
                 }
             });
             if changed {
-                let _ = InvalidateRect(Some(hwnd), None, true);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
@@ -3207,7 +3207,7 @@ unsafe extern "system" fn app_menu_popup_proc(
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let _ = InvalidateRect(Some(parent), None, true);
+            let _ = InvalidateRect(Some(parent), None, false);
             let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
