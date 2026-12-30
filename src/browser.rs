@@ -1038,6 +1038,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
         let tab_ids: Vec<usize> = self.tabs.iter().map(|tab| tab.id).collect();
+        for id in &tab_ids {
+            self.apply_ad_cosmetics_to_tab(*id);
+        }
         for id in tab_ids { self.apply_site_widgets_to_tab(id); }
 
         if let Some(webview) = self.tabs[index].webview.as_ref() {
@@ -3138,12 +3141,15 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
       adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],[data-advertisement],[data-ad-unit],[data-ad-container],[data-testid*="ad-slot" i],[data-testid*="sponsored" i],[aria-label*="sponsored" i],[aria-label*="advertisement" i],.advertisement,.advertising,.ad-container,.ad-wrapper,.ad-slot,.ad-banner,.sponsored-content,.sponsored-post,.promoted-content,.paid-content,[class*="ad-container" i],[class*="ad-wrapper" i],[class*="ad-slot" i],[class*="sponsored-content" i],[id^="google_ads_iframe"],[id^="div-gpt-ad"],[id*="ad-container" i],[id*="ad_slot" i],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
       window.__rustvSetAdblockEnabled=function(enabled){{
         var active=!!enabled;
+        window.__rustvInitialAdblock=active;
         adStyle.disabled=!active;
         if(active && !adStyle.isConnected && (document.head||document.documentElement)){{
           (document.head||document.documentElement).appendChild(adStyle);
         }}
         var easyStyle=document.getElementById('rustv-easylist-cosmetic-style');
         if(easyStyle) easyStyle.disabled=!active;
+        var genericStyle=document.getElementById('rustv-generic-cosmetic-style');
+        if(genericStyle) genericStyle.disabled=!active;
       }};
       var attachAdStyle=function(){{
         if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
