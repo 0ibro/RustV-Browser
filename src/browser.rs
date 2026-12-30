@@ -1367,7 +1367,7 @@ impl Browser {
 
     fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>, action: i32) {
         if entries.is_empty() { return; }
-        if action != 2 {
+        if action != 2 && action != 3 {
             LOGIN_POPUP_LOGINS.with(|value| value.borrow_mut().clear());
         }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
