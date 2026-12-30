@@ -2304,7 +2304,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 self.hwnd.0 as usize,
             );
             let _ = ShowWindow(popup, SW_SHOW);
-            let _ = InvalidateRect(Some(popup), None, true);
+            let _ = InvalidateRect(Some(popup), None, false);
         }
     }
 
@@ -2429,7 +2429,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 self.hwnd.0 as usize,
             );
             let _ = ShowWindow(popup, SW_SHOW);
-            let _ = InvalidateRect(Some(popup), None, true);
+            let _ = InvalidateRect(Some(popup), None, false);
         }
     }
 
