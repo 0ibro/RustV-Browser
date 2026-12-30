@@ -59,7 +59,7 @@ jobs:
       - name: Prepare distribution
         shell: pwsh
         run: |
-          $versionLine = Select-String -Path Cargo.toml -Pattern '^version\\s*=\\s*"([^"]+)"'
+          $versionLine = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"'
           if (-not $versionLine) { throw "Could not read package version from Cargo.toml" }
           $version = [regex]::Match($versionLine.Line, '"([^"]+)"').Groups[1].Value
           if (-not $version) { throw "Package version is empty" }
