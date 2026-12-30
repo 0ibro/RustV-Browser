@@ -656,6 +656,10 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       return;
     }
     customizeSaveStatus.textContent = "Сбрасываем настройки…";
+    try {
+      localStorage.removeItem("rustv-weather-place");
+      localStorage.removeItem("rustv-weather-unit");
+    } catch (_) {}
     window.chrome.webview.postMessage({ type: "rustv-reset-all-settings" });
   });
   aiProviderSelect.addEventListener("change", () => {
