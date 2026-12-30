@@ -3064,14 +3064,18 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
     initialize_adblock_engine();
 
     unsafe {
-        // ICoreWebView2_22 includes cross-origin iframes and worker request sources.
-        if let Ok(webview22) = webview.cast::<ICoreWebView2_22>() {
-            let _ = webview22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+        // Prefer the extended source-kind filter, but always install the base filter
+        // if the runtime does not expose it or the call itself fails.
+        let extended_filter_added = if let Ok(webview22) = webview.cast::<ICoreWebView2_22>() {
+            webview22.AddWebResourceRequestedFilterWithRequestSourceKinds(
                 w!("*"),
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
                 COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-            );
+            ).is_ok()
         } else {
+            false
+        };
+        if !extended_filter_added {
             let _ = webview.AddWebResourceRequestedFilter(
                 w!("*"),
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -4171,7 +4175,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let height = SAVED_PAGE_HEIGHT.with(|value| value.get());
-            let close_hover = x >= width - 48 && x <= width - 8 && (7..=41).contains(&y);
+            let close_hover = x >= width - 48 && x < width - 8 && (7..41).contains(&y);
             let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
@@ -4269,7 +4273,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if (7..=41).contains(&y) && x >= width - 48 && x <= width - 8 {
+            if (7..41).contains(&y) && x >= width - 48 && x < width - 8 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
