@@ -56,6 +56,8 @@ const MENU_APP_BOOKMARKS: usize = 6209;
 const MENU_APP_PASSWORDS: usize = 6210;
 const MENU_APP_IMPORT_FIREFOX: usize = 6211;
 const APP_MENU_SUBCLASS_ID: usize = 3;
+const AI_PANEL_SUBCLASS_ID: usize = 5;
+const AI_PANEL_HEADER_HEIGHT: i32 = 44;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
@@ -376,6 +378,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             active: 0,
             next_tab_id: 1,
             search_provider: provider,
+            ai_panel: None,
         }
     }
 
@@ -1022,8 +1025,159 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn open_selected_ai(&mut self) {
+        if let Some(panel) = self.ai_panel.as_ref() {
+            unsafe {
+                let _ = ShowWindow(panel.hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(panel.hwnd);
+            }
+            return;
+        }
+
         let provider = load_ai_provider();
-        self.navigate_to_url(ai_provider_url(&provider).to_string());
+        let url = ai_provider_url(&provider).to_string();
+        let label = ai_provider_label(&provider);
+        let mut owner_rect = RECT::default();
+        unsafe { let _ = GetWindowRect(self.hwnd, &mut owner_rect); }
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut monitor_info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { let _ = GetMonitorInfoW(monitor, &mut monitor_info); }
+        let work = monitor_info.rcWork;
+        let panel_width = 520.min((work.right - work.left - 24).max(360));
+        let panel_height = 690.min((work.bottom - work.top - 24).max(420));
+        let left = (owner_rect.left + SIDEBAR_WIDTH + 14)
+            .clamp(work.left + 8, (work.right - panel_width - 8).max(work.left + 8));
+        let top = (owner_rect.top + TITLEBAR_HEIGHT + 10)
+            .clamp(work.top + 8, (work.bottom - panel_height - 8).max(work.top + 8));
+
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                &HSTRING::from("RustV AI Panel"),
+                WS_POPUP | WS_CLIPCHILDREN,
+                left,
+                top,
+                panel_width,
+                panel_height,
+                Some(self.hwnd),
+                None,
+                Some(self.instance),
+                None,
+            )
+        };
+        let Ok(popup) = popup else {
+            self.show_error("Не удалось создать панель ИИ-помощника.");
+            return;
+        };
+
+        self.ai_panel = Some(AiPanel {
+            hwnd: popup,
+            controller: None,
+            provider_label: label,
+        });
+        unsafe {
+            let rounded: i32 = 2;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                popup,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(33),
+                &rounded as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&rounded) as u32,
+            );
+            let border_color = rgb(30, 31, 38).0;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                popup,
+                windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+                &border_color as *const _ as *const core::ffi::c_void,
+                std::mem::size_of_val(&border_color) as u32,
+            );
+            let _ = SetWindowSubclass(
+                popup,
+                Some(ai_panel_popup_proc),
+                AI_PANEL_SUBCLASS_ID,
+                self.hwnd.0 as usize,
+            );
+            let _ = ShowWindow(popup, SW_SHOW);
+            let _ = SetForegroundWindow(popup);
+        }
+
+        let environment = self.environment.clone();
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |status, controller| {
+                let result = match (status, controller) {
+                    (Ok(()), Some(controller)) => match unsafe { controller.CoreWebView2() } {
+                        Ok(webview) => Ok((controller, webview)),
+                        Err(error) => Err(format!("Не удалось получить WebView2 для ИИ-панели: {error}")),
+                    },
+                    (Err(error), _) => Err(format!("Не удалось создать ИИ-панель: {error}")),
+                    _ => Err("WebView2 не вернул контроллер ИИ-панели.".to_string()),
+                };
+                with_app(|app| app.complete_ai_panel(popup, url, result));
+                Ok(())
+            },
+        ));
+        if let Err(error) = unsafe { environment.CreateCoreWebView2Controller(popup, &handler) } {
+            let _ = unsafe { DestroyWindow(popup) };
+            self.ai_panel = None;
+            self.show_error(&format!("Не удалось запустить ИИ-помощника: {error}"));
+        }
+    }
+
+    fn complete_ai_panel(
+        &mut self,
+        hwnd: HWND,
+        url: String,
+        result: Result<(ICoreWebView2Controller, ICoreWebView2), String>,
+    ) {
+        if self.ai_panel.as_ref().map(|panel| panel.hwnd) != Some(hwnd) {
+            return;
+        }
+        let (controller, webview) = match result {
+            Ok(value) => value,
+            Err(error) => {
+                self.show_error(&error);
+                return;
+            }
+        };
+        if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = controller2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255, R: 23, G: 25, B: 31,
+                });
+            }
+        }
+        let mut rect = RECT::default();
+        unsafe { let _ = GetClientRect(hwnd, &mut rect); }
+        unsafe {
+            let _ = controller.SetBounds(RECT {
+                left: 0,
+                top: AI_PANEL_HEADER_HEIGHT,
+                right: rect.right,
+                bottom: rect.bottom,
+            });
+            let _ = controller.SetIsVisible(true);
+            let _ = webview.Navigate(&HSTRING::from(url));
+        }
+        if let Some(panel) = self.ai_panel.as_mut() {
+            panel.controller = Some(controller);
+        }
+    }
+
+    fn resize_ai_panel(&self, hwnd: HWND) {
+        let Some(panel) = self.ai_panel.as_ref().filter(|panel| panel.hwnd == hwnd) else { return; };
+        let Some(controller) = panel.controller.as_ref() else { return; };
+        let mut rect = RECT::default();
+        unsafe { let _ = GetClientRect(hwnd, &mut rect); }
+        unsafe {
+            let _ = controller.SetBounds(RECT {
+                left: 0,
+                top: AI_PANEL_HEADER_HEIGHT,
+                right: rect.right,
+                bottom: rect.bottom,
+            });
+        }
     }
 
     fn translate_current_page(&mut self) {
@@ -1861,6 +2015,12 @@ struct Tab {
     webview: Option<ICoreWebView2>,
 }
 
+struct AiPanel {
+    hwnd: HWND,
+    controller: Option<ICoreWebView2Controller>,
+    provider_label: String,
+}
+
 pub struct Browser {
     hwnd: HWND,
     instance: HINSTANCE,
@@ -1871,6 +2031,7 @@ pub struct Browser {
     active: usize,
     next_tab_id: usize,
     search_provider: SearchProvider,
+    ai_panel: Option<AiPanel>,
 }
 
 
@@ -2165,6 +2326,17 @@ fn load_ai_provider() -> String {
     let value = fs::read_to_string(path).unwrap_or_else(|_| "chatgpt".to_string());
     let value = value.trim();
     if is_supported_ai_provider(value) { value.to_string() } else { "chatgpt".to_string() }
+}
+
+fn ai_provider_label(provider: &str) -> String {
+    match provider {
+        "claude" => "Claude".to_string(),
+        "gemini" => "Google Gemini".to_string(),
+        "copilot" => "Microsoft Copilot".to_string(),
+        "perplexity" => "Perplexity".to_string(),
+        "deepseek" => "DeepSeek".to_string(),
+        _ => "ChatGPT".to_string(),
+    }
 }
 
 fn ai_provider_url(provider: &str) -> &'static str {
@@ -2813,7 +2985,109 @@ unsafe extern "system" fn saved_pages_popup_proc(
     }
 }
 
-unsafe extern "system" fn address_subclass_proc(
+unsafe extern "system" fn address_subclass_proc(unsafe extern "system" fn ai_panel_popup_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    _reference_data: usize,
+) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            fill_rect(hdc, rect, rgb(30, 31, 38));
+            fill_rect(
+                hdc,
+                RECT { left: 0, top: 0, right: rect.right, bottom: AI_PANEL_HEADER_HEIGHT },
+                rgb(39, 40, 47),
+            );
+            let label = APP.with(|slot| {
+                slot.try_borrow()
+                    .ok()
+                    .and_then(|value| value.as_ref().and_then(|app| {
+                        app.ai_panel.as_ref().map(|panel| panel.provider_label.clone())
+                    }))
+                    .unwrap_or_else(|| "ИИ-помощник".to_string())
+            });
+            draw_text(
+                hdc,
+                &format!("ИИ-помощник · {label}"),
+                RECT { left: 18, top: 2, right: rect.right - 56, bottom: AI_PANEL_HEADER_HEIGHT - 2 },
+                rgb(237, 239, 245),
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            draw_fluent_glyph(
+                hdc,
+                rect.right - 25,
+                AI_PANEL_HEADER_HEIGHT / 2,
+                0xE711,
+                rgb(190, 195, 207),
+                16,
+            );
+            let _ = EndPaint(hwnd, &paint);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => {
+            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            fill_rect(dc, rect, rgb(30, 31, 38));
+            LRESULT(1)
+        }
+        WM_NCHITTEST => {
+            let mut point = POINT {
+                x: (lparam.0 as u16 as i16) as i32,
+                y: ((lparam.0 >> 16) as u16 as i16) as i32,
+            };
+            let _ = ScreenToClient(hwnd, &mut point);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            if point.y >= 0 && point.y < AI_PANEL_HEADER_HEIGHT && point.x < rect.right - 52 {
+                LRESULT(2)
+            } else {
+                LRESULT(1)
+            }
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam.0 as u16 as i16) as i32;
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            if y < AI_PANEL_HEADER_HEIGHT && x >= rect.right - 52 {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            with_app(|app| app.resize_ai_panel(hwnd));
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 == 0x1B => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(ai_panel_popup_proc), subclass_id);
+            with_app(|app| {
+                if app.ai_panel.as_ref().map(|panel| panel.hwnd) == Some(hwnd) {
+                    app.ai_panel = None;
+                }
+            });
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
+}
+
+
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
