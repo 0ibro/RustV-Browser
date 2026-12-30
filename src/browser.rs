@@ -12,9 +12,9 @@ use webview2_com::{
     DocumentTitleChangedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
     WebMessageReceivedEventHandler,
 };
-use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
+use windows::core::{w, BOOL, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    BOOL, COLORREF, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, LocalFree,
+    COLORREF, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, LocalFree,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
@@ -30,7 +30,7 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::SystemInformation::{GetLocalTime, SYSTEMTIME};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
 };
@@ -2512,8 +2512,7 @@ fn sidebar_layout(preferences: &[bool; 5]) -> (Vec<(usize, i32)>, Option<i32>, O
 }
 
 fn local_timestamp() -> String {
-    let mut local = SYSTEMTIME::default();
-    unsafe { GetLocalTime(&mut local); }
+    let local = unsafe { GetLocalTime() };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
