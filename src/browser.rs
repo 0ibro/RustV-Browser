@@ -205,7 +205,9 @@ pub fn start() {
 
 pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
     let class = WNDCLASSW {
-        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+        // The custom chrome is invalidated explicitly; full-window redraw styles
+        // needlessly repaint the WebView host while the window is being resized.
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
@@ -364,7 +366,25 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             )
         };
 
+        let sidebar = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                &HSTRING::from("RustV Browser Sidebar"),
+                WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                0,
+                WEB_TOP,
+                SIDEBAR_WIDTH,
+                1,
+                Some(hwnd),
+                None,
+                Some(instance),
+                None,
+            )
+        }.expect("Creating the RustV sidebar window failed");
+
         unsafe {
+            let _ = SetWindowSubclass(sidebar, Some(sidebar_window_proc), 6, hwnd.0 as usize);
             let _ = SetWindowTheme(address, w!("DarkMode_Explorer"), PCWSTR::null());
             let brush = GetStockObject(DEFAULT_GUI_FONT);
             let _ = SendMessageW(
@@ -386,6 +406,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             instance,
             environment,
             address,
+            sidebar,
             input_brush: unsafe { CreateSolidBrush(rgb(43, 43, 51)) },
             tabs: Vec::new(),
             active: 0,
@@ -1356,10 +1377,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn toggle_sidebar(&mut self) {
-        let current = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
-        let target = if current > 0 { 0 } else { SIDEBAR_WIDTH };
-        SIDEBAR_RENDER_WIDTH.with(|value| value.set(target));
-        SIDEBAR_VISIBLE.with(|value| value.set(target > 0));
+        let visible = SIDEBAR_VISIBLE.with(|value| value.get());
+        SIDEBAR_VISIBLE.with(|value| value.set(!visible));
+        SIDEBAR_HOVER.with(|hover| hover.set(-1));
         SIDEBAR_HOVER.with(|hover| hover.set(-1));
 
         // Resize the WebView once. Repeatedly changing its bounds during an
@@ -2029,9 +2049,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             );
         }
 
-        let web_left = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
+        // Keep the WebView2 surface stationary when the sidebar opens. The
+        // sidebar is a separate child overlay, so toggling it never resizes or
+        // repaints the website underneath it.
         let web_bounds = RECT {
-            left: web_left,
+            left: 0,
             top: WEB_TOP,
             right: width,
             bottom: height.max(WEB_TOP),
@@ -2042,6 +2064,24 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     let _ = controller.SetBounds(web_bounds);
                     let _ = controller.SetIsVisible(index == self.active);
                 }
+            }
+        }
+
+        let sidebar_height = (height - WEB_TOP).max(1);
+        unsafe {
+            let _ = MoveWindow(self.sidebar, 0, WEB_TOP, SIDEBAR_WIDTH, sidebar_height, false);
+            if SIDEBAR_VISIBLE.with(|value| value.get()) {
+                let _ = SetWindowPos(
+                    Some(self.sidebar),
+                    Some(HWND_TOP),
+                    0,
+                    WEB_TOP,
+                    SIDEBAR_WIDTH,
+                    sidebar_height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = ShowWindow(self.sidebar, SW_HIDE);
             }
         }
         self.invalidate();
@@ -2179,16 +2219,28 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         draw_toolbar_button(hdc, width - 170, 62, bookmark_kind, 6, true);
         draw_toolbar_button(hdc, width - 75, 62, "menu", 7, true);
 
-        let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
-        if sidebar_width > 0 {
-            paint_sidebar_panel(hdc, height, sidebar_width);
+    }
+
+    fn invalidate_sidebar(&self) {
+        if !SIDEBAR_VISIBLE.with(|value| value.get()) {
+            return;
+        }
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.sidebar, &mut rect);
+            let _ = InvalidateRect(Some(self.sidebar), Some(&rect), false);
         }
     }
 
     fn invalidate(&self) {
+        // Toolbar/titlebar updates must never invalidate the live WebView2
+        // surface. Paint only the native chrome; the website owns its surface.
+        let width = self.client_width();
+        let chrome = RECT { left: 0, top: 0, right: width, bottom: WEB_TOP };
         unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
+            let _ = InvalidateRect(Some(self.hwnd), Some(&chrome), false);
         }
+        self.invalidate_sidebar();
     }
 
     fn show_error(&self, message: &str) {
@@ -2223,6 +2275,7 @@ pub struct Browser {
     instance: HINSTANCE,
     environment: ICoreWebView2Environment,
     address: HWND,
+    sidebar: HWND,
     input_brush: HBRUSH,
     tabs: Vec<Tab>,
     active: usize,
