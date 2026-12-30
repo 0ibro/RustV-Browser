@@ -778,7 +778,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
 
-        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\""\"".to_string());
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
         let script = format!(
             r#"(() => {{
               const css = {css_json};
