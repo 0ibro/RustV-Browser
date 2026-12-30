@@ -8,7 +8,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2ExecuteScriptCompletedHandler,
+    CreateCoreWebView2ControllerCompletedHandler, ExecuteScriptCompletedHandler,
     DocumentTitleChangedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
@@ -1102,7 +1102,7 @@ impl Browser {
             return "no-form";
         }})()"#);
 
-        let handler = CreateCoreWebView2ExecuteScriptCompletedHandler::create(Box::new(
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(
             |_error, _result| Ok(()),
         ));
         if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(script), &handler) } {
