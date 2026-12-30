@@ -111,14 +111,14 @@ button { color: inherit; }
 }
 .forecast-card { margin-top: 14px; padding: 17px 20px; overflow: hidden; }
 .forecast-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:34px; padding:0; cursor:pointer; }
-details.forecast-card > summary::after { content:"⌄"; flex:0 0 auto; margin-left:auto; color:#b8c2d3; font-size:22px; line-height:1; padding:3px 8px; border:1px solid rgba(255,255,255,.12); border-radius:9px; background:rgba(255,255,255,.035); }
+details.forecast-card > summary::after { content:"⌄"; flex:0 0 auto; margin-left:auto; color:#b8c2d3; font-size:22px; line-height:1; padding:3px 8px; border:1px solid rgba(255,255,255,.12); border-radius:9px; background:rgba(255,255,255,.035); transition:transform .22s ease,background .15s ease; }
 details.forecast-card > summary:hover::after { background:rgba(255,255,255,.08); }
+details.forecast-card[open] > summary::after { transform:rotate(180deg); }
 .forecast-heading h2 { font-size: 14px; font-weight: 650; margin: 0; color: #e3e3ea; }
 .forecast-heading span { color: #858792; font-size: 11px; }
 details.forecast-card > summary { list-style: none; cursor: pointer; user-select: none; }
 details.forecast-card > summary::-webkit-details-marker { display: none; }
-details.forecast-card > summary::after { content: "⌄"; color: #aeb6c4; font-size: 18px; line-height: 1; margin-left: 8px; transition: transform .28s ease; }
-details.forecast-card[open] > summary::after { transform: rotate(180deg); }
+
 .forecast-heading-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; min-width: 0; }
 .forecast-content { display: grid; grid-template-rows: 0fr; opacity: 0; padding-top: 0; transition: grid-template-rows .32s ease, opacity .24s ease, padding-top .32s ease; }
 details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opacity: 1; padding-top: 15px; }
@@ -494,7 +494,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
-    settingsVersion: 3,
+    settingsVersion: 4,
     widgets: { clock: true, weather: true, photo: false, todo: false, timer: false, links: false },
     iconImage: "", photoImage: "", tasks: [], links: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
   };
