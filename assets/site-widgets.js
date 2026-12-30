@@ -21,9 +21,12 @@
     const style = document.createElement("style");
     style.textContent = `
       *{box-sizing:border-box}
-      #handle{position:fixed;right:0;top:42%;width:30px;height:72px;border:1px solid #515a6d;border-right:0;border-radius:11px 0 0 11px;background:#242833;color:#e9edf6;display:grid;place-items:center;font:18px "Segoe UI",sans-serif;cursor:pointer;pointer-events:auto;box-shadow:0 6px 24px #0006;transition:width .16s,background .16s}
-      #handle:hover{width:36px;background:#303746}
-      #panel{position:fixed;top:0;right:0;width:310px;max-width:min(88vw,340px);height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#69758d transparent}
+      #handle{position:fixed;right:0;top:48%;width:6px;height:28px;padding:0;border:0;border-left:2px solid rgba(183,196,218,.62);border-radius:0;background:transparent;color:transparent;display:block;font-size:0;line-height:0;cursor:pointer;pointer-events:auto;box-shadow:none;opacity:.55;transition:width .16s,border-color .16s,opacity .16s}
+      #handle:hover,#handle:focus-visible{width:8px;border-left-color:rgba(205,218,239,.96);opacity:1;outline:none}
+      #panel{position:fixed;top:0;right:0;width:310px;max-width:min(88vw,340px);height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent}
+      #panel::-webkit-scrollbar{width:3px}
+      #panel::-webkit-scrollbar-track{background:transparent}
+      #panel::-webkit-scrollbar-thumb{background:rgba(155,169,193,.38);border-radius:4px}
       #panel.closed{transform:translateX(100%)}
       #head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 12px;margin-bottom:10px;border-bottom:1px solid #343946;font-size:15px;font-weight:700}
       .close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer;font-size:17px}
@@ -60,7 +63,7 @@
     const handle = document.createElement("button");
     handle.id = "handle";
     handle.type = "button";
-    handle.textContent = "▦";
+    handle.textContent = "";
     handle.title = "Открыть виджеты RustV";
     handle.setAttribute("aria-label", "Открыть виджеты");
 

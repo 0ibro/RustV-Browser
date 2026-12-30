@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
+use adblock::{Engine, FilterSet, lists::ParseOptions, request::Request};
 use url::Url;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -107,6 +108,7 @@ thread_local! {
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
+    static ADBLOCK_ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
@@ -635,7 +637,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             // source-changed event can arrive before the page DOM exists.
             let navigation_completed = NavigationCompletedEventHandler::create(Box::new(
                 move |_sender, _args| {
-                    with_app(|app| app.apply_site_widgets_to_tab(tab_id));
+                    with_app(|app| {
+                        app.apply_site_widgets_to_tab(tab_id);
+                        app.apply_ad_cosmetics_to_tab(tab_id);
+                    });
                     Ok(())
                 },
             ));
@@ -728,6 +733,41 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let Some(webview) = tab.webview.as_ref() else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
         let script = site_widgets_script(&load_newtab_settings());
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+    }
+
+    fn apply_ad_cosmetics_to_tab(&self, tab_id: usize) {
+        if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
+        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        let resources = ADBLOCK_ENGINE.with(|slot| {
+            slot.borrow().as_ref().map(|engine| engine.url_cosmetic_resources(&tab.url))
+        });
+        let Some(resources) = resources else { return; };
+
+        let mut css = String::new();
+        for selector in resources.hide_selectors.iter() {
+            if !selector.trim().is_empty() {
+                css.push_str(selector);
+                css.push_str("{display:none!important;}\n");
+            }
+        }
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
+        let script = format!(
+            r#"(() => {{
+                const css = {css_json};
+                let style = document.getElementById("rustv-easylist-cosmetic-style");
+                if (!style) {{
+                    style = document.createElement("style");
+                    style.id = "rustv-easylist-cosmetic-style";
+                    (document.head || document.documentElement).appendChild(style);
+                }}
+                style.textContent = css;
+                style.disabled = window.__rustvInitialAdblock === false;
+            }})();"#
+        );
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
     }
@@ -2216,9 +2256,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 4,
+                TOOLBAR_TOP + 7,
                 address_right - address_left - 100,
-                31,
+                30,
                 true,
             );
         }
@@ -2774,7 +2814,8 @@ fn default_newtab_settings() -> serde_json::Value {
         "settingsVersion": 4,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [],
-        "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true
+        "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true,
+        "widgetWidth": 280, "widgetHeight": 210
     })
 }
 
@@ -2827,6 +2868,8 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         }).collect())
         .unwrap_or_default();
     let delay = value.get("scrollbarDelay").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 5);
+    let widget_width = value.get("widgetWidth").and_then(|v| v.as_u64()).unwrap_or(280).clamp(180, 420);
+    let widget_height = value.get("widgetHeight").and_then(|v| v.as_u64()).unwrap_or(210).clamp(140, 360);
     let widget_order: Vec<String> = {
         let mut order = Vec::new();
         if let Some(items) = value.get("widgetOrder").and_then(|v| v.as_array()) {
@@ -2850,7 +2893,9 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "widgetOrder": widget_order,
         "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "scrollbarDelay": delay,
-        "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true)
+        "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        "widgetWidth": widget_width,
+        "widgetHeight": widget_height
     })
 }
 
@@ -2877,10 +2922,10 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
 
       var scrollStyle=document.createElement('style');
       scrollStyle.id='rustv-auto-scrollbar-style';
-      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:6px;height:6px}}'
+      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:3px;height:3px}}'
         +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track{{background:transparent}}'
-        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border:1px solid transparent;border-radius:8px}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.68);border-color:rgba(170,180,199,.12)}}'
+        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border:0;border-radius:4px}}'
+        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.42);border:0}}'
         +'html{{scrollbar-width:thin;scrollbar-color:transparent transparent}}'
         +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.68) transparent}}';
       var attachScrollStyle=function(){{
@@ -2917,6 +2962,8 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
         if(active && !adStyle.isConnected && (document.head||document.documentElement)){{
           (document.head||document.documentElement).appendChild(adStyle);
         }}
+        var easyStyle=document.getElementById('rustv-easylist-cosmetic-style');
+        if(easyStyle) easyStyle.disabled=!active;
       }};
       var attachAdStyle=function(){{
         if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
@@ -2942,53 +2989,107 @@ fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled
     }
 }
 
+fn initialize_adblock_engine() {
+    ADBLOCK_ENGINE.with(|slot| {
+        if slot.borrow().is_some() { return; }
+        let mut filters = FilterSet::new(false);
+        filters.add_filter_list(
+            include_str!("../assets/easylist.txt").to_string(),
+            ParseOptions::default(),
+        );
+        filters.add_filter_list(
+            include_str!("../assets/easyprivacy.txt").to_string(),
+            ParseOptions::default(),
+        );
+        *slot.borrow_mut() = Some(Engine::new_with_filter_set(filters));
+    });
+}
+
 fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
-    // Only subscribe to common ad-network hosts. Filtering every single page,
-    // image, script and font request slows normal site navigation considerably.
-    const AD_FILTERS: &[PCWSTR] = &[
-        w!("*://*.doubleclick.net/*"),
-        w!("*://*.googlesyndication.com/*"),
-        w!("*://*.googleadservices.com/*"),
-        w!("*://*.adservice.google.com/*"),
-        w!("*://*.googletagservices.com/*"),
-        w!("*://*.amazon-adsystem.com/*"),
-        w!("*://*.adnxs.com/*"),
-        w!("*://*.adsrvr.org/*"),
-        w!("*://*.taboola.com/*"),
-        w!("*://*.outbrain.com/*"),
-        w!("*://*.criteo.com/*"),
-        w!("*://*.scorecardresearch.com/*"),
-        w!("*://*.moatads.com/*"),
-        w!("*://*.adform.net/*"),
-        w!("*://*.pubmatic.com/*"),
-        w!("*://*.rubiconproject.com/*"),
-        w!("*://*.openx.net/*"),
-        w!("*://*.smartadserver.com/*"),
-        w!("*://*.casalemedia.com/*"),
-    ];
+    initialize_adblock_engine();
+
     unsafe {
-        for filter in AD_FILTERS {
-            let _ = webview.AddWebResourceRequestedFilter(*filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        // ICoreWebView2_22 includes cross-origin iframes and worker request sources.
+        if let Ok(webview22) = webview.cast::<ICoreWebView2_22>() {
+            let _ = webview22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                w!("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            );
+        } else {
+            let _ = webview.AddWebResourceRequestedFilter(
+                w!("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            );
         }
-        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
-            if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
-                if let Some(args) = args {
-                    if let Ok(request) = args.Request() {
-                        let mut raw_uri = PWSTR::null();
-                        if request.Uri(&mut raw_uri).is_ok() {
-                            let uri = take_wide_string(raw_uri);
-                            if is_blocked_ad_resource(&uri) {
-                                if let Ok(response) = environment.CreateWebResourceResponse(
-                                    None,
-                                    204,
-                                    w!("No Content"),
-                                    w!(""),
-                                ) {
-                                    let _ = args.SetResponse(&response);
-                                }
-                            }
-                        }
-                    }
+
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+            if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            let (Some(sender), Some(args)) = (sender, args) else {
+                return Ok(());
+            };
+            let Ok(request_args) = args.Request() else {
+                return Ok(());
+            };
+
+            let mut raw_uri = PWSTR::null();
+            if request_args.Uri(&mut raw_uri).is_err() {
+                return Ok(());
+            }
+            let uri = take_wide_string(raw_uri);
+            if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                return Ok(());
+            }
+
+            let mut raw_method = PWSTR::null();
+            let method = if request_args.Method(&mut raw_method).is_ok() {
+                take_wide_string(raw_method).to_ascii_lowercase()
+            } else {
+                "get".to_string()
+            };
+
+            let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+            let _ = args.ResourceContext(&mut context);
+            let request_type = match context {
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
+                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => "xmlhttprequest",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+                _ => "other",
+            };
+
+            let mut raw_source = PWSTR::null();
+            let source_url = if sender.Source(&mut raw_source).is_ok() {
+                take_wide_string(raw_source)
+            } else {
+                uri.clone()
+            };
+            let Ok(request) = Request::new(&uri, &source_url, request_type, &method) else {
+                return Ok(());
+            };
+
+            let blocked = ADBLOCK_ENGINE.with(|slot| {
+                slot.borrow().as_ref()
+                    .map(|engine| engine.check_network_request(&request).should_block())
+                    .unwrap_or(false)
+            });
+            if blocked {
+                if let Ok(response) = environment.CreateWebResourceResponse(
+                    None,
+                    204,
+                    w!("No Content"),
+                    w!(""),
+                ) {
+                    let _ = args.SetResponse(&response);
                 }
             }
             Ok(())
@@ -2996,23 +3097,6 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
         let mut token = 0i64;
         let _ = webview.add_WebResourceRequested(&handler, &mut token);
     }
-}
-
-fn is_blocked_ad_resource(uri: &str) -> bool {
-    let Ok(parsed) = Url::parse(uri) else { return false; };
-    let Some(host) = parsed.host_str() else { return false; };
-    let host = host.to_ascii_lowercase();
-    const AD_HOSTS: &[&str] = &[
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "adservice.google.com", "googletagservices.com", "amazon-adsystem.com",
-        "adnxs.com", "adsrvr.org", "taboola.com", "outbrain.com", "criteo.com",
-        "scorecardresearch.com", "moatads.com", "adform.net", "pubmatic.com",
-        "rubiconproject.com", "openx.net", "smartadserver.com", "casalemedia.com",
-        "adsafeprotected.com", "quantserve.com", "zedo.com", "advertising.com",
-        "adcolony.com", "applovin.com", "unityads.unity3d.com", "bidswitch.net",
-        "33across.com", "sharethrough.com", "triplelift.com", "lijit.com"
-    ];
-    AD_HOSTS.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
 }
 
 fn site_widgets_script(settings: &serde_json::Value) -> String {

@@ -247,15 +247,16 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .brand-mark { overflow: hidden; position: relative; }
 .version-tag { color:#8e95a6; font-size:10px; font-weight:600; padding:4px 7px; border:1px solid rgba(255,255,255,.08); border-radius:7px; background:rgba(255,255,255,.025); }
 .brand-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.extra-widgets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0 18px; }
-.widget-card { min-width: 0; min-height: 210px; padding: 18px; overflow: hidden; }
+.extra-widgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--widget-width, 280px)), 1fr)); gap: 14px; margin: 14px 0 18px; }
+.widget-card { min-width: 0; height: var(--widget-height, 210px); min-height: 0; padding: 18px; overflow: auto; }
+.photo-widget { padding: 0; overflow: hidden; }
+.photo-frame { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: inherit; background: transparent; padding: 0; }
+.photo-frame img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
 .widget-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:13px; }
 .widget-title { font-size:13px; color:#e6e7ed; font-weight:650; }
 .widget-subtitle { font-size:10px; color:#9295a2; margin-top:3px; }
-.photo-frame { height:145px; border:1px dashed rgba(255,255,255,.16); border-radius:14px; background:rgba(255,255,255,.025); overflow:hidden; display:grid; place-items:center; color:#9da2b1; font-size:12px; text-align:center; }
+.photo-frame { overflow:hidden; display:block; }
 .photo-frame img { width:100%; height:100%; object-fit:cover; display:block; }
-.photo-prompt { padding:12px; line-height:1.6; }
-.photo-pick { margin-top:9px; }
 .todo-add { display:flex; gap:7px; margin-bottom:10px; }
 .todo-add input { min-width:0; flex:1; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#f0f1f5; padding:9px 10px; outline:none; font-size:12px; }
 .todo-add button, .timer-actions button { border:0; border-radius:9px; background:#667fae; color:#fff; padding:8px 11px; font-size:11px; font-weight:650; cursor:pointer; }
@@ -288,8 +289,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .upload-box input { width:100%; min-width:0; color:#aeb3c0; font-size:10px; }
 .setting-line { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:12px; color:#c3c6d0; font-size:11px; }
 .setting-line .customize-select { width:100px; }
-@media (max-width:900px) { .extra-widgets { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:600px) { .extra-widgets { grid-template-columns:1fr; } .setting-grid,.upload-grid { grid-template-columns:1fr; } }
+.widget-size-settings { display:grid; gap:10px; margin-top:12px; padding:12px; border:1px solid rgba(255,255,255,.07); border-radius:10px; background:rgba(255,255,255,.02); }
+.size-control { display:grid; grid-template-columns:72px minmax(0,1fr) 48px; align-items:center; gap:10px; color:#c3c6d0; font-size:11px; }
+.size-control input { width:100%; accent-color:#87a9dc; }
+.size-control output { color:#e6e9f0; text-align:right; font-variant-numeric:tabular-nums; }
+@media (max-width:600px) { .setting-grid,.upload-grid { grid-template-columns:1fr; } }
 
 [hidden] { display: none !important; }
 </style>
@@ -343,9 +347,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 
   <section class="extra-widgets" id="extra-widgets" hidden>
     <article class="card widget-card photo-widget" id="photo-widget" hidden>
-      <header class="widget-head"><div><div class="widget-title">Фото</div></div></header>
-      <div class="photo-frame" id="photo-frame"><div class="photo-prompt" id="photo-prompt">Добавь изображение в настройках виджетов.</div><img id="photo-widget-image" alt="Фото" hidden></div>
-      <button class="ghost-button photo-pick" id="photo-widget-pick" type="button">Выбрать фото</button>
+      <div class="photo-frame" id="photo-frame"><img id="photo-widget-image" alt="Фото" hidden></div>
     </article>
     <article class="card widget-card todo-widget" id="todo-widget" hidden>
       <header class="widget-head"><div><div class="widget-title">Список дел</div><div class="widget-subtitle">Задачи сохраняются в профиле</div></div></header>
@@ -456,6 +458,10 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <label class="setting-check"><input id="widget-links" type="checkbox"> Мои ссылки</label>
       </div>
       <label class="setting-check"><input id="widget-sites" type="checkbox"> Показывать выбранные виджеты на сайтах (закрепить справа)</label>
+      <div class="widget-size-settings">
+        <label class="size-control" for="widget-width"><span>Ширина</span><input id="widget-width" type="range" min="180" max="420" step="10"><output id="widget-width-value">280 px</output></label>
+        <label class="size-control" for="widget-height"><span>Высота</span><input id="widget-height" type="range" min="140" max="360" step="10"><output id="widget-height-value">210 px</output></label>
+      </div>
     </section>
     <section class="customize-section">
       <h3>Фотографии</h3>
@@ -476,9 +482,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     </section>
     <section class="customize-section">
       <h3>Браузер</h3>
-      <label class="setting-check"><input id="adblock-toggle" type="checkbox"> Встроенная блокировка рекламных сетей</label>
+      <label class="setting-check"><input id="adblock-toggle" type="checkbox"> Блокировка рекламы и трекеров (EasyList + EasyPrivacy)</label>
       <div class="setting-line"><span>Скрывать полосу прокрутки через</span><select class="customize-select" id="scrollbar-delay"><option value="1">1 сек.</option><option value="2">2 сек.</option><option value="3">3 сек.</option><option value="4">4 сек.</option><option value="5">5 сек.</option></select></div>
-      <p class="customize-status">На YouTube и Spotify часть рекламы использует те же домены, что и само видео или музыка, поэтому полное удаление всех объявлений без поломки воспроизведения не гарантируется.</p>
+      <p class="customize-status">Используются сетевые и косметические правила EasyList и EasyPrivacy. Часть встроенной рекламы (например, объявления внутри видеопотока) может не блокироваться без нарушения воспроизведения.</p>
     </section>
     <div class="customize-actions">
       <button class="customize-cancel" id="customize-cancel" type="button">Закрыть</button>
@@ -498,7 +504,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const DEFAULT_SETTINGS = {
     settingsVersion: 4,
     widgets: { clock: true, weather: true, photo: false, todo: false, timer: false, links: false },
-    iconImage: "", photoImage: "", tasks: [], links: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
+    iconImage: "", photoImage: "", tasks: [], links: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true,
+    widgetWidth: 280, widgetHeight: 210
   };
   const pageSettings = {
     ...DEFAULT_SETTINGS,
@@ -543,6 +550,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
+    pageSettings.widgetWidth = Number(document.getElementById("widget-width").value) || 280;
+    pageSettings.widgetHeight = Number(document.getElementById("widget-height").value) || 210;
   }
   function sendSettings(collectControls = true) {
     if (collectControls) collectWidgetSettings();
@@ -568,12 +577,22 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     document.querySelector(".time-card").hidden = !pageSettings.widgets.clock;
     document.querySelector(".weather-card").hidden = !pageSettings.widgets.weather;
     document.getElementById("forecast-details").hidden = !pageSettings.widgets.weather;
-    document.getElementById("photo-widget").hidden = !pageSettings.widgets.photo;
+    const hasPhoto = typeof pageSettings.photoImage === "string" && pageSettings.photoImage.startsWith("data:image/");
+    document.getElementById("photo-widget").hidden = !pageSettings.widgets.photo || !hasPhoto;
     document.getElementById("todo-widget").hidden = !pageSettings.widgets.todo;
     document.getElementById("timer-widget").hidden = !pageSettings.widgets.timer;
     document.getElementById("links-widget").hidden = !pageSettings.widgets.links;
     document.getElementById("extra-widgets").hidden =
-      !pageSettings.widgets.photo && !pageSettings.widgets.todo && !pageSettings.widgets.timer && !pageSettings.widgets.links;
+      (!pageSettings.widgets.photo || !hasPhoto) && !pageSettings.widgets.todo && !pageSettings.widgets.timer && !pageSettings.widgets.links;
+    const widgetWidth = Math.max(180, Math.min(420, Number(pageSettings.widgetWidth) || 280));
+    const widgetHeight = Math.max(140, Math.min(360, Number(pageSettings.widgetHeight) || 210));
+    const widgetContainer = document.getElementById("extra-widgets");
+    widgetContainer.style.setProperty("--widget-width", widgetWidth + "px");
+    widgetContainer.style.setProperty("--widget-height", widgetHeight + "px");
+    document.getElementById("widget-width").value = String(widgetWidth);
+    document.getElementById("widget-height").value = String(widgetHeight);
+    document.getElementById("widget-width-value").textContent = widgetWidth + " px";
+    document.getElementById("widget-height-value").textContent = widgetHeight + " px";
     const mark = document.querySelector(".brand-mark");
     mark.textContent = "R";
     if (typeof pageSettings.iconImage === "string" && pageSettings.iconImage.startsWith("data:image/")) {
@@ -586,10 +605,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     if (typeof pageSettings.photoImage === "string" && pageSettings.photoImage.startsWith("data:image/")) {
       photo.src = pageSettings.photoImage;
       photo.hidden = false;
-      document.getElementById("photo-prompt").hidden = true;
     } else {
       photo.hidden = true;
-      document.getElementById("photo-prompt").hidden = false;
     }
   }
   function renderTasks() {
@@ -642,11 +659,6 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     input.value = "";
     renderTasks();
     sendSettings(false);
-  });
-  document.getElementById("photo-widget-pick").addEventListener("click", event => {
-    event.preventDefault();
-    event.stopPropagation();
-    document.getElementById("widget-photo-file").click();
   });
   function resizeImageFile(file, maxWidth, maxHeight, callback) {
     if (!file || !file.type || !file.type.startsWith("image/")) {
@@ -701,6 +713,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-sites").checked = !!pageSettings.siteWidgetsEnabled;
   document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
   document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
+  document.getElementById("widget-width").value = String(Math.max(180, Math.min(420, Number(pageSettings.widgetWidth) || 280)));
+  document.getElementById("widget-height").value = String(Math.max(140, Math.min(360, Number(pageSettings.widgetHeight) || 210)));
   ["clock","weather","photo","todo","timer","links"].forEach(name => {
     document.getElementById("widget-" + name).addEventListener("change", () => {
       collectWidgetSettings();
@@ -720,6 +734,16 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
     sendSettings(false);
   });
+  for (const dimension of ["width", "height"]) {
+    const control = document.getElementById("widget-" + dimension);
+    control.addEventListener("input", () => {
+      const value = Number(control.value);
+      pageSettings["widget" + dimension[0].toUpperCase() + dimension.slice(1)] = value;
+      document.getElementById("widget-" + dimension + "-value").textContent = value + " px";
+      applyWidgetSettings();
+    });
+    control.addEventListener("change", () => sendSettings(false));
+  }
   applyWidgetSettings();
   renderTasks();
 

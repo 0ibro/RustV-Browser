@@ -58,3 +58,7 @@ Each push to main builds the browser, publishes the Windows browser binary to th
 ## License
 
 MIT. See LICENSE.
+
+## Ad blocking and bundled filter lists
+
+RustV Browser 0.4.9 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
