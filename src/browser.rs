@@ -930,6 +930,62 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
     }
 
+    fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
+        if !ADBLOCK_ENABLED.load(Ordering::Relaxed) { return; }
+        let Some(engine) = ADBLOCK_ENGINE.get() else { return; };
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
+        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return; };
+        if value.get("type").and_then(|v| v.as_str()) != Some("rustv-adblock-dom") { return; }
+
+        let read_names = |key: &str, max_len: usize| -> Vec<String> {
+            value.get(key).and_then(|v| v.as_array()).map(|items| {
+                items.iter().take(120).filter_map(|item| {
+                    let name = item.as_str()?.trim();
+                    if name.is_empty() || name.len() > max_len { return None; }
+                    Some(name.to_string())
+                }).collect()
+            }).unwrap_or_default()
+        };
+        let classes = read_names("classes", 100);
+        let ids = read_names("ids", 120);
+        if classes.is_empty() && ids.is_empty() { return; }
+
+        let resources = engine.url_cosmetic_resources(&tab.url);
+        let selectors = engine.hidden_class_id_selectors(
+            classes.iter(),
+            ids.iter(),
+            &resources.exceptions,
+        );
+        if selectors.is_empty() { return; }
+
+        let selectors_json = serde_json::to_string(&selectors)
+            .unwrap_or_else(|_| "[]".to_string());
+        let script = format!(
+            r#"(() => {{
+              const selectors = {selectors_json};
+              if (!Array.isArray(selectors) || !selectors.length) return;
+              let style = document.getElementById("rustv-generic-cosmetic-style");
+              if (!style) {{
+                style = document.createElement("style");
+                style.id = "rustv-generic-cosmetic-style";
+                (document.head || document.documentElement).appendChild(style);
+              }}
+              const applied = window.__rustvAppliedGenericRules || (window.__rustvAppliedGenericRules = new Set());
+              let additions = "";
+              for (const selector of selectors) {{
+                if (typeof selector !== "string" || !selector || selector.length > 1800 || applied.has(selector)) continue;
+                applied.add(selector);
+                additions += selector + "{{display:none!important}}\n";
+              }}
+              if (additions) style.appendChild(document.createTextNode(additions));
+            }})();"#
+        );
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+    }
+
     fn save_site_widget_tasks(&mut self, message: &str) {
         let outer: serde_json::Value = match serde_json::from_str(message) {
             Ok(value) => value,
