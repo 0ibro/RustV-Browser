@@ -51,6 +51,21 @@ button { color: inherit; }
 }
 .greeting { color: #a5a5af; font-size: 13px; }
 .dashboard { display: grid; grid-template-columns: minmax(230px, .78fr) minmax(0, 1.55fr); gap: 16px; }
+.widget-board { display:flex; flex-wrap:wrap; align-items:flex-start; gap:14px; margin:0 0 20px; }
+.widget-shell { position:relative; flex:0 1 min(100%, calc(280px * var(--widget-scale-x, 1))); width:min(100%, calc(280px * var(--widget-scale-x, 1))); min-width:min(100%,140px); max-width:100%; }
+.widget-shell > .card { width:100%; }
+.widget-shell[data-widget-id="clock"] .time-card { height:calc(224px * var(--widget-scale-y, 1)); min-height:calc(224px * var(--widget-scale-y, 1)); }
+.widget-shell[data-widget-id="weather"] .weather-card { min-height:calc(224px * var(--widget-scale-y, 1)); }
+.widget-shell[data-widget-id="photo"] .widget-card,
+.widget-shell[data-widget-id="todo"] .widget-card,
+.widget-shell[data-widget-id="timer"] .widget-card,
+.widget-shell[data-widget-id="links"] .widget-card { height:calc(210px * var(--widget-scale-y, 1)); }
+.widget-drag-handle { position:absolute; z-index:8; top:7px; right:8px; width:27px; height:25px; padding:0; display:grid; place-items:center; border:1px solid rgba(255,255,255,.09); border-radius:8px; color:#b9c3d3; background:rgba(17,19,25,.78); font-size:14px; line-height:1; cursor:grab; touch-action:none; }
+.widget-drag-handle:active { cursor:grabbing; }
+.widget-shell.drag-over { outline:2px dashed rgba(138,180,248,.65); outline-offset:3px; border-radius:18px; }
+.widget-shell.dragging { opacity:.42; }
+.widget-shell[data-widget-id="weather"] .weather-head { padding-right:34px; }
+.widget-shell[data-widget-id="clock"] .time-card { padding-right:54px; }
 .card {
   border: 1px solid var(--surface-border);
   background: rgba(35, 36, 44, .98);
@@ -196,10 +211,10 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 }
 .tile:hover { transform: translateY(-2px); background: #2a2c35; border-color: rgba(172,190,220,.23); box-shadow: 0 9px 20px rgba(0,0,0,.12); }
 .tile-icon {
-  width: 43px; height: 43px; border-radius: 14px; display: grid; place-items: center;
+  width: calc(var(--tile-icon-size, 29px) * 1.55); height: calc(var(--tile-icon-size, 29px) * 1.55); border-radius: 14px; display: grid; place-items: center;
   box-shadow: 0 6px 16px rgba(0,0,0,.16);
 }
-.tile-icon img { width: 29px; height: 29px; display: block; object-fit: contain; image-rendering: auto; }
+.tile-icon img { width: var(--tile-icon-size, 29px); height: var(--tile-icon-size, 29px); display: block; object-fit: contain; image-rendering: auto; }
 .tile-name { font-size: 11px; color: #d1d2da; font-weight: 550; }
 .youtube { background: #e82e43; }
 .discord { background: #5865f2; }
@@ -225,6 +240,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 @media (max-width: 900px) {
   .page { width: min(100% - 32px, 700px); padding-top: 25px; }
   .dashboard { grid-template-columns: 1fr; }
+  .widget-board { gap:10px; }
+  .widget-shell { flex-basis:100% !important; width:100% !important; }
   .time-card { min-height: 180px; }
   .clock { margin-top: 17px; }
   .tiles { grid-template-columns: repeat(4, minmax(0,1fr)); }
@@ -290,9 +307,15 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .setting-line { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:12px; color:#c3c6d0; font-size:11px; }
 .setting-line .customize-select { width:100px; }
 .widget-size-settings { display:grid; gap:10px; margin-top:12px; padding:12px; border:1px solid rgba(255,255,255,.07); border-radius:10px; background:rgba(255,255,255,.02); }
-.size-control { display:grid; grid-template-columns:72px minmax(0,1fr) 48px; align-items:center; gap:10px; color:#c3c6d0; font-size:11px; }
-.size-control input { width:100%; accent-color:#87a9dc; }
-.size-control output { color:#e6e9f0; text-align:right; font-variant-numeric:tabular-nums; }
+.widget-scale-row { padding:10px 0; border-bottom:1px solid rgba(255,255,255,.06); }
+.widget-scale-row:last-child { border-bottom:0; padding-bottom:0; }
+.widget-scale-title { color:#e1e4ec; font-size:12px; font-weight:650; margin-bottom:7px; }
+.widget-scale-line { display:grid; grid-template-columns:52px minmax(0,1fr) 38px; align-items:center; gap:9px; margin-top:5px; color:#aeb4c1; font-size:10px; }
+.widget-scale-line input { width:100%; accent-color:#87a9dc; }
+.widget-scale-line output { color:#e6e9f0; text-align:right; font-variant-numeric:tabular-nums; }
+.tile-icon-size-line { display:grid; grid-template-columns:1fr minmax(100px,1.4fr) 44px; align-items:center; gap:10px; margin-top:12px; color:#c3c6d0; font-size:11px; }
+.tile-icon-size-line input { width:100%; accent-color:#87a9dc; }
+.tile-icon-size-line output { color:#e6e9f0; text-align:right; }
 @media (max-width:600px) { .setting-grid,.upload-grid { grid-template-columns:1fr; } }
 
 [hidden] { display: none !important; }
@@ -458,10 +481,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <label class="setting-check"><input id="widget-links" type="checkbox"> Мои ссылки</label>
       </div>
       <label class="setting-check"><input id="widget-sites" type="checkbox"> Показывать выбранные виджеты на сайтах (закрепить справа)</label>
-      <div class="widget-size-settings">
-        <label class="size-control" for="widget-width"><span>Ширина</span><input id="widget-width" type="range" min="180" max="420" step="10"><output id="widget-width-value">280 px</output></label>
-        <label class="size-control" for="widget-height"><span>Высота</span><input id="widget-height" type="range" min="140" max="360" step="10"><output id="widget-height-value">210 px</output></label>
-      </div>
+      <div class="widget-size-settings" id="widget-size-settings"></div>
+      <button class="customize-cancel" id="widget-layout-reset" type="button">Сбросить размеры и расположение</button>
+      <label class="tile-icon-size-line" for="tile-icon-size"><span>Размер иконок на главной</span><input id="tile-icon-size" type="range" min="16" max="64" step="2"><output id="tile-icon-size-value">29 px</output></label>
     </section>
     <section class="customize-section">
       <h3>Фотографии</h3>
@@ -502,16 +524,49 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
-    settingsVersion: 4,
+    settingsVersion: 5,
     widgets: { clock: true, weather: true, photo: false, todo: false, timer: false, links: false },
     iconImage: "", photoImage: "", tasks: [], links: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true,
-    widgetWidth: 280, widgetHeight: 210
+    widgetWidth: 280, widgetHeight: 210, iconSize: 29,
+    widgetSizes: {
+      clock: { width: 1, height: 1 }, weather: { width: 1, height: 1 },
+      photo: { width: 1, height: 1 }, todo: { width: 1, height: 1 },
+      timer: { width: 1, height: 1 }, links: { width: 1, height: 1 }
+    }
   };
   const pageSettings = {
     ...DEFAULT_SETTINGS,
     ...(INITIAL_SETTINGS && typeof INITIAL_SETTINGS === "object" ? INITIAL_SETTINGS : {}),
-    widgets: { ...DEFAULT_SETTINGS.widgets, ...(INITIAL_SETTINGS && INITIAL_SETTINGS.widgets || {}) }
+    widgets: { ...DEFAULT_SETTINGS.widgets, ...(INITIAL_SETTINGS && INITIAL_SETTINGS.widgets || {}) },
+    widgetSizes: Object.fromEntries(Object.entries(DEFAULT_SETTINGS.widgetSizes).map(([name, defaults]) => [
+      name, { ...defaults, ...((INITIAL_SETTINGS && INITIAL_SETTINGS.widgetSizes && INITIAL_SETTINGS.widgetSizes[name]) || {}) }
+    ]))
   };
+  const DEFAULT_WIDGET_ORDER = ["clock", "weather", "photo", "todo", "timer", "links"];
+  const WIDGET_LABELS = { clock:"Часы и дата", weather:"Погода и прогноз", photo:"Фото", todo:"Список дел", timer:"Таймер", links:"Мои ссылки" };
+  function buildWidgetBoard() {
+    const dashboard = document.querySelector(".dashboard");
+    const extra = document.getElementById("extra-widgets");
+    const board = document.createElement("section");
+    board.className = "widget-board";
+    board.id = "widget-board";
+    const weatherForecast = document.getElementById("forecast-details");
+    const add = (id, elements) => {
+      const shell = document.createElement("div");
+      shell.className = "widget-shell";
+      shell.dataset.widgetId = id;
+      elements.filter(Boolean).forEach(element => shell.appendChild(element));
+      board.appendChild(shell);
+    };
+    add("clock", [dashboard.querySelector(".time-card")]);
+    add("weather", [dashboard.querySelector(".weather-card"), weatherForecast]);
+    Array.from(extra.querySelectorAll(":scope > article")).forEach(card => add(card.id.replace(/-widget$/, ""), [card]));
+    dashboard.before(board);
+    dashboard.remove();
+    extra.remove();
+    return board;
+  }
+  const widgetBoard = buildWidgetBoard();
   const customizeOverlay = document.getElementById("customize-overlay");
   const aiProviderSelect = document.getElementById("ai-provider-select");
   const customizeSaveStatus = document.getElementById("customize-save-status");
@@ -550,8 +605,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
-    pageSettings.widgetWidth = Number(document.getElementById("widget-width").value) || 280;
-    pageSettings.widgetHeight = Number(document.getElementById("widget-height").value) || 210;
+    pageSettings.iconSize = Number(document.getElementById("tile-icon-size").value) || 29;
   }
   function sendSettings(collectControls = true) {
     if (collectControls) collectWidgetSettings();
@@ -574,25 +628,29 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 
 
   function applyWidgetSettings() {
-    document.querySelector(".time-card").hidden = !pageSettings.widgets.clock;
-    document.querySelector(".weather-card").hidden = !pageSettings.widgets.weather;
-    document.getElementById("forecast-details").hidden = !pageSettings.widgets.weather;
     const hasPhoto = typeof pageSettings.photoImage === "string" && pageSettings.photoImage.startsWith("data:image/");
-    document.getElementById("photo-widget").hidden = !pageSettings.widgets.photo || !hasPhoto;
-    document.getElementById("todo-widget").hidden = !pageSettings.widgets.todo;
-    document.getElementById("timer-widget").hidden = !pageSettings.widgets.timer;
-    document.getElementById("links-widget").hidden = !pageSettings.widgets.links;
-    document.getElementById("extra-widgets").hidden =
-      (!pageSettings.widgets.photo || !hasPhoto) && !pageSettings.widgets.todo && !pageSettings.widgets.timer && !pageSettings.widgets.links;
-    const widgetWidth = Math.max(180, Math.min(420, Number(pageSettings.widgetWidth) || 280));
-    const widgetHeight = Math.max(140, Math.min(360, Number(pageSettings.widgetHeight) || 210));
-    const widgetContainer = document.getElementById("extra-widgets");
-    widgetContainer.style.setProperty("--widget-width", widgetWidth + "px");
-    widgetContainer.style.setProperty("--widget-height", widgetHeight + "px");
-    document.getElementById("widget-width").value = String(widgetWidth);
-    document.getElementById("widget-height").value = String(widgetHeight);
-    document.getElementById("widget-width-value").textContent = widgetWidth + " px";
-    document.getElementById("widget-height-value").textContent = widgetHeight + " px";
+    const visible = {
+      clock: !!pageSettings.widgets.clock,
+      weather: !!pageSettings.widgets.weather,
+      photo: !!pageSettings.widgets.photo && hasPhoto,
+      todo: !!pageSettings.widgets.todo,
+      timer: !!pageSettings.widgets.timer,
+      links: !!pageSettings.widgets.links
+    };
+    const requestedOrder = Array.isArray(pageSettings.widgetOrder) ? pageSettings.widgetOrder : [];
+    const order = [...requestedOrder.filter((id, index) => DEFAULT_WIDGET_ORDER.includes(id) && requestedOrder.indexOf(id) === index),
+      ...DEFAULT_WIDGET_ORDER.filter(id => !requestedOrder.includes(id))];
+    pageSettings.widgetOrder = order;
+    order.forEach(id => {
+      const shell = widgetBoard.querySelector('[data-widget-id="' + id + '"]');
+      if (!shell) return;
+      widgetBoard.appendChild(shell);
+      shell.hidden = !visible[id];
+      const size = pageSettings.widgetSizes[id] || { width: 1, height: 1 };
+      shell.style.setProperty("--widget-scale-x", String(Math.max(0.5, Math.min(5, Number(size.width) || 1))));
+      shell.style.setProperty("--widget-scale-y", String(Math.max(0.5, Math.min(5, Number(size.height) || 1))));
+    });
+    widgetBoard.hidden = !Object.values(visible).some(Boolean);
     const mark = document.querySelector(".brand-mark");
     mark.textContent = "R";
     if (typeof pageSettings.iconImage === "string" && pageSettings.iconImage.startsWith("data:image/")) {
@@ -602,13 +660,111 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       mark.replaceChildren(image);
     }
     const photo = document.getElementById("photo-widget-image");
-    if (typeof pageSettings.photoImage === "string" && pageSettings.photoImage.startsWith("data:image/")) {
+    if (hasPhoto) {
       photo.src = pageSettings.photoImage;
       photo.hidden = false;
     } else {
       photo.hidden = true;
     }
+    const iconSize = Math.max(16, Math.min(64, Number(pageSettings.iconSize) || 29));
+    document.documentElement.style.setProperty("--tile-icon-size", iconSize + "px");
+    const iconControl = document.getElementById("tile-icon-size");
+    const iconOutput = document.getElementById("tile-icon-size-value");
+    if (iconControl) iconControl.value = String(iconSize);
+    if (iconOutput) iconOutput.textContent = iconSize + " px";
   }
+  function buildWidgetSizeControls() {
+    const host = document.getElementById("widget-size-settings");
+    host.replaceChildren();
+    DEFAULT_WIDGET_ORDER.forEach(id => {
+      const row = document.createElement("div");
+      row.className = "widget-scale-row";
+      const title = document.createElement("div");
+      title.className = "widget-scale-title";
+      title.textContent = WIDGET_LABELS[id];
+      row.appendChild(title);
+      ["width", "height"].forEach(axis => {
+        const line = document.createElement("label");
+        line.className = "widget-scale-line";
+        const label = document.createElement("span");
+        label.textContent = axis === "width" ? "Ширина" : "Высота";
+        const range = document.createElement("input");
+        range.type = "range";
+        range.min = "0.5";
+        range.max = "5";
+        range.step = "0.1";
+        range.value = String(Math.max(0.5, Math.min(5, Number(pageSettings.widgetSizes[id][axis]) || 1)));
+        range.setAttribute("aria-label", WIDGET_LABELS[id] + " — " + label.textContent.toLowerCase());
+        const output = document.createElement("output");
+        output.textContent = Number(range.value).toFixed(1) + "×";
+        range.addEventListener("input", () => {
+          pageSettings.widgetSizes[id][axis] = Number(range.value);
+          output.textContent = Number(range.value).toFixed(1) + "×";
+          applyWidgetSettings();
+        });
+        range.addEventListener("change", () => sendSettings(false));
+        line.append(label, range, output);
+        row.appendChild(line);
+      });
+      host.appendChild(row);
+    });
+  }
+  function setupWidgetDragging() {
+    let dragged = null;
+    widgetBoard.querySelectorAll(".widget-shell").forEach(shell => {
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "widget-drag-handle";
+      handle.textContent = "⠿";
+      handle.title = "Перетащить виджет";
+      handle.setAttribute("aria-label", "Перетащить виджет " + WIDGET_LABELS[shell.dataset.widgetId]);
+      handle.draggable = true;
+      handle.addEventListener("dragstart", event => {
+        dragged = shell;
+        shell.classList.add("dragging");
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", shell.dataset.widgetId);
+        }
+      });
+      handle.addEventListener("dragend", () => {
+        shell.classList.remove("dragging");
+        widgetBoard.querySelectorAll(".drag-over").forEach(item => item.classList.remove("drag-over"));
+        dragged = null;
+      });
+      shell.addEventListener("dragover", event => {
+        if (!dragged || dragged === shell) return;
+        event.preventDefault();
+        shell.classList.add("drag-over");
+      });
+      shell.addEventListener("dragleave", event => {
+        if (!shell.contains(event.relatedTarget)) shell.classList.remove("drag-over");
+      });
+      shell.addEventListener("drop", event => {
+        event.preventDefault();
+        shell.classList.remove("drag-over");
+        if (!dragged || dragged === shell) return;
+        const rect = shell.getBoundingClientRect();
+        const insertAfter = event.clientY > rect.top + rect.height / 2;
+        widgetBoard.insertBefore(dragged, insertAfter ? shell.nextElementSibling : shell);
+        pageSettings.widgetOrder = Array.from(widgetBoard.children).map(item => item.dataset.widgetId);
+        sendSettings(false);
+      });
+      shell.appendChild(handle);
+    });
+  }
+  document.getElementById("widget-layout-reset").addEventListener("click", () => {
+    pageSettings.widgetSizes = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.widgetSizes));
+    pageSettings.widgetOrder = [...DEFAULT_WIDGET_ORDER];
+    buildWidgetSizeControls();
+    applyWidgetSettings();
+    sendSettings(false);
+  });
+  document.getElementById("tile-icon-size").addEventListener("input", event => {
+    pageSettings.iconSize = Number(event.target.value);
+    applyWidgetSettings();
+  });
+  document.getElementById("tile-icon-size").addEventListener("change", () => sendSettings(false));
   function renderTasks() {
     const list = document.getElementById("todo-list");
     list.replaceChildren();
@@ -713,8 +869,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-sites").checked = !!pageSettings.siteWidgetsEnabled;
   document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
   document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
-  document.getElementById("widget-width").value = String(Math.max(180, Math.min(420, Number(pageSettings.widgetWidth) || 280)));
-  document.getElementById("widget-height").value = String(Math.max(140, Math.min(360, Number(pageSettings.widgetHeight) || 210)));
+  document.getElementById("tile-icon-size").value = String(Math.max(16, Math.min(64, Number(pageSettings.iconSize) || 29)));
   ["clock","weather","photo","todo","timer","links"].forEach(name => {
     document.getElementById("widget-" + name).addEventListener("change", () => {
       collectWidgetSettings();
@@ -734,16 +889,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
     sendSettings(false);
   });
-  for (const dimension of ["width", "height"]) {
-    const control = document.getElementById("widget-" + dimension);
-    control.addEventListener("input", () => {
-      const value = Number(control.value);
-      pageSettings["widget" + dimension[0].toUpperCase() + dimension.slice(1)] = value;
-      document.getElementById("widget-" + dimension + "-value").textContent = value + " px";
-      applyWidgetSettings();
-    });
-    control.addEventListener("change", () => sendSettings(false));
-  }
+  buildWidgetSizeControls();
+  setupWidgetDragging();
   applyWidgetSettings();
   renderTasks();
 
