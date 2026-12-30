@@ -590,7 +590,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         event.stopPropagation();
         pageSettings.tasks.splice(index, 1);
         renderTasks();
-        sendSettings();
+        sendSettings(false);
       });
       item.append(check, title, remove);
       list.append(item);
