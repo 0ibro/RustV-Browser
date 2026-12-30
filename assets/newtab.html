@@ -153,7 +153,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .customize-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .customize-head h2 { margin: 5px 0 0; font-size: 21px; color: #f0f1f5; }
 .customize-kicker { color: #8faedb; font-size: 10px; font-weight: 700; letter-spacing: .12em; }
-.customize-close { width: 32px; height: 32px; border: 0; border-radius: 9px; color: #c4c6d0; background: rgba(255,255,255,.06); cursor: pointer; font-size: 19px; }
+.customize-close { position:relative; z-index:5; flex:0 0 42px; width:42px; height:42px; min-width:42px; border:1px solid rgba(255,255,255,.08); border-radius:11px; color:#eef0f6; background:rgba(255,255,255,.09); cursor:pointer; pointer-events:auto; touch-action:manipulation; font-size:23px; line-height:1; display:grid; place-items:center; }
+.customize-close:hover,.customize-close:focus-visible { background:rgba(130,157,199,.24); border-color:rgba(150,180,225,.42); outline:none; }
+.customize-head { position:relative; z-index:2; }
 .customize-section { padding: 15px 0; border-top: 1px solid rgba(255,255,255,.075); }
 .customize-section h3 { margin: 0; color: #e6e7ed; font-size: 13px; font-weight: 650; }
 .customize-section > label { display: block; margin: 0 0 8px; color: #b6b9c5; font-size: 12px; }
@@ -259,7 +261,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 .todo-item input { accent-color:#86a8dc; }
 .todo-item span { flex:1; min-width:0; color:#dfe1e8; font-size:11px; overflow-wrap:anywhere; }
 .todo-item.done span { color:#858997; text-decoration:line-through; }
-.todo-remove { border:0; background:transparent; color:#a0a5b1; font-size:16px; cursor:pointer; padding:0 3px; }
+.todo-remove { position:relative; z-index:2; flex:0 0 30px; width:30px; height:30px; display:grid; place-items:center; border:1px solid rgba(255,255,255,.08); border-radius:8px; background:rgba(255,255,255,.045); color:#cbd2df; font-size:18px; line-height:1; cursor:pointer; pointer-events:auto; touch-action:manipulation; }
+.todo-remove:hover,.todo-remove:focus-visible { background:rgba(190,105,112,.22); border-color:rgba(220,130,140,.38); color:#fff; outline:none; }
 .todo-empty { color:#868b98; font-size:11px; padding:12px 4px; }
 .timer-face { font-size:39px; font-weight:600; letter-spacing:-.045em; font-variant-numeric:tabular-nums; margin:14px 0; color:#f1f2f6; }
 .timer-input { width:86px; border:1px solid #454956; border-radius:9px; background:#1b1d24; color:#fff; padding:8px; font-size:12px; }
@@ -355,7 +358,6 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         <h2>Прогноз погоды</h2>
         <span id="forecast-location">Почасовой и на 7 дней · Баку</span>
       </div>
-      <span class="forecast-toggle-label" id="forecast-toggle-label">Показать</span>
     </summary>
     <div class="forecast-content">
       <div class="forecast-inner">
@@ -468,7 +470,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
-    settingsVersion: 2,
+    settingsVersion: 3,
     widgets: { clock: true, weather: true, photo: false, todo: false, timer: false },
     iconImage: "", photoImage: "", tasks: [], widgetOrder: [], siteWidgetsEnabled: true, scrollbarDelay: 2, adblockEnabled: true
   };
@@ -493,7 +495,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("open-customize").addEventListener("click", openCustomizePanel);
 
   aiProviderSelect.value = INITIAL_AI_PROVIDER || "chatgpt";
-  document.getElementById("customize-close").addEventListener("click", closeCustomizePanel);
+  document.getElementById("customize-close").addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); closeCustomizePanel(); });
   document.getElementById("customize-cancel").addEventListener("click", closeCustomizePanel);
   customizeOverlay.addEventListener("click", event => {
     if (event.target === customizeOverlay) closeCustomizePanel();
@@ -515,8 +517,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
   }
-  function sendSettings() {
-    collectWidgetSettings();
+  function sendSettings(collectControls = true) {
+    if (collectControls) collectWidgetSettings();
     if (!window.chrome || !window.chrome.webview || typeof window.chrome.webview.postMessage !== "function") {
       customizeSaveStatus.textContent = "Не удалось связаться с RustV Browser.";
       return;
@@ -575,7 +577,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       const check = document.createElement("input");
       check.type = "checkbox";
       check.checked = !!task.done;
-      check.addEventListener("change", () => { task.done = check.checked; item.classList.toggle("done", task.done); sendSettings(); });
+      check.addEventListener("change", () => { task.done = check.checked; item.classList.toggle("done", task.done); sendSettings(false); });
       const title = document.createElement("span");
       title.textContent = String(task.text || "");
       const remove = document.createElement("button");
@@ -585,6 +587,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       remove.title = "Удалить задачу";
       remove.addEventListener("click", event => {
         event.preventDefault();
+        event.stopPropagation();
         pageSettings.tasks.splice(index, 1);
         renderTasks();
         sendSettings();
@@ -606,7 +609,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     pageSettings.tasks.push({ text: text.slice(0, 140), done: false });
     input.value = "";
     renderTasks();
-    sendSettings();
+    sendSettings(false);
   });
   document.getElementById("widget-photo-pick").addEventListener("click", () => document.getElementById("widget-photo-file").click());
   function resizeImageFile(file, maxWidth, maxHeight, callback) {
@@ -662,7 +665,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
   document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
   ["clock","weather","photo","todo","timer"].forEach(name => {
-    document.getElementById("widget-" + name).addEventListener("change", applyWidgetSettings);
+    document.getElementById("widget-" + name).addEventListener("change", () => {
+      collectWidgetSettings();
+      applyWidgetSettings();
+      customizeSaveStatus.textContent = "Изменения применены. Нажми «Сохранить», чтобы запомнить их.";
+    });
   });
   document.getElementById("widget-sites").addEventListener("change", () => {
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
@@ -670,9 +677,12 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   });
   document.getElementById("scrollbar-delay").addEventListener("change", () => {
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
-    sendSettings();
+    sendSettings(false);
   });
-  document.getElementById("adblock-toggle").addEventListener("change", () => sendSettings());
+  document.getElementById("adblock-toggle").addEventListener("change", () => {
+    pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
+    sendSettings(false);
+  });
   applyWidgetSettings();
   renderTasks();
 
@@ -911,10 +921,6 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   }
 
   const forecastDetails = document.getElementById("forecast-details");
-  const forecastToggleLabel = document.getElementById("forecast-toggle-label");
-  forecastDetails.addEventListener("toggle", () => {
-    forecastToggleLabel.textContent = forecastDetails.open ? "Скрыть" : "Показать";
-  });
 
   document.getElementById("change-city").addEventListener("click", () => {
     const editor = document.getElementById("city-editor");
