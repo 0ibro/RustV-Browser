@@ -88,7 +88,6 @@ thread_local! {
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
-    static SIDEBAR_RENDER_WIDTH: Cell<i32> = const { Cell::new(0) };
     static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SIDEBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
@@ -936,8 +935,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
-        let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
-        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < sidebar_width {
+        if SIDEBAR_VISIBLE.with(|value| value.get()) && y >= WEB_TOP && x >= 0 && x < SIDEBAR_WIDTH {
             let panel_height = self.client_height();
             if y >= panel_height - 58 && y <= panel_height - 8 {
                 self.open_sidebar_settings();
@@ -1051,7 +1049,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             self.show_error(&format!("Не удалось сохранить настройки боковой панели:\n{error}"));
             return;
         }
-        self.invalidate();
+        self.invalidate_sidebar();
         self.open_sidebar_settings();
     }
 
@@ -1380,12 +1378,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let visible = SIDEBAR_VISIBLE.with(|value| value.get());
         SIDEBAR_VISIBLE.with(|value| value.set(!visible));
         SIDEBAR_HOVER.with(|hover| hover.set(-1));
-        SIDEBAR_HOVER.with(|hover| hover.set(-1));
-
-        // Resize the WebView once. Repeatedly changing its bounds during an
-        // animation caused the page to flash on low-powered machines.
         self.layout();
-        self.invalidate();
+        self.invalidate_sidebar();
     }
 
     fn focus_address_select_all(&self) {
@@ -3702,24 +3696,9 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 97 && x < width - 53 { 7 }
                     else { -1 }
                 } else { -1 };
-                let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
-                let sidebar_hover = if SIDEBAR_VISIBLE.with(|value| value.get()) && x >= 0 && x < sidebar_width && y >= WEB_TOP {
-                    if y >= app.client_height() - 58 && y <= app.client_height() - 8 {
-                        5
-                    } else {
-                        sidebar_item_rows(&load_sidebar_preferences()).into_iter()
-                            .find(|(_, top)| ( *top..*top + 48).contains(&y))
-                            .map(|(index, _)| index as i32)
-                            .unwrap_or(-1)
-                    }
-                } else { -1 };
                 let changed = TOOLBAR_HOVER.with(|hover| {
                     let changed = hover.get() != toolbar_hover;
                     hover.set(toolbar_hover);
-                    changed
-                }) | SIDEBAR_HOVER.with(|hover| {
-                    let changed = hover.get() != sidebar_hover;
-                    hover.set(sidebar_hover);
                     changed
                 });
                 if changed { app.invalidate(); }
