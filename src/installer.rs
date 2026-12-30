@@ -56,6 +56,7 @@ const EXPECTED_BROWSER_SHA256: &str = match option_env!("RUSTV_BROWSER_SHA256") 
     Some(value) => value,
     None => "",
 };
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CREATE_NO_WINDOW_LOCAL: u32 = 0x08000000;
 
 thread_local! {
@@ -944,7 +945,7 @@ fn register_uninstall_entry(
 
     key.set_value("DisplayName", &"RustV Browser")
         .map_err(|error| error.to_string())?;
-    key.set_value("DisplayVersion", &"0.3.0")
+    key.set_value("DisplayVersion", &APP_VERSION)
         .map_err(|error| error.to_string())?;
     key.set_value("Publisher", &"RustV")
         .map_err(|error| error.to_string())?;
