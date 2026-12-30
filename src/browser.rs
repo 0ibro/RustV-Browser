@@ -4575,7 +4575,15 @@ unsafe extern "system" fn window_proc(
                 limits.ptMaxPosition.x = monitor_info.rcWork.left - monitor_info.rcMonitor.left;
                 limits.ptMaxPosition.y = monitor_info.rcWork.top - monitor_info.rcMonitor.top;
                 limits.ptMaxSize.x = monitor_info.rcWork.right - monitor_info.rcWork.left;
-                limits.ptMaxSize.y = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+                let work_height = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+                let auto_hide_taskbar_area = monitor_info.rcWork.left == monitor_info.rcMonitor.left
+                    && monitor_info.rcWork.top == monitor_info.rcMonitor.top
+                    && monitor_info.rcWork.right == monitor_info.rcMonitor.right
+                    && monitor_info.rcWork.bottom == monitor_info.rcMonitor.bottom;
+                // An auto-hidden taskbar can make the work area equal the entire monitor.
+                // Keep a tiny bottom edge outside the custom popup frame so Windows can
+                // detect the cursor at the screen edge and reveal the taskbar.
+                limits.ptMaxSize.y = work_height - if auto_hide_taskbar_area { 2 } else { 0 };
                 limits.ptMinTrackSize.x = 720;
                 limits.ptMinTrackSize.y = 520;
             }
