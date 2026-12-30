@@ -354,7 +354,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 w!("EDIT"),
                 "",
                 184,
-                48,
+                47,
                 620,
                 30,
                 ID_ADDRESS,
@@ -592,6 +592,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         } else {
             title
         };
+        if !self.tabs[index].is_newtab {
+            let url = self.tabs[index].url.clone();
+            let page_title = self.tabs[index].title.clone();
+            self.record_history(&url, &page_title);
+        }
 
         if index == self.active {
             let caption = format!("{} — RustV Browser", self.tabs[index].title);
@@ -682,11 +687,25 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let safe_url = url.replace('\r', "").replace('\n', "").replace('\t', "");
         let timestamp = local_timestamp();
         let line = format!("{}\t{}\t{}\n", safe_title, safe_url, timestamp);
-        let _ = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+        let mut previous = fs::read_to_string(&path).unwrap_or_default();
+        let replace_last = previous.lines().last().map(|last| {
+            let mut fields = last.splitn(3, '\t');
+            let _old_title = fields.next();
+            let old_url = fields.next().unwrap_or("");
+            let old_timestamp = fields.next().unwrap_or("");
+            old_url == safe_url && old_timestamp.chars().take(16).eq(timestamp.chars().take(16))
+        }).unwrap_or(false);
+        if replace_last {
+            let last_start = previous.rfind('\n').map(|index| index + 1).unwrap_or(0);
+            previous.truncate(last_start);
+            let _ = fs::write(&path, previous + &line);
+        } else {
+            let _ = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+        }
     }
 
     fn refresh_address(&self) {
@@ -2003,7 +2022,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 8,
+                TOOLBAR_TOP + 7,
                 address_right - address_left - 100,
                 30,
                 true,
@@ -2113,25 +2132,25 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let address_right = width - 300;
         let address_rect = RECT {
             left: 168,
-            top: 47,
+            top: 46,
             right: address_right,
-            bottom: 80,
+            bottom: 78,
         };
         draw_round_rect(hdc, address_rect, 16, rgb(43, 44, 52), rgb(66, 68, 78));
 
         fill_rect(
             hdc,
-            RECT { left: address_right - 91, top: 54, right: address_right - 90, bottom: 73 },
+            RECT { left: address_right - 91, top: 52, right: address_right - 90, bottom: 71 },
             rgb(91, 87, 101),
         );
         draw_text(
             hdc,
             self.search_provider.label(),
-            RECT { left: address_right - 84, top: 49, right: address_right - 23, bottom: 78 },
+            RECT { left: address_right - 84, top: 47, right: address_right - 23, bottom: 77 },
             rgb(224, 220, 232),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
+        draw_vector_icon(hdc, address_right - 13, 62, "chevron", rgb(197, 191, 208));
 
         // One downloads button, one stateful bookmark star, and one application menu.
         let (can_go_back, can_go_forward) = self.tabs.get(self.active)
