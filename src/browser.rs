@@ -3434,7 +3434,9 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
                 || reported_source.starts_with("https://") {
                 reported_source
             } else {
-                String::new()
+                // Keep request parsing valid when WebView2 reports about:blank
+                // for an early or inherited frame: use the request URL as fallback.
+                uri.clone()
             };
             let known_ad_domain = is_known_ad_request(&uri);
             let filter_blocked = Request::new(&uri, &source_url, request_type, &method)
