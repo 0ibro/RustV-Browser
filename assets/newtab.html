@@ -496,7 +496,6 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   aiProviderSelect.value = INITIAL_AI_PROVIDER || "chatgpt";
   document.getElementById("customize-close").addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); closeCustomizePanel(); });
   document.getElementById("customize-cancel").addEventListener("click", event => { event.preventDefault(); closeCustomizePanel(); });
-  document.getElementById("customize-cancel").addEventListener("click", closeCustomizePanel);
   customizeOverlay.addEventListener("click", event => {
     if (event.target === customizeOverlay) closeCustomizePanel();
   });
