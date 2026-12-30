@@ -308,7 +308,24 @@ unsafe fn create_control(
     .expect("Creating the RustV address field failed")
 }
 
-impl Browser {
+impl Browser {fn password_manager_document() -> Result<String, String> {
+    let stored = load_saved_logins()?;
+    // Only site and username metadata is exposed to the page; the passwords
+    // remain in the DPAPI-encrypted native database.
+    let entries: Vec<(usize, String, String)> = stored.iter().enumerate().map(|(index, entry)| {
+        let host = Url::parse(&entry.origin)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))
+            .unwrap_or_else(|| entry.origin.clone());
+        (index, host, entry.username.clone())
+    }).collect();
+    let json = serde_json::to_string(&entries)
+        .map_err(|error| format!("Не удалось подготовить список учётных записей: {error}"))?
+        .replace("</", "<\\/");
+    Ok(include_str!("../assets/passwords.html").replace("__LOGIN_ENTRIES__", &json))
+}
+
+
     pub fn new(
         hwnd: HWND,
         instance: HINSTANCE,
@@ -475,16 +492,17 @@ impl Browser {
         self.install_events(tab_id, &webview);
 
         let is_newtab = self.tabs[index].is_newtab;
+        let url = self.tabs[index].url.clone();
         if is_newtab {
             let html = self.new_tab_document();
-            unsafe {
-                let _ = webview.NavigateToString(&HSTRING::from(html));
+            unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); }
+        } else if url == "rustv://passwords" {
+            match password_manager_document() {
+                Ok(html) => unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); },
+                Err(error) => self.show_error(&format!("Не удалось открыть менеджер паролей:\n{error}")),
             }
         } else {
-            let url = self.tabs[index].url.clone();
-            unsafe {
-                let _ = webview.Navigate(&HSTRING::from(url));
-            }
+            unsafe { let _ = webview.Navigate(&HSTRING::from(url)); }
         }
         self.layout();
     }
@@ -518,6 +536,8 @@ impl Browser {
                                     if let Some(index) = app.tab_index(tab_id) {
                                         if app.tabs[index].is_newtab {
                                             app.save_newtab_settings(tab_id, &message);
+                                        } else if app.tabs[index].url == "rustv://passwords" {
+                                            app.handle_password_manager_message(tab_id, &message);
                                         }
                                     }
                                 });
@@ -590,7 +610,9 @@ impl Browser {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
-        if self.tabs[index].is_newtab && source.eq_ignore_ascii_case("about:blank") {
+        if (self.tabs[index].is_newtab || self.tabs[index].url == "rustv://passwords")
+            && source.eq_ignore_ascii_case("about:blank")
+        {
             return;
         }
         if !source.is_empty() {
@@ -672,7 +694,13 @@ impl Browser {
 
     fn refresh_address(&self) {
         if let Some(tab) = self.tabs.get(self.active) {
-            let value = if tab.is_newtab { "" } else { tab.url.as_str() };
+            let value = if tab.is_newtab {
+                ""
+            } else if tab.url == "rustv://passwords" {
+                "Менеджер паролей"
+            } else {
+                tab.url.as_str()
+            };
             unsafe {
                 let _ = SetWindowTextW(self.address, &HSTRING::from(value));
             }
@@ -759,8 +787,13 @@ impl Browser {
         tab.url = url.clone();
         tab.is_newtab = false;
         if let Some(webview) = tab.webview.clone() {
-            unsafe {
-                let _ = webview.Navigate(&HSTRING::from(url));
+            if url == "rustv://passwords" {
+                match password_manager_document() {
+                    Ok(html) => unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); },
+                    Err(error) => self.show_error(&format!("Не удалось открыть менеджер паролей:\n{error}")),
+                }
+            } else {
+                unsafe { let _ = webview.Navigate(&HSTRING::from(url)); }
             }
         }
         self.refresh_address();
@@ -1203,31 +1236,59 @@ impl Browser {
         ));
     }
 
-    fn open_password_manager(&self) {
-        let stored = match load_saved_logins() {
-            Ok(entries) => entries,
+    fn open_password_manager(&mut self) {
+        let html = match password_manager_document() {
+            Ok(document) => document,
             Err(error) => {
                 self.show_error(&format!("Не удалось открыть зашифрованную базу паролей:\n{error}"));
                 return;
             }
         };
-        if stored.is_empty() {
-            self.show_info("Менеджер паролей пока пуст. Импортируй пароли Firefox через главное меню — они будут храниться в зашифрованной базе Windows.");
-            return;
+        let Some(tab) = self.tabs.get_mut(self.active) else { return; };
+        tab.url = "rustv://passwords".to_string();
+        tab.is_newtab = false;
+        if let Some(webview) = tab.webview.clone() {
+            unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); }
         }
-        let rows: Vec<(String, String)> = stored.iter().enumerate().map(|(index, entry)| {
-            let host = Url::parse(&entry.origin).ok()
-                .and_then(|url| url.host_str().map(str::to_string))
-                .unwrap_or_else(|| entry.origin.clone());
-            let label = if entry.username.trim().is_empty() {
-                host
-            } else {
-                format!("{host} · {}", entry.username)
-            };
-            (label, index.to_string())
-        }).collect();
-        LOGIN_POPUP_LOGINS.with(|value| *value.borrow_mut() = stored);
-        self.show_saved_pages_popup("Менеджер паролей", rows, 3);
+        self.refresh_address();
+        self.invalidate();
+    }
+
+    fn handle_password_manager_message(&mut self, tab_id: usize, message: &str) {
+        let Some(index) = self.tab_index(tab_id) else { return; };
+        if self.tabs[index].url != "rustv://passwords" { return; }
+        let outer: serde_json::Value = match serde_json::from_str(message) {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        match outer.get("type").and_then(|value| value.as_str()) {
+            Some("rustv-password-open") => {
+                let Some(selected) = outer.get("index").and_then(|value| value.as_u64()) else { return; };
+                let stored = match load_saved_logins() {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        self.show_error(&format!("Не удалось прочитать базу паролей:\n{error}"));
+                        return;
+                    }
+                };
+                if let Some(login) = stored.get(selected as usize).cloned() {
+                    self.open_login_origin(login);
+                }
+            }
+            Some("rustv-password-import") => {
+                self.import_firefox_logins();
+                self.refresh_password_manager_page();
+            }
+            _ => {}
+        }
+    }
+
+    fn refresh_password_manager_page(&self) {
+        if let Some(tab) = self.tabs.get(self.active).filter(|tab| tab.url == "rustv://passwords") {
+            if let (Some(webview), Ok(html)) = (tab.webview.as_ref(), password_manager_document()) {
+                let _ = unsafe { webview.NavigateToString(&HSTRING::from(html)) };
+            }
+        }
     }
 
     fn open_login_origin(&mut self, login: LoginEntry) {
