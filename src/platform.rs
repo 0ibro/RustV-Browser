@@ -30,18 +30,25 @@ pub fn webview2_version() -> Option<String> {
     }
 }
 
-fn user_data_directory() -> PathBuf {
+fn user_data_directory() -> Result<PathBuf, String> {
+    // Never fall back to the temporary directory: Windows can clean it at any
+    // time, which would make cookies and logins disappear between launches.
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+        .or_else(|| std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local")))
+        .ok_or_else(|| "Windows не предоставила LOCALAPPDATA или USERPROFILE. Невозможно создать постоянный профиль браузера.".to_string())?;
     let path = root.join("RustV").join("Browser").join("UserData");
-    let _ = std::fs::create_dir_all(&path);
-    path
+    std::fs::create_dir_all(&path)
+        .map_err(|error| format!("Не удалось создать постоянный профиль RustV Browser:\\n{}\\n\\n{error}", path.display()))?;
+    let canonical = std::fs::canonicalize(&path)
+        .map_err(|error| format!("Не удалось определить постоянную папку профиля RustV Browser:\\n{}\\n\\n{error}", path.display()))?;
+    Ok(canonical)
 }
 
 pub fn create_environment() -> Result<ICoreWebView2Environment, String> {
     unsafe {
-        let folder = HSTRING::from(user_data_directory().to_string_lossy().to_string());
+        let profile_path = user_data_directory()?;
+        let folder = HSTRING::from(profile_path.to_string_lossy().to_string());
         let options = CoreWebView2EnvironmentOptions::default();
         let options_interface: ICoreWebView2EnvironmentOptions = options.into();
 
