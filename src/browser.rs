@@ -1434,7 +1434,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         SIDEBAR_HOVER.with(|hover| hover.set(-1));
         self.layout();
-        unsafe { let _ = SetTimer(self.hwnd, TIMER_SIDEBAR, 15, None); }
+        unsafe { let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 15, None); }
         self.invalidate_sidebar();
     }
 
@@ -2669,7 +2669,12 @@ fn browser_ui_script(delay: u32) -> String {
         +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.62) transparent}}'
         +'ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer{{display:none!important}}'
         +'[data-testid="ad-card"]{{display:none!important}}';
-      (document.head||document.documentElement).appendChild(style);
+      var attachStyle=function(){{
+        var parent=document.head||document.documentElement;
+        if(parent && !document.getElementById('rustv-auto-scrollbar-style')) parent.appendChild(style);
+      }};
+      if(document.head||document.documentElement) attachStyle();
+      else document.addEventListener('DOMContentLoaded',attachStyle,{{once:true}});
       var timer=0;
       var show=function(){{
         var root=document.documentElement;
@@ -4015,7 +4020,7 @@ unsafe extern "system" fn window_proc(
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                     if next == target {
-                        let _ = KillTimer(hwnd, TIMER_SIDEBAR);
+                        let _ = KillTimer(Some(hwnd), TIMER_SIDEBAR);
                         if target < 0 {
                             let _ = ShowWindow(app.sidebar, SW_HIDE);
                             SIDEBAR_VISIBLE.with(|visible| visible.set(false));

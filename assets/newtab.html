@@ -39,6 +39,9 @@ button, input { font: inherit; }
 button { color: inherit; }
 .page { width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 34px 0 48px; }
 .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 25px; }
+.top-actions { display:flex; align-items:center; gap:12px; }
+.customize-open { border-color:rgba(255,255,255,.10); background:rgba(255,255,255,.035); color:#d9dce5; padding:8px 12px; }
+
 .brand { display: flex; align-items: center; gap: 11px; color: #ececf1; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .brand-mark {
   width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
@@ -279,7 +282,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 <main class="page">
   <header class="top">
     <div class="brand"><div class="brand-mark">R</div><span>RustV Browser</span></div>
-    <div class="greeting" id="greeting">Хорошего дня</div>
+    <div class="top-actions"><div class="greeting" id="greeting">Хорошего дня</div><button class="ghost-button customize-open" id="open-customize" type="button">Персонализация</button></div>
   </header>
 
   <section class="dashboard">
@@ -483,6 +486,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     customizeOverlay.classList.remove("show");
     customizeOverlay.setAttribute("aria-hidden", "true");
   }
+  window.__rustvOpenCustomize = openCustomizePanel;
+  document.getElementById("open-customize").addEventListener("click", openCustomizePanel);
 
   aiProviderSelect.value = INITIAL_AI_PROVIDER || "chatgpt";
   document.getElementById("customize-close").addEventListener("click", closeCustomizePanel);
@@ -512,6 +517,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       customizeSaveStatus.textContent = "Не удалось связаться с RustV Browser.";
       return;
     }
+    applyWidgetSettings();
     customizeSaveStatus.textContent = "Сохраняем…";
     window.chrome.webview.postMessage({ type: "rustv-settings", payload: pageSettings });
   }
@@ -650,6 +656,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-timer").checked = !!pageSettings.widgets.timer;
   document.getElementById("scrollbar-delay").value = String(Math.max(1, Math.min(5, Number(pageSettings.scrollbarDelay) || 2)));
   document.getElementById("adblock-toggle").checked = pageSettings.adblockEnabled !== false;
+  ["clock","weather","photo","todo","timer"].forEach(name => {
+    document.getElementById("widget-" + name).addEventListener("change", applyWidgetSettings);
+  });
   document.getElementById("scrollbar-delay").addEventListener("change", () => {
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
     sendSettings();
@@ -688,6 +697,11 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
         timerFace.textContent = "Время!";
       }
     }, 1000);
+  });
+  document.getElementById("timer-minutes").addEventListener("change", () => {
+    if (timerInterval) return;
+    timerSeconds = Math.max(1, Math.min(180, Number(document.getElementById("timer-minutes").value) || 5)) * 60;
+    paintTimer();
   });
   document.getElementById("timer-reset").addEventListener("click", () => {
     if (timerInterval) clearInterval(timerInterval);
