@@ -3131,7 +3131,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
     }
 }
 
-unsafe extern "system" fn address_subclass_proc(unsafe extern "system" fn ai_panel_popup_proc(
+unsafe extern "system" fn ai_panel_popup_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
@@ -3233,7 +3233,7 @@ unsafe extern "system" fn address_subclass_proc(unsafe extern "system" fn ai_pan
     }
 }
 
-
+unsafe extern "system" fn address_subclass_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
