@@ -516,6 +516,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let Some(index) = self.tab_index(tab_id) else {
             return;
         };
+        // Explicitly allow files dragged from Windows Explorer into websites.
+        if let Ok(controller4) = controller.cast::<ICoreWebView2Controller4>() {
+            unsafe { let _ = controller4.SetAllowExternalDrop(true); }
+        }
         // Force an opaque, dark WebView2 backing surface. This prevents the
         // browser window and desktop from showing through between page paints.
         if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
@@ -1334,6 +1338,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 return;
             }
         };
+        if let Ok(controller4) = controller.cast::<ICoreWebView2Controller4>() {
+            unsafe { let _ = controller4.SetAllowExternalDrop(true); }
+        }
         if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
             unsafe {
                 let _ = controller2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
@@ -3720,7 +3727,13 @@ unsafe extern "system" fn app_menu_popup_proc(
             let _ = ReleaseCapture();
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let command = app_menu_command_for_y(y);
+            let mut bounds = RECT::default();
+            let _ = GetClientRect(hwnd, &mut bounds);
+            let command = if x >= 0 && x < bounds.right && y >= 0 && y < bounds.bottom {
+                app_menu_command_for_y(y)
+            } else {
+                0
+            };
             let parent = HWND(reference_data as *mut core::ffi::c_void);
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
             let _ = DestroyWindow(hwnd);
@@ -3730,12 +3743,6 @@ unsafe extern "system" fn app_menu_popup_proc(
                 with_app(|app| app.execute_app_menu_command(command));
             }
             let _ = SetForegroundWindow(parent);
-            LRESULT(0)
-        }
-        WM_KEYDOWN if wparam.0 == 0x1B => {
-            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
-            let _ = DestroyWindow(hwnd);
-            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
@@ -3967,15 +3974,25 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
-            let close_hover = x >= width - 88 && y >= 0 && y <= 56;
+            let height = SAVED_PAGE_HEIGHT.with(|value| value.get());
+            let close_hover = x >= width - 72 && y >= 0 && y <= 50;
             let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
                 let changed = hover.get() != close_hover;
                 hover.set(close_hover);
                 changed
             });
-            let row = if y >= 54 { (y - 54) / SAVED_PAGE_ROW_HEIGHT } else { -1 };
+            let visible_rows = ((height - 66) / SAVED_PAGE_ROW_HEIGHT).max(1);
+            let row = if x >= 18 && x < width - 18 && y >= 54 && y < height - 12 {
+                (y - 54) / SAVED_PAGE_ROW_HEIGHT
+            } else {
+                -1
+            };
             let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
-            let index = if row >= 0 { scroll + row as usize } else { usize::MAX };
+            let index = if row >= 0 && row < visible_rows {
+                scroll + row as usize
+            } else {
+                usize::MAX
+            };
             let valid = SAVED_PAGE_ITEMS.with(|items| {
                 items.borrow().get(index).map(|entry| !entry.1.is_empty()).unwrap_or(false)
             });
@@ -4014,6 +4031,38 @@ unsafe extern "system" fn saved_pages_popup_proc(
             });
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            if SAVED_PAGE_ACTION.with(|value| value.get()) != 1 {
+                return DefSubclassProc(hwnd, message, wparam, lparam);
+            }
+            let x = (lparam.0 as u16 as i16) as i32;
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width = SAVED_PAGE_WIDTH.with(|value| value.get());
+            let height = SAVED_PAGE_HEIGHT.with(|value| value.get());
+            let visible_rows = ((height - 66) / SAVED_PAGE_ROW_HEIGHT).max(1);
+            if x < 18 || x >= width - 18 || y < 54 || y >= height - 12 {
+                return LRESULT(0);
+            }
+            let row = (y - 54) / SAVED_PAGE_ROW_HEIGHT;
+            if row < 0 || row >= visible_rows {
+                return LRESULT(0);
+            }
+            let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
+            let path = SAVED_PAGE_ITEMS.with(|items| {
+                items.borrow().get(scroll + row as usize)
+                    .map(|entry| entry.1.clone())
+                    .filter(|value| !value.is_empty())
+            });
+            if let Some(path) = path {
+                if let Err(error) = Command::new("explorer.exe")
+                    .arg(format!("/select,{path}"))
+                    .spawn()
+                {
+                    with_app(|app| app.show_error(&format!("Не удалось открыть папку загрузок: {error}")));
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let _ = SetCapture(hwnd);
             LRESULT(0)
@@ -4024,15 +4073,20 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if y >= 0 && y <= 58 && x >= width - 88 {
+            if y >= 0 && y <= 50 && x >= width - 72 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
                 return LRESULT(0);
             }
 
-            let row = if y >= 54 { (y - 54) / SAVED_PAGE_ROW_HEIGHT } else { -1 };
-            if row < 0 {
+            let panel_height = SAVED_PAGE_HEIGHT.with(|value| value.get());
+            if x < 18 || x >= width - 18 || y < 54 || y >= panel_height - 12 {
+                return LRESULT(0);
+            }
+            let visible_rows = ((panel_height - 66) / SAVED_PAGE_ROW_HEIGHT).max(1);
+            let row = (y - 54) / SAVED_PAGE_ROW_HEIGHT;
+            if row < 0 || row >= visible_rows {
                 return LRESULT(0);
             }
             let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
@@ -4108,12 +4162,6 @@ unsafe extern "system" fn saved_pages_popup_proc(
             if action != 4 {
                 let _ = SetForegroundWindow(parent);
             }
-            LRESULT(0)
-        }
-        WM_KEYDOWN if wparam.0 == 0x1B => {
-            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
-            let _ = DestroyWindow(hwnd);
-            POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
@@ -4217,11 +4265,6 @@ unsafe extern "system" fn ai_panel_popup_proc(
         }
         WM_SIZE => {
             with_app(|app| app.resize_ai_panel(hwnd));
-            LRESULT(0)
-        }
-        WM_KEYDOWN if wparam.0 == 0x1B => {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            with_app(|app| app.layout());
             LRESULT(0)
         }
         WM_CLOSE => {
