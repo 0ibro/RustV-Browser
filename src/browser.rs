@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
     UpdateWindow, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, OUT_DEFAULT_PRECIS,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC,
+    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT,
     HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::Security::Cryptography::{
@@ -384,7 +384,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 w!("EDIT"),
                 "",
                 184,
-                49,
+                48,
                 620,
                 28,
                 ID_ADDRESS,
@@ -411,14 +411,25 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             )
         }.expect("Creating the RustV sidebar window failed");
 
+        let address_font = unsafe {
+            CreateFontW(
+                -16, 0, 0, 0, 500, 0, 0, 0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            )
+        };
+
         unsafe {
             let _ = SetWindowSubclass(sidebar, Some(sidebar_window_proc), 6, hwnd.0 as usize);
             let _ = SetWindowTheme(address, w!("DarkMode_Explorer"), PCWSTR::null());
-            let brush = GetStockObject(DEFAULT_GUI_FONT);
             let _ = SendMessageW(
                 address,
                 WM_SETFONT,
-                Some(WPARAM(brush.0 as usize)),
+                Some(WPARAM(address_font.0 as usize)),
                 Some(LPARAM(1)),
             );
             let _ = SetWindowSubclass(
@@ -434,6 +445,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             instance,
             environment,
             address,
+            address_font,
             sidebar,
             webview_bounds: None,
             input_brush: unsafe { CreateSolidBrush(rgb(43, 43, 51)) },
@@ -2490,7 +2502,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 9,
+                TOOLBAR_TOP + 8,
                 address_right - address_left - 100,
                 28,
                 true,
@@ -2731,6 +2743,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 unsafe { let _ = controller.Close(); }
             }
         }
+        if self.address_font.0 != 0 {
+            unsafe { let _ = DeleteObject(HGDIOBJ(self.address_font.0)); }
+            self.address_font = HFONT::default();
+        }
     }
 
     fn invalidate_sidebar(&self) {
@@ -2806,6 +2822,7 @@ pub struct Browser {
     instance: HINSTANCE,
     environment: ICoreWebView2Environment,
     address: HWND,
+    address_font: HFONT,
     sidebar: HWND,
     webview_bounds: Option<RECT>,
     input_brush: HBRUSH,
