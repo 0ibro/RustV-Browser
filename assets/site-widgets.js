@@ -1,35 +1,386 @@
 (() => {
-"use strict";
-const cfg = window.__RUSTV_SITE_WIDGET_SETTINGS__ || {};
-const enabled = cfg.widgets || {};
-const anyWidget = ["clock","weather","photo","todo","timer"].some(key => !!enabled[key]);
-const hostId = "rustv-site-widgets-host";
-const existing = document.getElementById(hostId);
-if (existing) existing.remove();
-if (!cfg.siteWidgetsEnabled || !anyWidget || !/^https?:$/.test(location.protocol)) return;
-const mount = () => {
- if (!document.documentElement || document.getElementById(hostId)) return;
- const host=document.createElement("div");host.id=hostId;
- host.style.cssText="position:fixed;inset:0 0 0 auto;width:0;height:0;z-index:2147483647;pointer-events:none";
- const shadow=host.attachShadow({mode:"open"}),style=document.createElement("style");
- style.textContent='*{box-sizing:border-box}#handle{position:fixed;right:0;top:42%;width:34px;height:76px;border:1px solid #515a6d;border-right:0;border-radius:12px 0 0 12px;background:#242833;color:#e9edf6;display:grid;place-items:center;font:20px "Segoe UI",sans-serif;cursor:pointer;pointer-events:auto;box-shadow:0 6px 24px #0006}#panel{position:fixed;top:0;right:0;width:300px;max-width:min(88vw,340px);height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .24s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#69758d transparent}#panel.closed{transform:translateX(100%)}#head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 12px;margin-bottom:10px;border-bottom:1px solid #343946;font-size:15px;font-weight:700}.close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer}.card{padding:12px;margin:0 0 10px;border:1px solid #3a414f;border-radius:13px;background:#272c36}.title{font-size:12px;font-weight:700;color:#b9c7df;margin-bottom:8px}.time{font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums;font-weight:650;letter-spacing:-1px}.muted{font-size:11px;color:#9ba4b4;margin-top:4px}.weather{display:flex;align-items:center;gap:12px}.temp{font-size:28px;font-weight:650}.photo{width:100%;max-height:190px;object-fit:cover;border-radius:9px;display:block}.tasks{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto}.task{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:8px;background:#303641}.task span{flex:1;min-width:0;overflow-wrap:anywhere}.task.done span{text-decoration:line-through;color:#8791a1}.add{display:flex;gap:6px;margin-top:8px}.add input,.minutes{min-width:0;flex:1;border:1px solid #454f60;border-radius:8px;background:#191c23;color:#f1f3f7;padding:8px}.add button,.action{border:0;border-radius:8px;background:#667fae;color:white;padding:8px 10px;font-weight:600;cursor:pointer}.timer-face{font-size:34px;font-variant-numeric:tabular-nums;margin:6px 0 10px;font-weight:650}.actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.action.secondary{background:#414958}@media(prefers-reduced-motion:reduce){#panel{transition:none}}';
- shadow.append(style);
- const handle=document.createElement("button");handle.id="handle";handle.type="button";handle.textContent="▦";handle.title="Открыть виджеты RustV";
- const panel=document.createElement("aside");panel.id="panel";
- const head=document.createElement("div");head.id="head";
- const heading=document.createElement("span");heading.textContent="Виджеты RustV";
- const close=document.createElement("button");close.className="close";close.type="button";close.textContent="×";close.title="Свернуть панель";
- head.append(heading,close);panel.append(head);
- const addCard=(name)=>{const card=document.createElement("section");card.className="card";const title=document.createElement("div");title.className="title";title.textContent=name;card.append(title);panel.append(card);return card;};
- const addText=(parent,cls,value)=>{const el=document.createElement("div");el.className=cls;el.textContent=value;parent.append(el);return el;};
- if(enabled.clock){const card=addCard("СЕЙЧАС"),time=addText(card,"time","--:--"),date=addText(card,"muted","");const update=()=>{const now=new Date();time.textContent=new Intl.DateTimeFormat("ru-RU",{hour:"2-digit",minute:"2-digit"}).format(now);date.textContent=new Intl.DateTimeFormat("ru-RU",{weekday:"long",day:"numeric",month:"long"}).format(now);};update();window.setInterval(update,1000);}
- if(enabled.weather){const card=addCard("ПОГОДА · БАКУ"),line=document.createElement("div");line.className="weather";const temp=addText(line,"temp","—°"),desc=addText(line,"muted","Загрузка…");card.append(line);fetch("https://api.open-meteo.com/v1/forecast?latitude=40.4093&longitude=49.8671&current=temperature_2m,weather_code&timezone=auto").then(r=>{if(!r.ok)throw new Error("weather");return r.json();}).then(data=>{const c=data.current;temp.textContent=Math.round(c.temperature_2m)+"°";const names={0:"Ясно",1:"Преимущественно ясно",2:"Переменная облачность",3:"Пасмурно",45:"Туман",48:"Туман",51:"Морось",61:"Дождь",63:"Дождь",65:"Сильный дождь",71:"Снег",73:"Снег",75:"Снег",80:"Ливень",95:"Гроза"};desc.textContent=names[c.weather_code]||"Погодные условия";}).catch(()=>{desc.textContent="Погода временно недоступна";});}
- if(enabled.photo&&typeof cfg.photoImage==="string"&&cfg.photoImage.startsWith("data:image/")){const card=addCard("МОЁ ФОТО"),img=document.createElement("img");img.className="photo";img.alt="Моё фото";img.src=cfg.photoImage;card.append(img);}
- if(enabled.todo){const card=addCard("СПИСОК ДЕЛ"),list=document.createElement("div");list.className="tasks";card.append(list);const tasks=Array.isArray(cfg.tasks)?cfg.tasks.map(t=>({text:String(t.text||"").slice(0,140),done:!!t.done})).slice(0,40):[];const saveTasks=()=>{try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage({type:"rustv-site-widget-tasks",payload:{tasks}});}catch(_){}};const render=()=>{list.replaceChildren();if(!tasks.length)addText(list,"muted","Пока нет задач");tasks.forEach((task,index)=>{const row=document.createElement("label");row.className="task"+(task.done?" done":"");const check=document.createElement("input");check.type="checkbox";check.checked=task.done;check.addEventListener("change",()=>{task.done=check.checked;row.classList.toggle("done",task.done);saveTasks();});const label=document.createElement("span");label.textContent=task.text;const remove=document.createElement("button");remove.type="button";remove.className="close";remove.textContent="×";remove.title="Удалить";remove.addEventListener("click",()=>{tasks.splice(index,1);render();saveTasks();});row.append(check,label,remove);list.append(row);});};const form=document.createElement("form");form.className="add";const input=document.createElement("input");input.maxLength=140;input.placeholder="Новая задача";const add=document.createElement("button");add.type="submit";add.textContent="+";form.append(input,add);form.addEventListener("submit",event=>{event.preventDefault();const text=input.value.trim();if(!text||tasks.length>=40)return;tasks.push({text,done:false});input.value="";render();saveTasks();});card.append(form);render();}
- if(enabled.timer){const card=addCard("ТАЙМЕР"),face=addText(card,"timer-face","05:00"),controls=document.createElement("div");controls.className="actions";const minutes=document.createElement("input");minutes.className="minutes";minutes.type="number";minutes.min="1";minutes.max="180";minutes.value="5";minutes.setAttribute("aria-label","Минуты");const start=document.createElement("button");start.className="action";start.type="button";start.textContent="Старт";const reset=document.createElement("button");reset.className="action secondary";reset.type="button";reset.textContent="Сброс";controls.append(minutes,start,reset);card.append(controls);let seconds=300,interval=null;const paint=()=>{face.textContent=Math.floor(seconds/60).toString().padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");};start.addEventListener("click",()=>{if(interval){clearInterval(interval);interval=null;start.textContent="Продолжить";return;}if(seconds<=0)seconds=Math.max(1,Math.min(180,Number(minutes.value)||5))*60;start.textContent="Пауза";interval=setInterval(()=>{seconds=Math.max(0,seconds-1);paint();if(!seconds){clearInterval(interval);interval=null;start.textContent="Старт";face.textContent="Время!";}},1000);});minutes.addEventListener("change",()=>{if(interval)return;seconds=Math.max(1,Math.min(180,Number(minutes.value)||5))*60;paint();});reset.addEventListener("click",()=>{if(interval)clearInterval(interval);interval=null;seconds=Math.max(1,Math.min(180,Number(minutes.value)||5))*60;start.textContent="Старт";paint();});}
- close.addEventListener("click",()=>{panel.classList.add("closed");handle.hidden=false;});
- handle.addEventListener("click",()=>{panel.classList.remove("closed");handle.hidden=true;});
- handle.hidden=true;shadow.append(handle,panel);document.documentElement.append(host);
-};
-if(document.documentElement)mount();else document.addEventListener("DOMContentLoaded",mount,{once:true});
+  "use strict";
+
+  const cfg = window.__RUSTV_SITE_WIDGET_SETTINGS__ || {};
+  const enabled = cfg.widgets || {};
+  const widgetIds = ["clock", "weather", "photo", "todo", "timer"];
+  const activeWidgets = widgetIds.filter(id => !!enabled[id]);
+  const hostId = "rustv-site-widgets-host";
+  const previous = document.getElementById(hostId);
+  if (previous) previous.remove();
+
+  if (!cfg.siteWidgetsEnabled || !activeWidgets.length || !/^https?:$/.test(location.protocol)) return;
+
+  const mount = () => {
+    if (!document.documentElement || document.getElementById(hostId)) return;
+
+    const host = document.createElement("div");
+    host.id = hostId;
+    host.style.cssText = "position:fixed;inset:0 0 0 auto;width:0;height:0;z-index:2147483647;pointer-events:none";
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = \`
+      *{box-sizing:border-box}
+      #handle{position:fixed;right:0;top:42%;width:30px;height:72px;border:1px solid #515a6d;border-right:0;border-radius:11px 0 0 11px;background:#242833;color:#e9edf6;display:grid;place-items:center;font:18px "Segoe UI",sans-serif;cursor:pointer;pointer-events:auto;box-shadow:0 6px 24px #0006;transition:width .16s,background .16s}
+      #handle:hover{width:36px;background:#303746}
+      #panel{position:fixed;top:0;right:0;width:310px;max-width:min(88vw,340px);height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:#69758d transparent}
+      #panel.closed{transform:translateX(100%)}
+      #head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 12px;margin-bottom:10px;border-bottom:1px solid #343946;font-size:15px;font-weight:700}
+      .close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer;font-size:17px}
+      #cards{display:flex;flex-direction:column;gap:10px}
+      .card{padding:11px;margin:0;border:1px solid #3a414f;border-radius:13px;background:#272c36;min-width:0}
+      .card.dragging{opacity:.48;border-style:dashed}
+      .card.drop-target{border-color:#8ca8d3;background:#2b3442}
+      .card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+      .title{font-size:11px;font-weight:700;letter-spacing:.045em;color:#b9c7df;min-width:0}
+      .drag{width:27px;height:24px;padding:0;border:0;border-radius:7px;background:transparent;color:#7f8ba1;cursor:grab;font-size:18px;line-height:1;touch-action:none}
+      .drag:hover{background:#343c49;color:#e2e8f2}
+      .time{font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums;font-weight:650;letter-spacing:-1px}
+      .muted{font-size:11px;color:#9ba4b4;margin-top:4px}
+      .weather{display:flex;align-items:center;gap:12px}
+      .temp{font-size:28px;font-weight:650}
+      .photo{width:100%;max-height:190px;object-fit:cover;border-radius:9px;display:block}
+      .tasks{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto}
+      .task{display:flex;align-items:center;gap:7px;padding:7px 8px;border-radius:8px;background:#303641}
+      .task span{flex:1;min-width:0;overflow-wrap:anywhere}
+      .task.done span{text-decoration:line-through;color:#8791a1}
+      .add{display:flex;gap:6px;margin-top:8px}
+      .add input,.minutes{min-width:0;flex:1;border:1px solid #454f60;border-radius:8px;background:#191c23;color:#f1f3f7;padding:8px}
+      .add button,.action{border:0;border-radius:8px;background:#667fae;color:white;padding:8px 10px;font-weight:600;cursor:pointer}
+      .timer-face{font-size:34px;font-variant-numeric:tabular-nums;margin:6px 0 10px;font-weight:650}
+      .actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+      .action.secondary{background:#414958}
+      @media(prefers-reduced-motion:reduce){#panel,#handle{transition:none}}
+    \`;
+    shadow.append(style);
+
+    const handle = document.createElement("button");
+    handle.id = "handle";
+    handle.type = "button";
+    handle.textContent = "▦";
+    handle.title = "Открыть виджеты RustV";
+    handle.setAttribute("aria-label", "Открыть виджеты");
+
+    const panel = document.createElement("aside");
+    panel.id = "panel";
+    panel.classList.add("closed");
+
+    const head = document.createElement("div");
+    head.id = "head";
+    const heading = document.createElement("span");
+    heading.textContent = "Виджеты";
+    const close = document.createElement("button");
+    close.className = "close";
+    close.type = "button";
+    close.textContent = "×";
+    close.title = "Свернуть панель";
+    close.setAttribute("aria-label", "Свернуть панель");
+    head.append(heading, close);
+    panel.append(head);
+
+    const cards = document.createElement("div");
+    cards.id = "cards";
+    panel.append(cards);
+    const cardContents = new Map();
+
+    const saveOrder = () => {
+      const order = Array.from(cards.children)
+        .map(card => card.dataset.widgetId)
+        .filter(Boolean);
+      try {
+        localStorage.setItem("rustv-widget-order", JSON.stringify(order));
+      } catch (_) {}
+      try {
+        if (window.chrome && window.chrome.webview) {
+          window.chrome.webview.postMessage({
+            type: "rustv-site-widget-order",
+            payload: { order }
+          });
+        }
+      } catch (_) {}
+    };
+
+    const addCard = (id, titleText) => {
+      const card = document.createElement("section");
+      card.className = "card";
+      card.dataset.widgetId = id;
+
+      const cardHead = document.createElement("header");
+      cardHead.className = "card-head";
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = titleText;
+
+      const drag = document.createElement("button");
+      drag.className = "drag";
+      drag.type = "button";
+      drag.textContent = "⠿";
+      drag.title = "Перетащить виджет";
+      drag.setAttribute("aria-label", "Перетащить виджет");
+      drag.draggable = true;
+      drag.addEventListener("dragstart", event => {
+        card.classList.add("dragging");
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", id);
+        }
+      });
+      drag.addEventListener("dragend", () => {
+        card.classList.remove("dragging");
+        shadow.querySelectorAll(".drop-target").forEach(node => node.classList.remove("drop-target"));
+        saveOrder();
+      });
+      card.addEventListener("dragover", event => {
+        event.preventDefault();
+        if (!card.classList.contains("dragging")) card.classList.add("drop-target");
+      });
+      card.addEventListener("dragleave", () => card.classList.remove("drop-target"));
+      card.addEventListener("drop", event => {
+        event.preventDefault();
+        card.classList.remove("drop-target");
+        const draggedId = event.dataTransfer && event.dataTransfer.getData("text/plain");
+        const dragged = Array.from(cards.children).find(node => node.dataset.widgetId === draggedId);
+        if (!dragged || dragged === card) return;
+        const bounds = card.getBoundingClientRect();
+        const insertAfter = event.clientY > bounds.top + bounds.height / 2;
+        cards.insertBefore(dragged, insertAfter ? card.nextSibling : card);
+        saveOrder();
+      });
+
+      cardHead.append(title, drag);
+      card.append(cardHead);
+      cards.append(card);
+      cardContents.set(id, card);
+      return card;
+    };
+
+    const addText = (parent, className, value) => {
+      const element = document.createElement("div");
+      element.className = className;
+      element.textContent = value;
+      parent.append(element);
+      return element;
+    };
+
+    if (enabled.clock) {
+      const card = addCard("clock", "СЕЙЧАС");
+      const time = addText(card, "time", "--:--");
+      const date = addText(card, "muted", "");
+      const update = () => {
+        const now = new Date();
+        time.textContent = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(now);
+        date.textContent = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" }).format(now);
+      };
+      update();
+      window.setInterval(update, 1000);
+    }
+
+    if (enabled.weather) {
+      const card = addCard("weather", "ПОГОДА · БАКУ");
+      const line = document.createElement("div");
+      line.className = "weather";
+      const temp = addText(line, "temp", "—°");
+      const desc = addText(line, "muted", "Загрузка…");
+      card.append(line);
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = window.setTimeout(() => controller && controller.abort(), 9000);
+      fetch("https://api.open-meteo.com/v1/forecast?latitude=40.4093&longitude=49.8671&current=temperature_2m,weather_code&timezone=auto", {
+        signal: controller ? controller.signal : undefined,
+        credentials: "omit"
+      })
+        .then(response => {
+          if (!response.ok) throw new Error("weather");
+          return response.json();
+        })
+        .then(data => {
+          const current = data.current || {};
+          if (Number.isFinite(current.temperature_2m)) temp.textContent = Math.round(current.temperature_2m) + "°";
+          const names = {
+            0: "Ясно", 1: "Преимущественно ясно", 2: "Переменная облачность", 3: "Пасмурно",
+            45: "Туман", 48: "Туман", 51: "Морось", 61: "Дождь", 63: "Дождь",
+            65: "Сильный дождь", 71: "Снег", 73: "Снег", 75: "Снег", 80: "Ливень", 95: "Гроза"
+          };
+          desc.textContent = names[current.weather_code] || "Погодные условия";
+        })
+        .catch(() => { desc.textContent = "Погода временно недоступна"; })
+        .finally(() => window.clearTimeout(timeout));
+    }
+
+    if (enabled.photo && typeof cfg.photoImage === "string" && cfg.photoImage.startsWith("data:image/")) {
+      const card = addCard("photo", "ФОТО");
+      const image = document.createElement("img");
+      image.className = "photo";
+      image.alt = "Фото";
+      image.src = cfg.photoImage;
+      card.append(image);
+    }
+
+    if (enabled.todo) {
+      const card = addCard("todo", "СПИСОК ДЕЛ");
+      const list = document.createElement("div");
+      list.className = "tasks";
+      card.append(list);
+      const tasks = Array.isArray(cfg.tasks)
+        ? cfg.tasks.map(item => ({ text: String(item.text || "").slice(0, 140), done: !!item.done })).slice(0, 40)
+        : [];
+
+      const saveTasks = () => {
+        try {
+          if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({
+              type: "rustv-site-widget-tasks",
+              payload: { tasks }
+            });
+          }
+        } catch (_) {}
+      };
+
+      const renderTasks = () => {
+        list.replaceChildren();
+        if (!tasks.length) addText(list, "muted", "Пока нет задач");
+        tasks.forEach((task, index) => {
+          const row = document.createElement("label");
+          row.className = "task" + (task.done ? " done" : "");
+          const check = document.createElement("input");
+          check.type = "checkbox";
+          check.checked = task.done;
+          check.addEventListener("change", () => {
+            task.done = check.checked;
+            row.classList.toggle("done", task.done);
+            saveTasks();
+          });
+          const label = document.createElement("span");
+          label.textContent = task.text;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "close";
+          remove.textContent = "×";
+          remove.title = "Удалить";
+          remove.addEventListener("click", () => {
+            tasks.splice(index, 1);
+            renderTasks();
+            saveTasks();
+          });
+          row.append(check, label, remove);
+          list.append(row);
+        });
+      };
+
+      const form = document.createElement("form");
+      form.className = "add";
+      const input = document.createElement("input");
+      input.maxLength = 140;
+      input.placeholder = "Новая задача";
+      const add = document.createElement("button");
+      add.type = "submit";
+      add.textContent = "+";
+      form.append(input, add);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (!text || tasks.length >= 40) return;
+        tasks.push({ text, done: false });
+        input.value = "";
+        renderTasks();
+        saveTasks();
+      });
+      card.append(form);
+      renderTasks();
+    }
+
+    if (enabled.timer) {
+      const card = addCard("timer", "ТАЙМЕР");
+      const face = addText(card, "timer-face", "05:00");
+      const controls = document.createElement("div");
+      controls.className = "actions";
+      const minutes = document.createElement("input");
+      minutes.className = "minutes";
+      minutes.type = "number";
+      minutes.min = "1";
+      minutes.max = "180";
+      minutes.value = "5";
+      minutes.setAttribute("aria-label", "Минуты");
+      const start = document.createElement("button");
+      start.className = "action";
+      start.type = "button";
+      start.textContent = "Старт";
+      const reset = document.createElement("button");
+      reset.className = "action secondary";
+      reset.type = "button";
+      reset.textContent = "Сброс";
+      controls.append(minutes, start, reset);
+      card.append(controls);
+
+      let seconds = 300;
+      let interval = null;
+      const paint = () => {
+        face.textContent = Math.floor(seconds / 60).toString().padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
+      };
+      start.addEventListener("click", () => {
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+          start.textContent = "Продолжить";
+          return;
+        }
+        if (seconds <= 0) seconds = Math.max(1, Math.min(180, Number(minutes.value) || 5)) * 60;
+        start.textContent = "Пауза";
+        interval = window.setInterval(() => {
+          seconds = Math.max(0, seconds - 1);
+          paint();
+          if (!seconds) {
+            clearInterval(interval);
+            interval = null;
+            start.textContent = "Старт";
+            face.textContent = "Время!";
+          }
+        }, 1000);
+      });
+      minutes.addEventListener("change", () => {
+        if (interval) return;
+        seconds = Math.max(1, Math.min(180, Number(minutes.value) || 5)) * 60;
+        paint();
+      });
+      reset.addEventListener("click", () => {
+        if (interval) clearInterval(interval);
+        interval = null;
+        seconds = Math.max(1, Math.min(180, Number(minutes.value) || 5)) * 60;
+        start.textContent = "Старт";
+        paint();
+      });
+    }
+
+    const storedOrder = (() => {
+      if (Array.isArray(cfg.widgetOrder)) return cfg.widgetOrder;
+      try {
+        const value = JSON.parse(localStorage.getItem("rustv-widget-order") || "[]");
+        return Array.isArray(value) ? value : [];
+      } catch (_) {
+        return [];
+      }
+    })();
+    const order = [...storedOrder, ...activeWidgets].filter((id, index, list) =>
+      activeWidgets.includes(id) && list.indexOf(id) === index
+    );
+    order.forEach(id => {
+      const card = cardContents.get(id);
+      if (card) cards.append(card);
+    });
+
+    close.addEventListener("click", () => {
+      panel.classList.add("closed");
+      handle.hidden = false;
+    });
+    handle.addEventListener("click", () => {
+      panel.classList.remove("closed");
+      handle.hidden = true;
+    });
+    handle.hidden = false;
+
+    shadow.append(handle, panel);
+    document.documentElement.append(host);
+  };
+
+  if (document.documentElement) mount();
+  else document.addEventListener("DOMContentLoaded", mount, { once: true });
 })();
