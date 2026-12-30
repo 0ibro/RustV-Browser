@@ -2025,7 +2025,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         client.bottom - client.top
     }
 
-    fn layout(&self) {
+    fn layout(&mut self) {
         let mut client = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut client);
