@@ -2802,18 +2802,18 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
 fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
     fill_rect(
         hdc,
-        RECT { left: 0, top: WEB_TOP, right: panel_width, bottom: height },
+        RECT { left: 0, top: 0, right: panel_width, bottom: height },
         rgb(29, 30, 37),
     );
     fill_rect(
         hdc,
-        RECT { left: panel_width - 1, top: WEB_TOP, right: panel_width, bottom: height },
+        RECT { left: panel_width - 1, top: 0, right: panel_width, bottom: height },
         rgb(59, 61, 71),
     );
     draw_text(
         hdc,
         "БИБЛИОТЕКА",
-        RECT { left: 20, top: 101, right: panel_width - 18, bottom: 124 },
+        RECT { left: 20, top: 17, right: panel_width - 18, bottom: 40 },
         rgb(145, 151, 165),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
@@ -2827,7 +2827,8 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         (4usize, 0xE713u16, "Персонализация"),
     ];
     let (positions, divider_y, tools_header_y) = sidebar_layout(&preferences);
-    for (index, top) in positions {
+    for (index, parent_top) in positions {
+        let top = parent_top - WEB_TOP;
         let (_, glyph, label) = rows[index];
         let hovered = SIDEBAR_HOVER.with(|hover| hover.get() == index as i32);
         draw_round_rect(
@@ -2847,14 +2848,16 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         );
     }
 
-    if let Some(y) = divider_y {
+    if let Some(parent_y) = divider_y {
+        let y = parent_y - WEB_TOP;
         fill_rect(
             hdc,
             RECT { left: 18, top: y, right: panel_width - 18, bottom: y + 1 },
             rgb(59, 61, 71),
         );
     }
-    if let Some(y) = tools_header_y {
+    if let Some(parent_y) = tools_header_y {
+        let y = parent_y - WEB_TOP;
         draw_text(
             hdc,
             "ИНСТРУМЕНТЫ",
@@ -2864,7 +2867,7 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         );
     }
 
-    let settings_top = (height - 58).max(WEB_TOP + 8);
+    let settings_top = (height - 58).max(8);
     fill_rect(
         hdc,
         RECT { left: 0, top: settings_top - 8, right: panel_width, bottom: settings_top - 7 },
@@ -2886,6 +2889,77 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         rgb(232, 233, 239),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
+}
+
+unsafe extern "system" fn sidebar_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    reference_data: usize,
+) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            paint_sidebar_panel(hdc, rect.bottom, rect.right);
+            let _ = EndPaint(hwnd, &paint);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => {
+            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            fill_rect(dc, rect, rgb(29, 30, 37));
+            LRESULT(1)
+        }
+        WM_MOUSEMOVE => {
+            let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let parent_y = local_y + WEB_TOP;
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            let panel_height = rect.bottom + WEB_TOP;
+            let next = if parent_y >= panel_height - 58 && parent_y <= panel_height - 8 {
+                5
+            } else {
+                sidebar_item_rows(&load_sidebar_preferences())
+                    .into_iter()
+                    .find(|(_, top)| (*top..*top + 48).contains(&parent_y))
+                    .map(|(index, _)| index as i32)
+                    .unwrap_or(-1)
+            };
+            let changed = SIDEBAR_HOVER.with(|hover| {
+                if hover.get() != next {
+                    hover.set(next);
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                let mut dirty = RECT::default();
+                let _ = GetClientRect(hwnd, &mut dirty);
+                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => LRESULT(0),
+        WM_LBUTTONUP => {
+            let x = (lparam.0 as u16 as i16) as i32;
+            let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            with_app(|app| app.on_mouse_up(x, local_y + WEB_TOP));
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(sidebar_window_proc), subclass_id);
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
 }
 
 fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
@@ -3701,7 +3775,9 @@ unsafe extern "system" fn window_proc(
                     hover.set(toolbar_hover);
                     changed
                 });
+                let clear_sidebar_hover = SIDEBAR_HOVER.with(|hover| hover.replace(-1) != -1);
                 if changed { app.invalidate(); }
+                if clear_sidebar_hover { app.invalidate_sidebar(); }
             });
             LRESULT(0)
         }
