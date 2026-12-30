@@ -1182,19 +1182,130 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn translate_current_page(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else { return; };
-        let current = tab.url.clone();
-        let parsed = match Url::parse(&current) {
-            Ok(url) if matches!(url.scheme(), "http" | "https") => url,
+        match Url::parse(&tab.url) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => {}
             _ => {
                 self.show_info("Открой страницу сайта, затем нажми кнопку перевода.");
                 return;
             }
-        };
-        let translated = format!(
-            "https://translate.google.com/translate?sl=auto&tl=ru&u={}",
-            urlencoding::encode(parsed.as_str())
+        }
+        self.show_saved_pages_popup(
+            "Перевод страницы",
+            vec![
+                ("Перевести на русский".to_string(), "translate-ru".to_string()),
+                ("Показать оригинал".to_string(), "restore".to_string()),
+            ],
+            5,
         );
-        self.navigate_to_url(translated);
+    }
+
+    fn translate_page_to_russian(&self) {
+        const SCRIPT: &str = r#"(() => {
+          const showStatus = (message, done = false) => {
+            let panel = document.getElementById("rustv-translate-status");
+            if (!panel) {
+              panel = document.createElement("div");
+              panel.id = "rustv-translate-status";
+              Object.assign(panel.style, {
+                position:"fixed", zIndex:"2147483647", top:"16px", right:"16px",
+                maxWidth:"330px", padding:"11px 15px", borderRadius:"12px",
+                background:"#242833", color:"#f1f3f8", border:"1px solid #596579",
+                boxShadow:"0 10px 34px #0008", font:"13px Segoe UI,Arial,sans-serif"
+              });
+              document.documentElement.appendChild(panel);
+            }
+            panel.textContent = message;
+            if (done) setTimeout(() => panel.remove(), 4000);
+          };
+
+          if (window.__rustvOriginalTexts) {
+            for (const item of window.__rustvOriginalTexts) {
+              if (item.node && item.node.isConnected) item.node.nodeValue = item.original;
+            }
+          }
+
+          const walker = document.createTreeWalker(
+            document.body || document.documentElement,
+            NodeFilter.SHOW_TEXT
+          );
+          const nodes = [];
+          while (walker.nextNode() && nodes.length < 72) {
+            const node = walker.currentNode;
+            const parent = node.parentElement;
+            const value = node.nodeValue || "";
+            if (!parent || value.trim().length < 2) continue;
+            if (parent.closest("script,style,noscript,textarea,input,select,option,button,svg,canvas,code,pre,[contenteditable=true],[aria-hidden=true]")) continue;
+            if (!parent.getClientRects().length) continue;
+            nodes.push({node, original:value});
+          }
+          if (!nodes.length) {
+            showStatus("На этой странице нет текста для перевода.", true);
+            return "no-text";
+          }
+          window.__rustvOriginalTexts = nodes;
+
+          const translate = async (value) => {
+            const endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=" + encodeURIComponent(value);
+            const response = await fetch(endpoint, {mode:"cors", credentials:"omit", cache:"no-store"});
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const data = await response.json();
+            return (data[0] || []).map(part => part[0] || "").join("");
+          };
+
+          (async () => {
+            let completed = 0;
+            let failures = 0;
+            showStatus("Перевод на русский… 0 из " + nodes.length);
+            for (let i = 0; i < nodes.length; i += 3) {
+              const batch = nodes.slice(i, i + 3);
+              const results = await Promise.all(batch.map(item =>
+                translate(item.original).catch(() => null)
+              ));
+              results.forEach((translated, offset) => {
+                if (translated !== null && batch[offset].node.isConnected) {
+                  batch[offset].node.nodeValue = translated;
+                } else if (translated === null) {
+                  failures++;
+                }
+              });
+              completed += batch.length;
+              showStatus("Перевод на русский… " + completed + " из " + nodes.length);
+            }
+            if (failures === nodes.length) {
+              showStatus("Перевод не удался. Проверь интернет-соединение.", true);
+            } else if (failures > 0) {
+              showStatus("Перевод завершён. Не удалось перевести фрагментов: " + failures, true);
+            } else {
+              showStatus("Страница переведена на русский.", true);
+            }
+          })().catch(() => showStatus("Перевод не удался. Проверь интернет-соединение.", true));
+          return "translation-started";
+        })()"#;
+        if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.as_ref()) {
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+            if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(SCRIPT), &handler) } {
+                self.show_error(&format!("Не удалось запустить перевод: {error}"));
+            }
+        }
+    }
+
+    fn restore_page_translation(&self) {
+        const SCRIPT: &str = r#"(() => {
+          if (!window.__rustvOriginalTexts) return "no-translation";
+          for (const item of window.__rustvOriginalTexts) {
+            if (item.node && item.node.isConnected) item.node.nodeValue = item.original;
+          }
+          window.__rustvOriginalTexts = null;
+          const panel = document.getElementById("rustv-translate-status");
+          if (panel) panel.remove();
+          return "restored";
+        })()"#;
+        if let Some(webview) = self.tabs.get(self.active).and_then(|tab| tab.webview.as_ref()) {
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+            if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(SCRIPT), &handler) } {
+                self.show_error(&format!("Не удалось вернуть оригинальный текст: {error}"));
+            }
+        }
     }
 
     fn toggle_sidebar(&mut self) {
@@ -2844,6 +2955,10 @@ fn paint_saved_pages_menu(hdc: HDC) {
             } else {
                 "Выключено · нажми, чтобы показать".to_string()
             }
+        } else if action == 5 && url == "translate-ru" {
+            "Определить язык автоматически".to_string()
+        } else if action == 5 {
+            "Вернуть исходный текст страницы".to_string()
         } else {
             url.clone()
         };
@@ -2941,6 +3056,13 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 4 => {
                     if let Some(item) = target.and_then(|value| value.parse::<usize>().ok()) {
                         with_app(|app| app.toggle_sidebar_preference(item));
+                    }
+                }
+                5 => {
+                    if target.as_deref() == Some("translate-ru") {
+                        with_app(|app| app.translate_page_to_russian());
+                    } else if target.as_deref() == Some("restore") {
+                        with_app(|app| app.restore_page_translation());
                     }
                 }
                 _ => {
