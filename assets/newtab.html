@@ -18,7 +18,8 @@
   --subtle: #7f818c;
   --accent: #8ab4f8;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+input, textarea, select { -webkit-user-select: text; user-select: text; }
 html, body {
   width: 100%;
   min-height: 100%;
@@ -369,6 +370,8 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 (() => {
   "use strict";
   const SEARCH_PROVIDER = "__SEARCH_PROVIDER__";
+  const INITIAL_AI_PROVIDER = __AI_PROVIDER_JSON__;
+  const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
   const customizeOverlay = document.getElementById("customize-overlay");
   const aiProviderSelect = document.getElementById("ai-provider-select");
   const customizeSaveStatus = document.getElementById("customize-save-status");
