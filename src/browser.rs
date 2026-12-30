@@ -94,6 +94,7 @@ thread_local! {
     static SAVED_PAGE_SCROLL: Cell<usize> = const { Cell::new(0) };
     static SAVED_PAGE_WIDTH: Cell<i32> = const { Cell::new(APP_MENU_WIDTH) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
+    static SAVED_PAGE_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
     static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_X: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
@@ -1134,7 +1135,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 let left = 12 + index as i32 * step;
                 let right = left + tab_width;
                 if x >= left && x <= right {
-                    if x >= right - 18 {
+                    if x >= right - 30 {
                         self.close_tab(index);
                     } else {
                         self.activate_tab(index);
@@ -1937,6 +1938,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             LOGIN_POPUP_LOGINS.with(|value| value.borrow_mut().clear());
         }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+        SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
         SAVED_PAGE_SCROLL.with(|scroll| scroll.set(0));
         SAVED_PAGE_ACTION.with(|value| value.set(action));
         SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
@@ -1989,7 +1991,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let popup = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser saved pages"),
                 WS_POPUP,
@@ -2021,7 +2023,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 4,
                 self.hwnd.0 as usize,
             );
-            let _ = ShowWindow(popup, SW_SHOWNA);
+            let _ = ShowWindow(popup, SW_SHOW);
             let _ = InvalidateRect(Some(popup), None, true);
         }
     }
@@ -3672,13 +3674,21 @@ fn paint_saved_pages_menu(hdc: HDC) {
         rgb(244, 245, 249),
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
     );
+    let close_hovered = SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.get());
+    draw_round_rect(
+        hdc,
+        RECT { left: panel_width - 50, top: 7, right: panel_width - 7, bottom: 43 },
+        9,
+        if close_hovered { rgb(93, 54, 62) } else { rgb(49, 52, 62) },
+        if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
+    );
     draw_fluent_glyph(
         hdc,
-        panel_width - 25,
+        panel_width - 28,
         25,
         0xE711,
-        rgb(162, 168, 181),
-        15,
+        if close_hovered { rgb(255, 231, 234) } else { rgb(218, 222, 232) },
+        17,
     );
     fill_rect(hdc, RECT { left: 18, top: 43, right: panel_width - 18, bottom: 44 }, rgb(63, 66, 77));
 
@@ -3841,7 +3851,15 @@ unsafe extern "system" fn saved_pages_popup_proc(
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
+            let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width = SAVED_PAGE_WIDTH.with(|value| value.get());
+            let close_hover = x >= width - 52 && y >= 5 && y <= 46;
+            let close_changed = SAVED_PAGE_CLOSE_HOVER.with(|hover| {
+                let changed = hover.get() != close_hover;
+                hover.set(close_hover);
+                changed
+            });
             let row = if y >= 54 { (y - 54) / SAVED_PAGE_ROW_HEIGHT } else { -1 };
             let scroll = SAVED_PAGE_SCROLL.with(|value| value.get());
             let index = if row >= 0 { scroll + row as usize } else { usize::MAX };
@@ -3857,7 +3875,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
                     false
                 }
             });
-            if changed {
+            if changed || close_changed {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
@@ -3893,7 +3911,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = SAVED_PAGE_WIDTH.with(|value| value.get());
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            if y < 48 && x >= width - 48 {
+            if y >= 4 && y <= 48 && x >= width - 56 {
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(true));
                 let _ = DestroyWindow(hwnd);
                 POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
@@ -3982,8 +4000,9 @@ unsafe extern "system" fn saved_pages_popup_proc(
             POPUP_INTERNAL_CLOSE.with(|closing| closing.set(false));
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
         WM_NCDESTROY => {
+            SAVED_PAGE_CLOSE_HOVER.with(|hover| hover.set(false));
             SAVED_PAGES_WINDOW.with(|slot| {
                 if slot.get() == hwnd.0 as isize { slot.set(0); }
             });
