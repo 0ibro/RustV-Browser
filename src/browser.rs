@@ -3041,7 +3041,7 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 5,
+        "settingsVersion": 6,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
@@ -3061,6 +3061,10 @@ fn load_newtab_settings() -> serde_json::Value {
 
 fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let defaults = default_newtab_settings();
+    // Version 6 restores the classic home-page geometry. Older saved widget
+    // scales came from the temporary movable board and should migrate to 1x.
+    let reset_legacy_widget_layout = value.get("settingsVersion")
+        .and_then(|item| item.as_u64()).unwrap_or(0) < 6;
     let widget_value = value.get("widgets").unwrap_or(&defaults["widgets"]);
     let widgets = serde_json::json!({
         "clock": widget_value.get("clock").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -3105,8 +3109,12 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     for name in ["clock", "weather", "photo", "todo", "timer", "links"] {
         let source = value.get("widgetSizes").and_then(|sizes| sizes.get(name));
         let dimension = |key: &str| {
-            source.and_then(|item| item.get(key)).and_then(|item| item.as_f64())
-                .filter(|number| number.is_finite()).unwrap_or(1.0).clamp(0.5, 5.0)
+            if reset_legacy_widget_layout {
+                1.0
+            } else {
+                source.and_then(|item| item.get(key)).and_then(|item| item.as_f64())
+                    .filter(|number| number.is_finite()).unwrap_or(1.0).clamp(0.5, 5.0)
+            }
         };
         widget_sizes.insert(name.to_string(), serde_json::json!({
             "width": dimension("width"),
