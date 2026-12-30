@@ -3635,10 +3635,6 @@ unsafe extern "system" fn app_menu_popup_proc(
             });
             APP_MENU_HOVER.with(|hover| hover.set(-1));
             let _ = RemoveWindowSubclass(hwnd, Some(app_menu_popup_proc), subclass_id);
-            let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let chrome = RECT { left: 0, top: 0, right: app_client_width(parent), bottom: WEB_TOP };
-            let _ = InvalidateRect(Some(parent), Some(&chrome), false);
-            let _ = UpdateWindow(parent);
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
         _ => DefSubclassProc(hwnd, message, wparam, lparam),
