@@ -2083,7 +2083,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(self.sidebar, 0, WEB_TOP, SIDEBAR_WIDTH, sidebar_height, false);
             if SIDEBAR_VISIBLE.with(|value| value.get()) {
                 let _ = SetWindowPos(
-                    Some(self.sidebar),
+                    self.sidebar,
                     Some(HWND_TOP),
                     0,
                     WEB_TOP,
