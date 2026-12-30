@@ -14,7 +14,7 @@ use webview2_com::{
 };
 use windows::core::{w, HSTRING, Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    COLORREF, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, LocalFree,
+    BOOL, COLORREF, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, LocalFree,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject,
@@ -30,6 +30,7 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::SystemInformation::{GetLocalTime, SYSTEMTIME};
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
 };
@@ -61,7 +62,9 @@ const AI_PANEL_HEADER_HEIGHT: i32 = 44;
 const APP_MENU_WIDTH: i32 = 328;
 const APP_MENU_HEIGHT: i32 = 578;
 const SIDEBAR_WIDTH: i32 = 248;
-const SIDEBAR_ANIMATION_TIMER_ID: usize = 0x5256;
+const SAVED_PAGE_PANEL_WIDTH: i32 = 520;
+const SAVED_PAGE_PANEL_HEIGHT: i32 = 590;
+const SAVED_PAGE_ROW_HEIGHT: i32 = 48;
 const EM_SETSEL: u32 = 0x00B1;
 const TAB_TOP: i32 = 2;
 const TAB_HEIGHT: i32 = 36;
@@ -78,15 +81,18 @@ thread_local! {
     static SAVED_PAGE_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SAVED_PAGE_ITEMS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static SAVED_PAGE_TITLE: RefCell<String> = const { RefCell::new(String::new()) };
+    static SAVED_PAGE_EMPTY_MESSAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static SAVED_PAGE_ACTION: Cell<i32> = const { Cell::new(0) };
-    static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
+    static SAVED_PAGE_SCROLL: Cell<usize> = const { Cell::new(0) };
+    static SAVED_PAGE_WIDTH: Cell<i32> = const { Cell::new(APP_MENU_WIDTH) };
     static SAVED_PAGE_HEIGHT: Cell<i32> = const { Cell::new(520) };
+    static LOGIN_POPUP_LOGINS: RefCell<Vec<LoginEntry>> = const { RefCell::new(Vec::new()) };
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_RENDER_WIDTH: Cell<i32> = const { Cell::new(0) };
-    static SIDEBAR_ANIM_TARGET: Cell<i32> = const { Cell::new(0) };
+    static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static SIDEBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
-    static OPEN_CUSTOMIZE_NEXT_TAB: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
 }
 
@@ -261,7 +267,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             }
         })?;
 
-        // Ask Windows 11 to use its dark caption when the OS supports it.
+        // Ask Windows 11 to use a fully dark frame as well as the dark caption.
         let enabled: i32 = 1;
         let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
             hwnd,
@@ -274,6 +280,13 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(19),
             &enabled as *const _ as *const core::ffi::c_void,
             std::mem::size_of_val(&enabled) as u32,
+        );
+        let border_color = rgb(24, 25, 31).0;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
+            &border_color as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&border_color) as u32,
         );
 
         Ok(hwnd)
@@ -341,7 +354,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 w!("EDIT"),
                 "",
                 184,
-                47,
+                48,
                 620,
                 30,
                 ID_ADDRESS,
@@ -424,8 +437,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn new_tab_document(&self) -> String {
-        let open_customize = OPEN_CUSTOMIZE_NEXT_TAB.with(|flag| flag.replace(false));
-        self.build_new_tab_document(open_customize)
+        self.build_new_tab_document(false)
     }
 
     fn build_new_tab_document(&self, open_customize: bool) -> String {
@@ -666,9 +678,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         let path = settings_path().with_file_name("history.txt");
         if let Some(parent) = path.parent() { let _ = fs::create_dir_all(parent); }
-        let safe_title = title.replace('\r', " ").replace('\n', " ");
-        let safe_url = url.replace('\r', "").replace('\n', "");
-        let line = format!("{}\t{}\n", safe_title, safe_url);
+        let safe_title = title.replace('\r', " ").replace('\n', " ").replace('\t', " ");
+        let safe_url = url.replace('\r', "").replace('\n', "").replace('\t', "");
+        let timestamp = local_timestamp();
+        let line = format!("{}\t{}\t{}\n", safe_title, safe_url, timestamp);
         let _ = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -1003,8 +1016,40 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn open_personalization(&mut self) {
-        OPEN_CUSTOMIZE_NEXT_TAB.with(|flag| flag.set(true));
-        self.add_tab(None);
+        let current = load_ai_provider();
+        let providers = [
+            ("ChatGPT", "chatgpt"),
+            ("Claude", "claude"),
+            ("Google Gemini", "gemini"),
+            ("Microsoft Copilot", "copilot"),
+            ("Perplexity", "perplexity"),
+            ("DeepSeek", "deepseek"),
+        ];
+        let items = providers.iter()
+            .map(|(label, key)| (label.to_string(), key.to_string()))
+            .collect();
+        SAVED_PAGE_EMPTY_MESSAGE.with(|value| value.borrow_mut().clear());
+        self.show_saved_pages_popup(
+            &format!("Персонализация · ИИ по умолчанию ({})", ai_provider_label(&current)),
+            items,
+            8,
+        );
+    }
+
+    fn select_ai_provider(&mut self, provider: &str) {
+        if !is_supported_ai_provider(provider) {
+            return;
+        }
+        let path = settings_path().with_file_name("ai-provider.txt");
+        if let Some(parent) = path.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                self.show_error(&format!("Не удалось создать папку настроек:\n{error}"));
+                return;
+            }
+        }
+        if let Err(error) = fs::write(path, provider) {
+            self.show_error(&format!("Не удалось сохранить персонализацию:\n{error}"));
+        }
     }
 
     fn open_selected_ai(&mut self) {
@@ -1292,37 +1337,16 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn toggle_sidebar(&mut self) {
-        let current_target = SIDEBAR_ANIM_TARGET.with(|value| value.get());
-        let target = if current_target > 0 { 0 } else { SIDEBAR_WIDTH };
-        SIDEBAR_ANIM_TARGET.with(|value| value.set(target));
         let current = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
-        SIDEBAR_VISIBLE.with(|value| value.set(current > 0 || target > 0));
+        let target = if current > 0 { 0 } else { SIDEBAR_WIDTH };
+        SIDEBAR_RENDER_WIDTH.with(|value| value.set(target));
+        SIDEBAR_VISIBLE.with(|value| value.set(target > 0));
+        SIDEBAR_HOVER.with(|hover| hover.set(-1));
 
-        // A short, finite timer animates only the transition. It is stopped
-        // as soon as the sidebar reaches its target width, so it adds no idle CPU.
-        unsafe {
-            let _ = SetTimer(Some(self.hwnd), SIDEBAR_ANIMATION_TIMER_ID, 15, None);
-        }
-    }
-
-    fn animate_sidebar_step(&mut self) {
-        let target = SIDEBAR_ANIM_TARGET.with(|value| value.get());
-        let current = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
-        let next = if current < target {
-            (current + 32).min(target)
-        } else {
-            (current - 32).max(target)
-        };
-        SIDEBAR_RENDER_WIDTH.with(|value| value.set(next));
-        if next == 0 {
-            SIDEBAR_VISIBLE.with(|value| value.set(false));
-        }
+        // Resize the WebView once. Repeatedly changing its bounds during an
+        // animation caused the page to flash on low-powered machines.
         self.layout();
-        if next == target {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), SIDEBAR_ANIMATION_TIMER_ID);
-            }
-        }
+        self.invalidate();
     }
 
     fn focus_address_select_all(&self) {
@@ -1652,68 +1676,114 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn open_saved_pages(&mut self, file_name: &str, empty_message: &str) {
         let path = settings_path().with_file_name(file_name);
-        let content = match fs::read_to_string(path) {
-            Ok(content) => content,
-            Err(_) => {
-                self.show_info(empty_message);
-                return;
-            }
-        };
+        let content = fs::read_to_string(path).unwrap_or_default();
 
-        let entries: Vec<(String, String)> = content
-            .lines()
-            .filter_map(|line| {
-                let (title, url) = line.split_once('\t')?;
-                let url = url.trim();
+        if file_name == "history.txt" {
+            let today = local_date_string();
+            let yesterday = previous_date_string(&today);
+            let mut grouped: Vec<(String, String)> = Vec::new();
+            let mut last_group = String::new();
+
+            for line in content.lines().rev().take(1000) {
+                let mut parts = line.splitn(3, '\t');
+                let title = parts.next().unwrap_or("").trim().to_string();
+                let url = parts.next().unwrap_or("").trim().to_string();
                 if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return None;
+                    continue;
                 }
-                Some((title.trim().to_string(), url.to_string()))
-            })
-            .rev()
-            .take(30)
-            .collect();
+                let timestamp = parts.next().unwrap_or("");
+                let date = timestamp.chars().take(10).collect::<String>();
+                let date = if is_history_date(&date) { date } else { String::new() };
+                let group = history_group_label(&date, &today, &yesterday);
+                if group != last_group {
+                    grouped.push((group.clone(), String::new()));
+                    last_group = group;
+                }
+                grouped.push((if title.is_empty() { url.clone() } else { title }, url));
+            }
 
-        if entries.is_empty() {
-            self.show_info(empty_message);
-            return;
+            SAVED_PAGE_EMPTY_MESSAGE.with(|value| {
+                *value.borrow_mut() = empty_message.to_string();
+            });
+            self.show_saved_pages_popup("История", grouped, 7);
+        } else {
+            let entries: Vec<(String, String)> = content
+                .lines()
+                .filter_map(|line| {
+                    let (title, url) = line.split_once('\t')?;
+                    let url = url.trim();
+                    if !(url.starts_with("https://") || url.starts_with("http://")) {
+                        return None;
+                    }
+                    Some((title.trim().to_string(), url.to_string()))
+                })
+                .rev()
+                .take(1000)
+                .collect();
+
+            SAVED_PAGE_EMPTY_MESSAGE.with(|value| {
+                *value.borrow_mut() = empty_message.to_string();
+            });
+            self.show_saved_pages_popup("Закладки", entries, 6);
         }
-
-        let title = if file_name == "history.txt" { "История" } else { "Закладки" };
-        self.show_saved_pages_popup(title, entries, 0);
     }
 
     fn show_saved_pages_popup(&self, title: &str, entries: Vec<(String, String)>, action: i32) {
-        if entries.is_empty() { return; }
+        if entries.is_empty() && action != 6 && action != 7 {
+            return;
+        }
         if action != 2 && action != 3 {
             LOGIN_POPUP_LOGINS.with(|value| value.borrow_mut().clear());
         }
         SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+        SAVED_PAGE_SCROLL.with(|scroll| scroll.set(0));
         SAVED_PAGE_ACTION.with(|value| value.set(action));
         SAVED_PAGE_TITLE.with(|value| *value.borrow_mut() = title.to_string());
         SAVED_PAGE_ITEMS.with(|value| *value.borrow_mut() = entries);
 
-        let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len().min(9));
-        let height = 66 + count as i32 * 48 + 12;
+        let expanded = matches!(action, 6 | 7 | 8);
+        let width = if expanded { SAVED_PAGE_PANEL_WIDTH } else { APP_MENU_WIDTH };
+        let count = SAVED_PAGE_ITEMS.with(|value| value.borrow().len());
+        let height = match action {
+            6 | 7 => SAVED_PAGE_PANEL_HEIGHT,
+            8 => (66 + count as i32 * SAVED_PAGE_ROW_HEIGHT + 14).clamp(250, 480),
+            _ => 66 + count.min(9) as i32 * SAVED_PAGE_ROW_HEIGHT + 12,
+        };
+        SAVED_PAGE_WIDTH.with(|value| value.set(width));
         SAVED_PAGE_HEIGHT.with(|value| value.set(height));
-        let mut point = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut point);
-        }
+
         let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let screen_height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        let (left, top) = if action == 4 {
+        let (left, top) = if expanded {
+            let mut owner = RECT::default();
+            unsafe { let _ = GetWindowRect(self.hwnd, &mut owner); }
+            let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            unsafe { let _ = GetMonitorInfoW(monitor, &mut info); }
+            let work = info.rcWork;
             (
-                (point.x + 12).clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8)),
-                (point.y - height - 10).clamp(8, (screen_height - height - 8).max(8)),
+                (owner.left + SIDEBAR_WIDTH + 14)
+                    .clamp(work.left + 8, (work.right - width - 8).max(work.left + 8)),
+                (owner.top + TITLEBAR_HEIGHT + 10)
+                    .clamp(work.top + 8, (work.bottom - height - 8).max(work.top + 8)),
             )
         } else {
-            (
-                (point.x - APP_MENU_WIDTH + 24)
-                    .clamp(8, (screen_width - APP_MENU_WIDTH - 8).max(8)),
-                (point.y + 10)
-                    .clamp(8, (screen_height - height - 8).max(8)),
-            )
+            let mut point = POINT::default();
+            unsafe { let _ = GetCursorPos(&mut point); }
+            if action == 4 {
+                (
+                    (point.x + 12).clamp(8, (screen_width - width - 8).max(8)),
+                    (point.y - height - 10).clamp(8, (screen_height - height - 8).max(8)),
+                )
+            } else {
+                (
+                    (point.x - width + 24).clamp(8, (screen_width - width - 8).max(8)),
+                    (point.y + 10).clamp(8, (screen_height - height - 8).max(8)),
+                )
+            }
         };
 
         let popup = unsafe {
@@ -1724,7 +1794,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 WS_POPUP,
                 left,
                 top,
-                APP_MENU_WIDTH,
+                width,
                 height,
                 Some(self.hwnd),
                 None,
@@ -1933,7 +2003,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = MoveWindow(
                 self.address,
                 address_left,
-                TOOLBAR_TOP + 7,
+                TOOLBAR_TOP + 8,
                 address_right - address_left - 100,
                 30,
                 true,
@@ -2064,19 +2134,31 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         draw_vector_icon(hdc, address_right - 13, 63, "chevron", rgb(197, 191, 208));
 
         // One downloads button, one stateful bookmark star, and one application menu.
-        draw_toolbar_button(hdc, 27, 62, "sidebar");
-        draw_toolbar_button(hdc, 65, 62, "back");
-        draw_toolbar_button(hdc, 101, 62, "forward");
-        draw_toolbar_button(hdc, 137, 62, "reload");
-        draw_toolbar_button(hdc, width - 260, 62, "download");
-        draw_toolbar_button(hdc, width - 215, 62, "translate");
+        let (can_go_back, can_go_forward) = self.tabs.get(self.active)
+            .and_then(|tab| tab.webview.as_ref())
+            .map(|webview| {
+                let mut back = BOOL(0);
+                let mut forward = BOOL(0);
+                unsafe {
+                    let _ = webview.CanGoBack(&mut back);
+                    let _ = webview.CanGoForward(&mut forward);
+                }
+                (back.as_bool(), forward.as_bool())
+            })
+            .unwrap_or((false, false));
+        draw_toolbar_button(hdc, 27, 62, "sidebar", 0, true);
+        draw_toolbar_button(hdc, 65, 62, "back", 1, can_go_back);
+        draw_toolbar_button(hdc, 101, 62, "forward", 2, can_go_forward);
+        draw_toolbar_button(hdc, 137, 62, "reload", 3, true);
+        draw_toolbar_button(hdc, width - 260, 62, "download", 4, true);
+        draw_toolbar_button(hdc, width - 215, 62, "translate", 5, true);
         let bookmark_kind = if self.tabs.get(self.active).map(|tab| self.is_bookmarked(&tab.url)).unwrap_or(false) {
             "bookmark-filled"
         } else {
             "bookmark"
         };
-        draw_toolbar_button(hdc, width - 170, 62, bookmark_kind);
-        draw_toolbar_button(hdc, width - 75, 62, "menu");
+        draw_toolbar_button(hdc, width - 170, 62, bookmark_kind, 6, true);
+        draw_toolbar_button(hdc, width - 75, 62, "menu", 7, true);
 
         let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get()).clamp(0, SIDEBAR_WIDTH);
         if sidebar_width > 0 {
@@ -2086,7 +2168,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn invalidate(&self) {
         unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), None, true);
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
@@ -2570,7 +2652,7 @@ fn draw_vector_icon(hdc: HDC, cx: i32, cy: i32, kind: &str, color: COLORREF) {
         "maximize" => 0xE739,
         _ => 0xE774,
     };
-    draw_fluent_glyph(hdc, cx, cy, glyph, color, 21);
+    draw_fluent_glyph(hdc, cx, cy, glyph, color, 18);
 }
 
 fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, size: i32) {
@@ -2622,12 +2704,13 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
     let (positions, divider_y, tools_header_y) = sidebar_layout(&preferences);
     for (index, top) in positions {
         let (_, glyph, label) = rows[index];
+        let hovered = SIDEBAR_HOVER.with(|hover| hover.get() == index as i32);
         draw_round_rect(
             hdc,
             RECT { left: 10, top: top + 1, right: panel_width - 10, bottom: top + 47 },
             11,
-            rgb(38, 40, 48),
-            rgb(48, 50, 60),
+            if hovered { rgb(53, 59, 72) } else { rgb(38, 40, 48) },
+            if hovered { rgb(86, 104, 133) } else { rgb(48, 50, 60) },
         );
         draw_fluent_glyph(hdc, 34, top + 24, glyph, rgb(190, 198, 213), 18);
         draw_text(
@@ -2662,12 +2745,13 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         RECT { left: 0, top: settings_top - 8, right: panel_width, bottom: settings_top - 7 },
         rgb(59, 61, 71),
     );
+    let settings_hovered = SIDEBAR_HOVER.with(|hover| hover.get() == 5);
     draw_round_rect(
         hdc,
         RECT { left: 10, top: settings_top, right: panel_width - 10, bottom: settings_top + 46 },
         11,
-        rgb(38, 40, 48),
-        rgb(48, 50, 60),
+        if settings_hovered { rgb(53, 59, 72) } else { rgb(38, 40, 48) },
+        if settings_hovered { rgb(86, 104, 133) } else { rgb(48, 50, 60) },
     );
     draw_fluent_glyph(hdc, 34, settings_top + 23, 0xE713, rgb(190, 198, 213), 18);
     draw_text(
@@ -2683,8 +2767,30 @@ fn draw_site_mark(hdc: HDC, cx: i32, cy: i32, color: COLORREF) {
     draw_vector_icon(hdc, cx, cy, "shield", color);
 }
 
-fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str) {
-    draw_vector_icon(hdc, cx, cy, kind, rgb(216, 213, 226));
+fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str, index: i32, enabled: bool) {
+    if TOOLBAR_HOVER.with(|hover| hover.get() == index) {
+        draw_round_rect(
+            hdc,
+            RECT { left: cx - 16, top: cy - 16, right: cx + 16, bottom: cy + 16 },
+            16,
+            rgb(57, 61, 73),
+            rgb(83, 97, 121),
+        );
+    }
+    let glyph = match kind {
+        "back" => 0xE72B,
+        "forward" => 0xE72A,
+        "reload" => 0xE72C,
+        "sidebar" => 0xE90C,
+        "menu" => 0xE700,
+        "download" => 0xE896,
+        "translate" => 0xE8E2,
+        "bookmark" => 0xE734,
+        "bookmark-filled" => 0xE735,
+        _ => 0xE774,
+    };
+    let color = if enabled { rgb(216, 213, 226) } else { rgb(103, 106, 117) };
+    draw_fluent_glyph(hdc, cx, cy, glyph, color, 18);
 }
 
 
@@ -3097,9 +3203,12 @@ unsafe extern "system" fn saved_pages_popup_proc(
         }
         WM_NCDESTROY => {
             SAVED_PAGE_HOVER.with(|hover| hover.set(-1));
+            SAVED_PAGE_SCROLL.with(|scroll| scroll.set(0));
             SAVED_PAGE_ITEMS.with(|items| items.borrow_mut().clear());
             SAVED_PAGE_TITLE.with(|title| title.borrow_mut().clear());
+            SAVED_PAGE_EMPTY_MESSAGE.with(|message| message.borrow_mut().clear());
             SAVED_PAGE_ACTION.with(|action| action.set(0));
+            SAVED_PAGE_WIDTH.with(|width| width.set(APP_MENU_WIDTH));
             LOGIN_POPUP_LOGINS.with(|entries| entries.borrow_mut().clear());
             let _ = RemoveWindowSubclass(hwnd, Some(saved_pages_popup_proc), subclass_id);
             let parent = HWND(reference_data as *mut core::ffi::c_void);
@@ -3327,9 +3436,51 @@ unsafe extern "system" fn window_proc(
             with_app(|app| app.layout());
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == SIDEBAR_ANIMATION_TIMER_ID => {
-            with_app(|app| app.animate_sidebar_step());
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 as u16 as i16) as i32;
+            let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            with_app(|app| {
+                let width = app.client_width();
+                let toolbar_hover = if (TOOLBAR_TOP..TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
+                    if (10..44).contains(&x) { 0 }
+                    else if (48..82).contains(&x) { 1 }
+                    else if (84..118).contains(&x) { 2 }
+                    else if (120..154).contains(&x) { 3 }
+                    else if x >= width - 282 && x < width - 238 { 4 }
+                    else if x >= width - 236 && x < width - 192 { 5 }
+                    else if x >= width - 192 && x < width - 148 { 6 }
+                    else if x >= width - 97 && x < width - 53 { 7 }
+                    else { -1 }
+                } else { -1 };
+                let sidebar_width = SIDEBAR_RENDER_WIDTH.with(|value| value.get());
+                let sidebar_hover = if SIDEBAR_VISIBLE.with(|value| value.get()) && x >= 0 && x < sidebar_width && y >= WEB_TOP {
+                    if y >= app.client_height() - 58 && y <= app.client_height() - 8 {
+                        5
+                    } else {
+                        sidebar_item_rows(&load_sidebar_preferences()).into_iter()
+                            .find(|(_, top)| ( *top..*top + 48).contains(&y))
+                            .map(|(index, _)| index as i32)
+                            .unwrap_or(-1)
+                    }
+                } else { -1 };
+                let changed = TOOLBAR_HOVER.with(|hover| {
+                    let changed = hover.get() != toolbar_hover;
+                    hover.set(toolbar_hover);
+                    changed
+                }) | SIDEBAR_HOVER.with(|hover| {
+                    let changed = hover.get() != sidebar_hover;
+                    hover.set(sidebar_hover);
+                    changed
+                });
+                if changed { app.invalidate(); }
+            });
             LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            TOOLBAR_HOVER.with(|hover| hover.set(-1));
+            SIDEBAR_HOVER.with(|hover| hover.set(-1));
+            with_app(|app| app.invalidate());
+            DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
