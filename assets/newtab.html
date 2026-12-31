@@ -570,6 +570,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const SEARCH_PROVIDER = "__SEARCH_PROVIDER__";
   const INITIAL_AI_PROVIDER = __AI_PROVIDER_JSON__;
   const OPEN_CUSTOMIZE = __OPEN_CUSTOMIZE__;
+  const PERSONALIZATION_OVERLAY = __PERSONALIZATION_OVERLAY__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
     settingsVersion: 7,
@@ -603,6 +604,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   function closeCustomizePanel() {
     customizeOverlay.classList.remove("show");
     customizeOverlay.setAttribute("aria-hidden", "true");
+    if (PERSONALIZATION_OVERLAY && window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type: "rustv-personalization-close" });
+    }
   }
   window.__rustvOpenCustomize = openCustomizePanel;
   document.getElementById("open-customize").addEventListener("click", openCustomizePanel);
