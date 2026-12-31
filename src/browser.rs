@@ -606,6 +606,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
 
+        // Apply tracking prevention and reduce passive form-data collection for
+        // every tab sharing this persistent WebView2 profile.
+        apply_webview_privacy(&webview);
+
         self.tabs[index].controller = Some(controller);
         self.tabs[index].webview = Some(webview.clone());
         self.install_events(tab_id, &webview);
@@ -842,7 +846,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     .filter(|rule| rule.as_css().is_none())
                     .map(|_| encoded.clone())
             })
-            .take(200)
+            .take(100)
             .collect();
 
         for encoded in resources.procedural_actions.iter() {
@@ -875,9 +879,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               // Keep cosmetic scanning bounded on large dynamic pages.
               window.__rustvAdblockScannerStarted = true;
-              const MAX_NAMES = 3000;
-              const MAX_SCANNED_NODES = 4600;
-              const MAX_MESSAGES = 28;
+              // Keep generic DOM matching lightweight on low-power laptops.
+              // Network rules and ordinary CSS cosmetics remain unaffected.
+              const MAX_NAMES = 1800;
+              const MAX_SCANNED_NODES = 2400;
+              const MAX_MESSAGES = 16;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -923,7 +929,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const queueFlush = () => {{
                 if (!flushTimer && (pendingClasses.size || pendingIds.size)) {{
-                  flushTimer = window.setTimeout(flush, 160);
+                  flushTimer = window.setTimeout(flush, 320);
                 }}
               }};
 
@@ -933,8 +939,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   if (observer) observer.disconnect();
                   return;
                 }}
-                const classes = Array.from(pendingClasses).slice(0, 120);
-                const ids = Array.from(pendingIds).slice(0, 120);
+                const classes = Array.from(pendingClasses).slice(0, 80);
+                const ids = Array.from(pendingIds).slice(0, 80);
                 for (const value of classes) pendingClasses.delete(value);
                 for (const value of ids) pendingIds.delete(value);
                 if (classes.length || ids.length) {{
@@ -950,12 +956,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const root = document.documentElement;
               if (!root) return;
-              collectTree(root, 2600);
+              collectTree(root, 1000);
               queueFlush();
 
               observer = new MutationObserver(records => {{
-                let nodeBudget = 300;
-                const recordLimit = Math.min(records.length, 120);
+                let nodeBudget = 100;
+                const recordLimit = Math.min(records.length, 48);
                 for (let index = 0; index < recordLimit; index++) {{
                   if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES) break;
                   const record = records[index];
@@ -965,7 +971,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     for (const node of record.addedNodes) {{
                       if (nodeBudget <= 0) break;
                       if (node && node.nodeType === 1) {{
-                        nodeBudget -= collectTree(node, Math.min(100, nodeBudget));
+                        nodeBudget -= collectTree(node, Math.min(40, nodeBudget));
                       }}
                     }}
                   }}
@@ -1811,6 +1817,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 });
             }
         }
+        apply_webview_privacy(&webview);
         let mut rect = RECT::default();
         unsafe { let _ = GetClientRect(hwnd, &mut rect); }
         unsafe {
@@ -3069,6 +3076,31 @@ pub struct Browser {
 }
 
 
+fn apply_webview_privacy(webview: &ICoreWebView2) {
+    unsafe {
+        if let Ok(settings) = webview.Settings() {
+            if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
+                // Do not save additional names, addresses, phone numbers or
+                // newly entered passwords in the shared WebView2 profile.
+                let _ = settings4.SetIsGeneralAutofillEnabled(false);
+                let _ = settings4.SetIsPasswordAutosaveEnabled(false);
+            }
+        }
+
+        // WebView2 tracking prevention is profile-wide and persists between
+        // launches. Strict mode provides stronger isolation for known trackers.
+        if let Ok(webview13) = webview.cast::<ICoreWebView2_13>() {
+            if let Ok(profile) = webview13.Profile() {
+                if let Ok(profile3) = profile.cast::<ICoreWebView2Profile3>() {
+                    let _ = profile3.SetPreferredTrackingPreventionLevel(
+                        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn app_client_width(hwnd: HWND) -> i32 {
     let mut rect = RECT::default();
     unsafe { let _ = GetClientRect(hwnd, &mut rect); }
@@ -3687,7 +3719,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       window.__rustvProceduralStarted = true;
 
       const rules = [];
-      for (const item of encoded.slice(0, 200)) {
+      for (const item of encoded.slice(0, 100)) {
         try {
           const rule = JSON.parse(item);
           if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
@@ -3864,7 +3896,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
 
       const root = document.documentElement;
       if (!root) return;
-      processRoot(root, 640);
+      processRoot(root, 240);
 
       // Run only on newly inserted subtrees, with a strict cycle and node budget.
       let observer = null;
@@ -3874,23 +3906,23 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       const flush = () => {
         timer = 0;
         cycles++;
-        const batch = pending.splice(0, 28);
-        let budget = 210;
+        const batch = pending.splice(0, 12);
+        let budget = 90;
         for (const node of batch) {
           if (budget <= 0) break;
           if (!node || node.nodeType !== 1) continue;
-          processRoot(node, Math.min(70, budget));
-          budget -= Math.min(70, budget);
+          processRoot(node, Math.min(30, budget));
+          budget -= Math.min(30, budget);
         }
-        if (cycles >= 28 && observer) observer.disconnect();
+        if (cycles >= 14 && observer) observer.disconnect();
       };
       observer = new MutationObserver(records => {
         for (const record of records) {
           for (const node of record.addedNodes) {
-            if (node && node.nodeType === 1 && pending.length < 28) pending.push(node);
+            if (node && node.nodeType === 1 && pending.length < 12) pending.push(node);
           }
         }
-        if (pending.length && !timer && cycles < 28) timer = window.setTimeout(flush, 180);
+        if (pending.length && !timer && cycles < 14) timer = window.setTimeout(flush, 360);
       });
       observer.observe(root, { childList: true, subtree: true });
       window.__rustvProceduralObserver = observer;
@@ -4121,10 +4153,12 @@ fn install_ad_request_filter(
                 (Some(engine), Some(request)) => engine.check_network_request(&request).should_block(),
                 _ => false,
             };
-            // Keep a small hard fallback for well-known ad-serving hosts even
-            // after the full engine loads. Some bundled list syntaxes or stale
-            // snapshots can otherwise leave these endpoints unblocked.
-            let blocked = filter_blocked || is_known_ad_request(&uri);
+            // Use the coarse host fallback only while the filter engine is
+            // initializing. Once loaded, the engine is authoritative so explicit
+            // @@ allow rules can override broad host matches.
+            let fallback_blocked = ADBLOCK_ENGINE.get().is_none()
+                && is_known_ad_request(&uri);
+            let blocked = filter_blocked || fallback_blocked;
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
                     None,
