@@ -1232,3 +1232,49 @@ fn show_message(
         )
     }
 }
+
+#[cfg(test)]
+mod uninstall_path_tests {
+    use super::*;
+
+    fn make_test_install() -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "RustV-Browser-uninstall-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create test install directory");
+        fs::write(path.join("rustv-browser.exe"), b"MZtest").expect("write browser marker");
+        fs::write(path.join("uninstall.exe"), b"MZtest").expect("write uninstaller marker");
+        path
+    }
+
+    #[test]
+    fn accepts_only_a_marked_rustv_install_directory() {
+        let path = make_test_install();
+        fs::write(path.join(INSTALL_MARKER_NAME), INSTALL_MARKER_CONTENT)
+            .expect("write install marker");
+        let checked = validate_install_directory(&path);
+        assert!(checked.is_ok());
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn refuses_to_remove_a_directory_without_the_install_marker() {
+        let path = make_test_install();
+        assert!(validate_install_directory(&path).is_err());
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn refuses_a_directory_with_a_wrong_marker() {
+        let path = make_test_install();
+        fs::write(path.join(INSTALL_MARKER_NAME), "not RustV")
+            .expect("write wrong marker");
+        assert!(validate_install_directory(&path).is_err());
+        let _ = fs::remove_dir_all(path);
+    }
+}
