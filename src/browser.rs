@@ -5759,7 +5759,6 @@ fn paint_app_menu(hdc: HDC) {
         RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: APP_MENU_HEIGHT },
         rgb(39, 40, 47),
     );
-    draw_weather_menu_edge(hdc, APP_MENU_WIDTH, APP_MENU_HEIGHT);
     draw_round_rect(
         hdc,
         RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: APP_MENU_HEIGHT - 1 },
@@ -5767,6 +5766,7 @@ fn paint_app_menu(hdc: HDC) {
         rgb(39, 40, 47),
         rgb(75, 77, 88),
     );
+    draw_weather_menu_edge(hdc, APP_MENU_WIDTH, APP_MENU_HEIGHT);
 
     draw_text(
         hdc,
@@ -5908,7 +5908,6 @@ fn paint_saved_pages_menu(hdc: HDC) {
         RECT { left: 0, top: 0, right: panel_width, bottom: panel_height },
         rgb(34, 35, 42),
     );
-    draw_weather_menu_edge(hdc, panel_width, panel_height);
     draw_round_rect(
         hdc,
         RECT { left: 1, top: 1, right: panel_width - 1, bottom: panel_height - 1 },
@@ -5916,6 +5915,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
         rgb(34, 35, 42),
         rgb(69, 72, 83),
     );
+    draw_weather_menu_edge(hdc, panel_width, panel_height);
     let title = SAVED_PAGE_TITLE.with(|value| value.borrow().clone());
     draw_text(
         hdc,
