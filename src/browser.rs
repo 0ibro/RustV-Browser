@@ -3369,7 +3369,12 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
             try{{window.__rustvAdblockObserver.disconnect();}}catch(_){{}}
             window.__rustvAdblockObserver=null;
           }}
+          if(window.__rustvProceduralObserver){{
+            try{{window.__rustvProceduralObserver.disconnect();}}catch(_){{}}
+            window.__rustvProceduralObserver=null;
+          }}
           window.__rustvAdblockScannerStarted=false;
+          window.__rustvProceduralStarted=false;
         }}
       }};
       var attachAdStyle=function(){{
