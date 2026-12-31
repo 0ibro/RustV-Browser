@@ -1996,19 +1996,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         if let Some(panel) = self.personalization_panel.as_ref() {
             unsafe {
+                let (x, y, width, height) = self.personalization_panel_bounds();
                 let _ = SetWindowPos(
                     panel.hwnd,
                     Some(HWND_TOP),
-                    self.personalization_panel_bounds().0,
-                    self.personalization_panel_bounds().1,
-                    self.personalization_panel_bounds().2,
-                    self.personalization_panel_bounds().3,
+                    x, y, width, height,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
                 if let Some(controller) = panel.controller.as_ref() {
                     let _ = controller.SetIsVisible(true);
                 }
-                let _ = ShowWindow(panel.hwnd, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(panel.hwnd, SW_SHOWNA);
             }
             return;
         }
@@ -6094,8 +6092,10 @@ unsafe extern "system" fn ai_close_button_proc(
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
             let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let _ = ShowWindow(parent, SW_HIDE);
-            with_app(|app| app.layout());
+            with_app(|app| {
+                app.hide_ai_panel();
+                app.layout();
+            });
             LRESULT(0)
         }
         WM_NCDESTROY => {
@@ -6167,8 +6167,10 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             if y >= 0 && y < AI_PANEL_HEADER_HEIGHT && x >= rect.right - 52 {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-                with_app(|app| app.layout());
+                with_app(|app| {
+                    app.hide_ai_panel();
+                    app.layout();
+                });
                 LRESULT(0)
             } else {
                 // Do not consume clicks intended for links, buttons, inputs or
@@ -6181,8 +6183,10 @@ unsafe extern "system" fn ai_panel_popup_proc(
             LRESULT(0)
         }
         WM_CLOSE => {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            with_app(|app| app.layout());
+            with_app(|app| {
+                app.hide_ai_panel();
+                app.layout();
+            });
             LRESULT(0)
         }
         WM_NCDESTROY => {
@@ -6366,14 +6370,10 @@ unsafe extern "system" fn window_proc(
                 let elapsed = SIDEBAR_ANIMATION_STARTED.with(|started| {
                     started.borrow().as_ref().map(|instant| instant.elapsed()).unwrap_or_default()
                 });
-                let progress = (elapsed.as_secs_f64() / 0.24).clamp(0.0, 1.0);
-                // Symmetric cubic easing avoids the initial jump and the tiny
-                // stop-start steps caused by integer division in the old loop.
-                let eased = if progress < 0.5 {
-                    4.0 * progress * progress * progress
-                } else {
-                    1.0 - ((-2.0 * progress + 2.0).powi(3) / 2.0)
-                };
+                let progress = (elapsed.as_secs_f64() / 0.28).clamp(0.0, 1.0);
+                // Smoothstep has zero velocity at both ends, so the panel
+                // starts and stops gently even when a timer tick is delayed.
+                let eased = progress * progress * (3.0 - 2.0 * progress);
                 let next = if progress >= 1.0 {
                     target
                 } else {
