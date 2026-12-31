@@ -2412,7 +2412,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             if current <= -SIDEBAR_WIDTH {
                 SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
             }
-            unsafe { let _ = ShowWindow(self.sidebar, SW_SHOWNA); }
+            unsafe {
+                let _ = InvalidateRect(Some(self.sidebar), None, false);
+                let _ = ShowWindow(self.sidebar, SW_SHOWNA);
+                let _ = UpdateWindow(self.sidebar);
+            }
             SIDEBAR_TARGET.with(|target| target.set(0));
         } else {
             SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
@@ -2438,7 +2442,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 screen_origin.y,
                 SIDEBAR_WIDTH,
                 height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOREDRAW,
             );
             let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 16, None);
         }
@@ -3319,6 +3323,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 if index == self.active { rgb(220, 226, 237) } else { rgb(149, 155, 168) },
             );
         }
+
+        draw_weather_effect_chrome(hdc, width);
 
         let plus_x = 12 + self.tabs.len() as i32 * step + 18;
         draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
@@ -5121,6 +5127,42 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     }
 }
 
+fn draw_weather_effect_chrome(hdc: HDC, width: i32) {
+    let kind = WEATHER_EFFECT_KIND.with(|value| value.get());
+    if kind == 0 || width <= 0 { return; }
+    let frame = WEATHER_EFFECT_FRAME.with(|value| value.get()) as i32;
+    let color = match kind {
+        2 => rgb(166, 190, 220),
+        3 => rgb(137, 174, 218),
+        4 => rgb(133, 149, 173),
+        _ => rgb(123, 157, 198),
+    };
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        for index in 0..22 {
+            let x = (index * 79 + frame * 3).rem_euclid(width.max(1));
+            let y = TOOLBAR_TOP + 2 + (index * 13 + frame * 5).rem_euclid(TOOLBAR_HEIGHT - 5);
+            match kind {
+                2 => {
+                    let _ = MoveToEx(hdc, x, y, None);
+                    let _ = LineTo(hdc, x + 1, y + 2);
+                }
+                4 => {
+                    let _ = MoveToEx(hdc, x, y, None);
+                    let _ = LineTo(hdc, (x + 17).min(width - 1), y);
+                }
+                _ => {
+                    let _ = MoveToEx(hdc, x, y, None);
+                    let _ = LineTo(hdc, x - 2, y + if kind == 3 { 9 } else { 6 });
+                }
+            }
+        }
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
 fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
     fill_rect(
         hdc,
@@ -6315,12 +6357,23 @@ fn close_transient_popups(owner: HWND) {
         }
     }
 
-    SIDEBAR_VISIBLE.with(|visible| visible.set(false));
-    SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
-    SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
+    let was_open_or_opening = SIDEBAR_TARGET.with(|target| target.get() >= 0);
+    SIDEBAR_VISIBLE.with(|visible| visible.set(was_open_or_opening));
+    SIDEBAR_X.with(|x| x.set(if was_open_or_opening { 0 } else { -SIDEBAR_WIDTH }));
+    SIDEBAR_TARGET.with(|target| target.set(if was_open_or_opening { 0 } else { -SIDEBAR_WIDTH }));
+    SIDEBAR_ANIMATION_STARTED.with(|started| *started.borrow_mut() = None);
     with_app(|app| unsafe {
         let _ = ShowWindow(app.sidebar, SW_HIDE);
         if let Some(panel) = app.ai_panel.as_ref() {
+            if let Some(controller) = panel.controller.as_ref() {
+                let _ = controller.SetIsVisible(false);
+            }
+            let _ = ShowWindow(panel.hwnd, SW_HIDE);
+        }
+        if let Some(panel) = app.personalization_panel.as_ref() {
+            if let Some(controller) = panel.controller.as_ref() {
+                let _ = controller.SetIsVisible(false);
+            }
             let _ = ShowWindow(panel.hwnd, SW_HIDE);
         }
     });
@@ -6419,6 +6472,26 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_WEATHER_EFFECT => {
+            with_app(|app| {
+                let active = !app.window_minimized
+                    && matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2)
+                    && WEATHER_EFFECT_KIND.with(|kind| kind.get()) != 0;
+                if active {
+                    WEATHER_EFFECT_FRAME.with(|frame| frame.set(frame.get().wrapping_add(1)));
+                    let dirty = RECT {
+                        left: 0,
+                        top: TOOLBAR_TOP,
+                        right: app.client_width(),
+                        bottom: WEB_TOP,
+                    };
+                    let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                } else {
+                    let _ = KillTimer(Some(hwnd), TIMER_WEATHER_EFFECT);
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_SIDEBAR => {
             with_app(|app| {
                 let target = SIDEBAR_TARGET.with(|value| value.get());
@@ -6447,7 +6520,7 @@ unsafe extern "system" fn window_proc(
                         screen_origin.y,
                         SIDEBAR_WIDTH,
                         (height - WEB_TOP).max(1),
-                        SWP_NOACTIVATE | SWP_NOZORDER,
+                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW,
                     );
                     if progress >= 1.0 {
                         let _ = KillTimer(Some(hwnd), TIMER_SIDEBAR);
@@ -6457,6 +6530,9 @@ unsafe extern "system" fn window_proc(
                             SIDEBAR_VISIBLE.with(|visible| visible.set(false));
                             // WebView keeps its full width throughout the slide.
                             app.update_webview_bounds();
+                        } else {
+                            let _ = InvalidateRect(Some(app.sidebar), None, false);
+                            let _ = UpdateWindow(app.sidebar);
                         }
                     }
                 }
@@ -6486,8 +6562,18 @@ unsafe extern "system" fn window_proc(
             with_app(|app| {
                 app.window_minimized = false;
                 app.layout();
+                app.refresh_weather_effect_timer();
             });
             LRESULT(0)
+        }
+        WM_XBUTTONDOWN => {
+            let button = ((wparam.0 >> 16) & 0xffff) as u16;
+            match button {
+                1 => with_app(|app| app.navigate_back()),
+                2 => with_app(|app| app.navigate_forward()),
+                _ => return DefWindowProcW(hwnd, message, wparam, lparam),
+            }
+            LRESULT(1)
         }
         WM_MOUSEMOVE => {
             if wparam.0 & 0x0001 != 0 {
