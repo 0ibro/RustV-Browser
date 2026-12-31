@@ -51,6 +51,8 @@ const BM_GETCHECK_LOCAL: u32 = 0x00F0;
 const BST_CHECKED_LOCAL: isize = 1;
 const UNINSTALL_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RustV Browser";
+const INSTALL_MARKER_NAME: &str = ".rustv-browser-install";
+const INSTALL_MARKER_CONTENT: &str = "RustV Browser installation marker v1";
 
 const EXPECTED_BROWSER_SHA256: &str = match option_env!("RUSTV_BROWSER_SHA256") {
     Some(value) => value,
@@ -719,6 +721,12 @@ fn install_browser(
     fs::copy(&current_setup, &uninstaller_exe)
         .map_err(|error| describe_io_error("создать деинсталлятор", &uninstaller_exe, &error))?;
 
+    // A verified marker prevents the helper process from ever treating an
+    // arbitrary command-line path as a RustV installation during uninstall.
+    let marker_path = install_dir.join(INSTALL_MARKER_NAME);
+    fs::write(&marker_path, INSTALL_MARKER_CONTENT)
+        .map_err(|error| describe_io_error("создать маркер установки", &marker_path, &error))?;
+
     let _ = fs::remove_file(download_path);
 
     let mut warnings = Vec::new();
@@ -965,7 +973,7 @@ fn register_uninstall_entry(
 }
 
 fn uninstall() {
-    let Some(install_dir) = registered_install_path().or_else(|| {
+    let Some(requested_install_dir) = registered_install_path().or_else(|| {
         env::current_exe()
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf))
@@ -977,6 +985,13 @@ fn uninstall() {
             MB_OK | MB_ICONERROR,
         );
         return;
+    };
+    let install_dir = match validate_install_directory(&requested_install_dir) {
+        Ok(path) => path,
+        Err(error) => {
+            show_message(None, &error, "Удаление отменено", MB_OK | MB_ICONERROR);
+            return;
+        }
     };
 
     let answer = show_message(
@@ -995,9 +1010,6 @@ fn uninstall() {
         "Пользовательские данные",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
     );
-    remove_shortcuts();
-    remove_uninstall_entry();
-
     let current = match env::current_exe() {
         Ok(path) => path,
         Err(error) => {
@@ -1030,6 +1042,10 @@ fn uninstall() {
 
     match command.creation_flags(CREATE_NO_WINDOW_LOCAL).spawn() {
         Ok(_) => {
+            // Remove shell integration only after the self-delete helper has
+            // been created and started successfully.
+            remove_shortcuts();
+            remove_uninstall_entry();
             show_message(
                 None,
                 "Удаление запущено. Файлы приложения будут удалены после закрытия этого окна.",
@@ -1048,8 +1064,15 @@ fn uninstall() {
 }
 
 fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
-    let Some(install_dir) = install_dir else {
+    let Some(requested_install_dir) = install_dir else {
         return;
+    };
+    let install_dir = match validate_install_directory(&requested_install_dir) {
+        Ok(path) => path,
+        Err(error) => {
+            show_message(None, &error, "Удаление отменено", MB_OK | MB_ICONERROR);
+            return;
+        }
     };
 
     thread::sleep(Duration::from_millis(900));
@@ -1107,6 +1130,40 @@ fn finalize_uninstall(install_dir: Option<PathBuf>, remove_profile: bool) {
             .creation_flags(CREATE_NO_WINDOW_LOCAL)
             .spawn();
     }
+}
+
+fn validate_install_directory(requested: &Path) -> Result<PathBuf, String> {
+    if !requested.is_absolute() {
+        return Err("Удаление отменено: путь установки не является абсолютным.".to_string());
+    }
+    let install_dir = fs::canonicalize(requested).map_err(|error| {
+        format!("Не удалось проверить папку установки:\n{}\n\n{error}", requested.display())
+    })?;
+    let metadata = fs::metadata(&install_dir).map_err(|error| {
+        format!("Не удалось проверить папку установки:\n{}\n\n{error}", install_dir.display())
+    })?;
+    if !metadata.is_dir() || install_dir.components().count() < 3 {
+        return Err("Удаление отменено: выбранный путь не похож на папку установленного приложения.".to_string());
+    }
+
+    let marker = install_dir.join(INSTALL_MARKER_NAME);
+    let marker_value = fs::read_to_string(&marker).map_err(|_| {
+        format!(
+            "Удаление отменено: в папке нет проверочного маркера RustV Browser.\n\n{}",
+            install_dir.display()
+        )
+    })?;
+    if marker_value.trim() != INSTALL_MARKER_CONTENT {
+        return Err("Удаление отменено: маркер папки не совпадает с RustV Browser.".to_string());
+    }
+
+    let browser = install_dir.join("rustv-browser.exe");
+    let uninstaller = install_dir.join("uninstall.exe");
+    if !browser.is_file() || !uninstaller.is_file() {
+        return Err("Удаление отменено: в папке отсутствуют исполняемые файлы RustV Browser.".to_string());
+    }
+
+    Ok(install_dir)
 }
 
 fn registered_install_path() -> Option<PathBuf> {
