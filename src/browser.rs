@@ -3927,7 +3927,13 @@ fn is_known_ad_request(uri: &str) -> bool {
         "taboola.com", "outbrain.com", "pubmatic.com", "rubiconproject.com",
         "openx.net", "adsrvr.org", "smartadserver.com", "amazon-adsystem.com",
         "adform.net", "adroll.com", "sharethrough.com", "indexexchange.com",
-        "casalemedia.com", "scorecardresearch.com",
+        "casalemedia.com", "scorecardresearch.com", "advertising.com",
+        "adtechus.com", "adzerk.net", "bidswitch.net", "bidr.io",
+        "bluekai.com", "demdex.net", "krxd.net", "moatads.com",
+        "quantserve.com", "serving-sys.com", "yieldmo.com", "media.net",
+        "inmobi.com", "applovin.com", "vungle.com", "tapad.com",
+        // Dedicated advertising platforms and recommendation widgets.
+        "adfox.ru", "adriver.ru", "smi2.net", "relap.io",
         // Dedicated advertising/recommendation endpoints used by Mail.ru.
         "ad.mail.ru", "media-advcycle.imgsmail.ru", "relap.mail.ru", "smartmedia.mail.ru",
     ];
