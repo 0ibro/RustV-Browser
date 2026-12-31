@@ -3397,7 +3397,30 @@ fn build_adblock_engine() -> Engine {
             include_str!("../assets/ruadlist.txt").to_string(),
             ParseOptions::default(),
         );
-        Engine::new_with_filter_set(filters)
+        let mut engine = Engine::new_with_filter_set(filters);
+        // Scriptlet rules such as ##+js(aopr, ...) are not CSS selectors.
+        // Without their resource implementations, adblock-rust parses the
+        // rules but cannot inject the matching page scripts.
+        let scriptlet_resources = load_ubo_scriptlet_resources();
+        engine.use_resources(scriptlet_resources);
+        engine
+}
+
+#[allow(deprecated)]
+fn load_ubo_scriptlet_resources() -> Vec<adblock::resources::Resource> {
+    // The resource assembler currently accepts the legacy uBlock scriptlets
+    // source as a file. Materialize the bundled 68 KB asset only for this
+    // one-time background initialization, then remove the temporary file.
+    let path = std::env::temp_dir().join(format!(
+        "rustv-browser-scriptlets-{}.js",
+        std::process::id()
+    ));
+    if fs::write(&path, include_str!("../assets/ubo-scriptlets.js")).is_err() {
+        return Vec::new();
+    }
+    let resources = adblock::resources::resource_assembler::assemble_scriptlet_resources(&path);
+    let _ = fs::remove_file(&path);
+    resources
 }
 
 fn initialize_adblock_engine_async() {
