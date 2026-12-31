@@ -84,6 +84,7 @@ const WEB_TOP: i32 = 84;
 const WINDOW_BUTTON_WIDTH: i32 = 46;
 const TIMER_SIDEBAR: usize = 0x5256;
 const TIMER_ADBLOCK_READY: usize = 0x5257;
+const TIMER_WEATHER_EFFECT: usize = 0x5258;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
@@ -133,6 +134,9 @@ thread_local! {
     static TAB_DRAG_ID: Cell<Option<usize>> = const { Cell::new(None) };
     static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
+    static WEATHER_EFFECT_MODE: Cell<u8> = const { Cell::new(3) };
+    static WEATHER_EFFECT_KIND: Cell<u8> = const { Cell::new(0) };
+    static WEATHER_EFFECT_FRAME: Cell<u32> = const { Cell::new(0) };
 }
 
 struct DownloadImagePreview {
@@ -458,6 +462,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
         let initial_settings = load_newtab_settings();
+        WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&initial_settings)));
         update_site_widgets_toolbar_button(&initial_settings);
         apply_custom_window_icon(hwnd, &initial_settings);
         let address = unsafe {
@@ -618,11 +623,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn personalization_document(&self) -> String {
         const OVERLAY_STYLE: &str = r#"<style>
-          html, body { width:100%!important; height:100%!important; min-height:100%!important; margin:0!important; overflow:hidden!important; background:#17181d!important; }
-          body { min-height:100%!important; background:#17181d!important; }
+          html, body { width:100%!important; height:100%!important; min-height:100%!important; margin:0!important; overflow:hidden!important; background:#23252e!important; scrollbar-width:none!important; }
+          body { min-height:100%!important; background:#23252e!important; }
           body > .page { display:none!important; }
-          #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:14px!important; background:rgba(8,9,13,.72)!important; backdrop-filter:blur(5px)!important; }
-          #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; border-radius:16px!important; }
+          #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:8px!important; background:#23252e!important; backdrop-filter:none!important; }
+          #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; scrollbar-width:none!important; border-radius:15px!important; border-color:rgba(255,255,255,.12)!important; background:#252731!important; }
+          #customize-overlay .customize-dialog::-webkit-scrollbar { width:0!important; height:0!important; display:none!important; }
         </style>"#;
         self.build_new_tab_document(true)
             .replace("__PERSONALIZATION_OVERLAY__", "true")
@@ -727,7 +733,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                             .ok()
                                             .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
                                             .unwrap_or_default();
-                                        if message_type == "rustv-adblock-dom" {
+                                        if message_type == "rustv-weather-effect" {
+                                            app.update_weather_effect_from_message(&message);
+                                        } else if message_type == "rustv-adblock-dom" {
                                             app.handle_adblock_dom_scan(tab_id, &message);
                                         } else if message_type == "rustv-navigate" {
                                             app.navigate_tab_from_newtab(tab_id, &message);
@@ -1223,7 +1231,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let defaults = default_newtab_settings();
         let mut settings = load_newtab_settings();
         if let Some(object) = settings.as_object_mut() {
-            object.insert("settingsVersion".to_string(), serde_json::json!(7));
+            object.insert("settingsVersion".to_string(), serde_json::json!(8));
             object.insert("widgets".to_string(), defaults["widgets"].clone());
             object.insert("widgetSizes".to_string(), defaults["widgetSizes"].clone());
             object.insert("iconSize".to_string(), defaults["iconSize"].clone());
@@ -1231,6 +1239,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             object.insert("photoImage".to_string(), serde_json::json!(""));
             object.insert("siteWidgetsEnabled".to_string(), defaults["siteWidgetsEnabled"].clone());
             object.insert("siteWidgetPosition".to_string(), defaults["siteWidgetPosition"].clone());
+            object.insert("weatherEffectMode".to_string(), defaults["weatherEffectMode"].clone());
             object.insert("widgetOrder".to_string(), serde_json::json!([]));
         }
         let clean = sanitize_newtab_settings(&settings);
@@ -1325,6 +1334,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         update_site_widgets_toolbar_button(&clean);
+        WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&clean)));
+        self.refresh_weather_effect_timer();
         self.invalidate_chrome();
 
         if let Some(ai) = value.get("ai").and_then(|item| item.as_str()).filter(|ai| is_supported_ai_provider(ai)) {
@@ -2141,6 +2152,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
         apply_webview_privacy(&webview);
+        inject_browser_ui_script(&webview, scrollbar_hide_delay(), load_adblock_setting());
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -2164,6 +2176,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                 .unwrap_or_default();
                             with_app(|app| match message_type.as_str() {
                                 "rustv-settings" => app.save_personalization_settings(&message, &feedback_webview),
+                                "rustv-weather-effect" => app.update_weather_effect_from_message(&message),
                                 "rustv-reset-appearance" => {
                                     app.reset_appearance();
                                     unsafe {
