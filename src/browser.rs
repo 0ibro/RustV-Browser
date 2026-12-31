@@ -90,6 +90,7 @@ const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
 static ADBLOCK_ENABLED: AtomicBool = AtomicBool::new(true);
 static ADBLOCK_ENGINE: OnceLock<Engine> = OnceLock::new();
 static ADBLOCK_ENGINE_INIT_STARTED: AtomicBool = AtomicBool::new(false);
+static SITE_WIDGETS_TOOLBAR_BUTTON: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -423,7 +424,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 let _ = SetTimer(Some(hwnd), TIMER_ADBLOCK_READY, 350, None);
             }
         }
-        apply_custom_window_icon(hwnd, &load_newtab_settings());
+        let initial_settings = load_newtab_settings();
+        update_site_widgets_toolbar_button(&initial_settings);
+        apply_custom_window_icon(hwnd, &initial_settings);
         let address = unsafe {
             create_control(
                 instance,
@@ -1194,6 +1197,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             self.show_error(&format!("Не удалось сохранить сброшенное оформление: {error}"));
             return;
         }
+        update_site_widgets_toolbar_button(&clean);
 
         let icon_path = settings_path().with_file_name("custom-window-icon.ico");
         if let Err(error) = fs::remove_file(&icon_path) {
@@ -1255,6 +1259,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             self.show_error(&format!("Не удалось сохранить персонализацию: {error}"));
             return;
         }
+        update_site_widgets_toolbar_button(&clean);
 
         if let Some(ai) = value.get("ai").and_then(|item| item.as_str()).filter(|ai| is_supported_ai_provider(ai)) {
             let ai_path = settings_path().with_file_name("ai-provider.txt");
@@ -1646,7 +1651,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     self.translate_current_page();
                 } else if x >= width - 192 && x < width - 148 {
                     self.toggle_bookmark();
-                } else if x >= width - 148 && x < width - 104 {
+                } else if x >= width - 148 && x < width - 104
+                    && SITE_WIDGETS_TOOLBAR_BUTTON.load(Ordering::Relaxed) {
                     self.toggle_site_widgets();
                 } else if (46..=78).contains(&y) && x >= width - 43 && x < width - 11 {
                     self.show_app_menu(x, y);
@@ -3021,7 +3027,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             "bookmark"
         };
         draw_toolbar_button(hdc, width - 170, 62, bookmark_kind, 6, true);
-        draw_toolbar_button(hdc, width - 125, 62, "widgets", 7, true);
+        if SITE_WIDGETS_TOOLBAR_BUTTON.load(Ordering::Relaxed) {
+            draw_toolbar_button(hdc, width - 125, 62, "widgets", 7, true);
+        }
         draw_toolbar_button(hdc, width - 27, 62, "menu", 8, true);
 
     }
@@ -3069,7 +3077,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             4 => width - 260,
             5 => width - 215,
             6 => width - 170,
-            7 => width - 75,
+            7 => width - 125,
+            8 => width - 27,
             _ => return,
         };
         let dirty = RECT { left: center_x - 19, top: 43, right: center_x + 19, bottom: 81 };
@@ -3431,6 +3440,14 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
         .map_err(|error| format!("Не удалось записать зашифрованную базу паролей: {error}"))
 }
 
+
+fn update_site_widgets_toolbar_button(settings: &serde_json::Value) {
+    let enabled = settings.get("siteWidgetsEnabled")
+        .and_then(|value| value.as_bool()).unwrap_or(true);
+    let position = settings.get("siteWidgetPosition")
+        .and_then(|value| value.as_str()).unwrap_or("toolbar");
+    SITE_WIDGETS_TOOLBAR_BUTTON.store(enabled && position == "toolbar", Ordering::Relaxed);
+}
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
@@ -6056,7 +6073,8 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 282 && x < width - 238 { 4 }
                     else if x >= width - 236 && x < width - 192 { 5 }
                     else if x >= width - 192 && x < width - 148 { 6 }
-                    else if x >= width - 148 && x < width - 104 { 7 }
+                    else if x >= width - 148 && x < width - 104
+                        && SITE_WIDGETS_TOOLBAR_BUTTON.load(Ordering::Relaxed) { 7 }
                     else if (46..78).contains(&y) && x >= width - 43 && x < width - 11 { 8 }
                     else { -1 }
                 } else { -1 };
