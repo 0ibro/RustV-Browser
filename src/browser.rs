@@ -3733,7 +3733,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       window.__rustvProceduralStarted = true;
 
       const rules = [];
-      for (const item of encoded.slice(0, 100)) {
+      for (const item of encoded.slice(0, 60)) {
         try {
           const rule = JSON.parse(item);
           if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
@@ -3910,9 +3910,17 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
 
       const root = document.documentElement;
       if (!root) return;
-      processRoot(root, 240);
+      // Do the initial procedural pass only when the page is idle. On older
+      // runtimes use a delayed task so navigation and first paint get priority.
+      const runInitial = () => processRoot(root, 80);
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(runInitial, { timeout: 1400 });
+      } else {
+        window.setTimeout(runInitial, 220);
+      }
 
-      // Run only on newly inserted subtrees, with a strict cycle and node budget.
+      // Keep dynamic-page work small and idle-scheduled. These rules are
+      // supplementary; network filtering and static CSS cosmetics are immediate.
       let observer = null;
       let timer = 0;
       let cycles = 0;
@@ -3920,23 +3928,41 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       const flush = () => {
         timer = 0;
         cycles++;
-        const batch = pending.splice(0, 12);
-        let budget = 90;
+        const batch = pending.splice(0, 4);
+        let budget = 24;
         for (const node of batch) {
           if (budget <= 0) break;
           if (!node || node.nodeType !== 1) continue;
-          processRoot(node, Math.min(30, budget));
-          budget -= Math.min(30, budget);
+          const amount = Math.min(8, budget);
+          processRoot(node, amount);
+          budget -= amount;
         }
-        if (cycles >= 14 && observer) observer.disconnect();
+        if (pending.length && cycles < 8) queueFlush();
+        if (cycles >= 8 && observer) observer.disconnect();
+      };
+      const queueFlush = () => {
+        if (timer || cycles >= 8 || !pending.length) return;
+        timer = window.setTimeout(() => {
+          timer = -1;
+          const run = () => flush();
+          if (typeof window.requestIdleCallback === "function") {
+            window.requestIdleCallback(run, { timeout: 1400 });
+          } else {
+            run();
+          }
+        }, 720);
       };
       observer = new MutationObserver(records => {
-        for (const record of records) {
+        const recordLimit = Math.min(records.length, 12);
+        for (let index = 0; index < recordLimit; index++) {
+          const record = records[index];
           for (const node of record.addedNodes) {
-            if (node && node.nodeType === 1 && pending.length < 12) pending.push(node);
+            if (pending.length >= 4) break;
+            if (node && node.nodeType === 1) pending.push(node);
           }
+          if (pending.length >= 4) break;
         }
-        if (pending.length && !timer && cycles < 14) timer = window.setTimeout(flush, 360);
+        queueFlush();
       });
       observer.observe(root, { childList: true, subtree: true });
       window.__rustvProceduralObserver = observer;
