@@ -2362,6 +2362,29 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
+    fn update_weather_effect_from_message(&self, message: &str) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return; };
+        if value.get("type").and_then(|kind| kind.as_str()) != Some("rustv-weather-effect") {
+            return;
+        }
+        let code = value.get("code").and_then(|item| item.as_i64()).unwrap_or(-1);
+        WEATHER_EFFECT_KIND.with(|kind| kind.set(weather_effect_kind(code)));
+        self.refresh_weather_effect_timer();
+        self.invalidate_chrome();
+    }
+
+    fn refresh_weather_effect_timer(&self) {
+        let toolbar_mode = matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2);
+        let has_effect = WEATHER_EFFECT_KIND.with(|kind| kind.get()) != 0;
+        unsafe {
+            if toolbar_mode && has_effect && !self.window_minimized {
+                let _ = SetTimer(Some(self.hwnd), TIMER_WEATHER_EFFECT, 84, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_WEATHER_EFFECT);
+            }
+        }
+    }
+
     fn close_sidebar_animated(&mut self) {
         let target_now = SIDEBAR_TARGET.with(|target| target.get());
         if target_now < 0 && !SIDEBAR_VISIBLE.with(|visible| visible.get()) {
@@ -3828,13 +3851,32 @@ fn update_site_widgets_toolbar_button(settings: &serde_json::Value) {
     );
 }
 
+fn weather_effect_mode(settings: &serde_json::Value) -> u8 {
+    match settings.get("weatherEffectMode").and_then(|value| value.as_str()).unwrap_or("home") {
+        "off" => 0,
+        "toolbar" => 1,
+        "both" => 2,
+        _ => 3,
+    }
+}
+
+fn weather_effect_kind(code: i64) -> u8 {
+    match code {
+        95..=99 => 3,                 // Thunderstorm
+        71..=77 | 85..=86 => 2,       // Snow
+        45 | 48 => 4,                 // Fog
+        51..=67 | 80..=82 => 1,       // Rain / drizzle / showers
+        _ => 0,
+    }
+}
+
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 7,
+        "settingsVersion": 8,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
-        "siteWidgetsEnabled": true, "siteWidgetPosition": "toolbar", "scrollbarDelay": 2, "adblockEnabled": true,
+        "siteWidgetsEnabled": true, "siteWidgetPosition": "toolbar", "weatherEffectMode": "home", "scrollbarDelay": 2, "adblockEnabled": true,
         "widgetWidth": 280, "widgetHeight": 210
     })
 }
@@ -3895,6 +3937,9 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let site_widget_position = value.get("siteWidgetPosition").and_then(|v| v.as_str())
         .filter(|position| ["toolbar", "right-middle", "top-right"].contains(position))
         .unwrap_or("toolbar");
+    let weather_mode = value.get("weatherEffectMode").and_then(|v| v.as_str())
+        .filter(|mode| ["home", "toolbar", "both", "off"].contains(mode))
+        .unwrap_or("home");
     let widget_width = value.get("widgetWidth").and_then(|v| v.as_u64()).unwrap_or(280).clamp(180, 420);
     let widget_height = value.get("widgetHeight").and_then(|v| v.as_u64()).unwrap_or(210).clamp(140, 360);
     let mut widget_sizes = serde_json::Map::new();
@@ -3927,7 +3972,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 7,
+        "settingsVersion": 8,
         "widgets": widgets,
         "widgetSizes": serde_json::Value::Object(widget_sizes),
         "iconSize": value.get("iconSize").and_then(|v| v.as_u64()).unwrap_or(29).clamp(16, 64),
@@ -3938,6 +3983,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "widgetOrder": widget_order,
         "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "siteWidgetPosition": site_widget_position,
+        "weatherEffectMode": weather_mode,
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "widgetWidth": widget_width,
