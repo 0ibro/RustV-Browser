@@ -883,7 +883,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         // are processed by a bounded page script below.
         // Parse each procedural action once. CSS-convertible rules stay in a
         // single stylesheet; only a capped set needs the heavier JS runner.
-        let mut procedural_filters = Vec::with_capacity(36);
+        let mut procedural_filters = Vec::with_capacity(24);
         for encoded in resources.procedural_actions.iter() {
             if let Ok(rule) = serde_json::from_str::<ProceduralOrActionFilter>(encoded) {
                 if let Some((selector, style)) = rule.as_css() {
@@ -893,7 +893,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         css.push_str(&style);
                         css.push_str("}\n");
                     }
-                } else if procedural_filters.len() < 36 {
+                } else if procedural_filters.len() < 24 {
                     procedural_filters.push(encoded.clone());
                 }
             }
@@ -920,10 +920,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               // Network rules and ordinary CSS cosmetics remain unaffected.
               // Keep the optional generic-selector scan deliberately small.
               // Network blocking and compiled CSS rules remain fully enabled.
-              const MAX_NAMES = 700;
-              const MAX_SCANNED_NODES = 800;
-              const MAX_MESSAGES = 4;
-              const MAX_MUTATION_NODES = 120;
+              const MAX_NAMES = 500;
+              const MAX_SCANNED_NODES = 600;
+              const MAX_MESSAGES = 3;
+              const MAX_MUTATION_NODES = 80;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -982,8 +982,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   if (observer) observer.disconnect();
                   return;
                 }}
-                const classes = Array.from(pendingClasses).slice(0, 24);
-                const ids = Array.from(pendingIds).slice(0, 24);
+                const classes = Array.from(pendingClasses).slice(0, 16);
+                const ids = Array.from(pendingIds).slice(0, 16);
                 for (const value of classes) pendingClasses.delete(value);
                 for (const value of ids) pendingIds.delete(value);
                 if (classes.length || ids.length) {{
@@ -1002,7 +1002,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               // Start with a small sample rather than walking a large document
               // synchronously during navigation.
               const startInitialScan = () => {{
-                collectTree(root, 160);
+                collectTree(root, 120);
                 queueFlush();
               }};
               if (typeof window.requestIdleCallback === "function") {{
@@ -1012,8 +1012,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               }}
 
               observer = new MutationObserver(records => {{
-                let nodeBudget = 12;
-                const recordLimit = Math.min(records.length, 8);
+                let nodeBudget = 8;
+                const recordLimit = Math.min(records.length, 4);
                 for (let index = 0; index < recordLimit; index++) {{
                   if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES
                       || observedMutationNodes >= MAX_MUTATION_NODES) break;
@@ -1021,7 +1021,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   for (const node of record.addedNodes) {{
                     if (nodeBudget <= 0 || observedMutationNodes >= MAX_MUTATION_NODES) break;
                     if (node && node.nodeType === 1) {{
-                      const visited = collectTree(node, Math.min(8, nodeBudget));
+                      const visited = collectTree(node, Math.min(6, nodeBudget));
                       const charged = Math.max(1, visited);
                       nodeBudget -= charged;
                       observedMutationNodes += charged;
@@ -2914,7 +2914,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         let _ = controller.SetBounds(web_bounds);
                         tab.bounds_initialized = true;
                     }
-                    let should_be_visible = !self.window_minimized && self.window_active && index == self.active;
+                    // Keep background tabs hidden, but do not suspend the active
+                    // page just because another desktop application gets focus.
+                    let should_be_visible = !self.window_minimized && index == self.active;
                     if tab.controller_visible != should_be_visible {
                         let _ = controller.SetIsVisible(should_be_visible);
                         tab.controller_visible = should_be_visible;
@@ -3877,7 +3879,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       window.__rustvProceduralStarted = true;
 
       const rules = [];
-      for (const item of encoded.slice(0, 36)) {
+      for (const item of encoded.slice(0, 24)) {
         try {
           const rule = JSON.parse(item);
           if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
@@ -4056,7 +4058,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       if (!root) return;
       // Do the initial procedural pass only when the page is idle. On older
       // runtimes use a delayed task so navigation and first paint get priority.
-      const runInitial = () => processRoot(root, 48);
+      const runInitial = () => processRoot(root, 32);
       if (typeof window.requestIdleCallback === "function") {
         window.requestIdleCallback(runInitial, { timeout: 1400 });
       } else {
@@ -4072,20 +4074,20 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       const flush = () => {
         timer = 0;
         cycles++;
-        const batch = pending.splice(0, 3);
-        let budget = 12;
+        const batch = pending.splice(0, 2);
+        let budget = 8;
         for (const node of batch) {
           if (budget <= 0) break;
           if (!node || node.nodeType !== 1) continue;
-          const amount = Math.min(4, budget);
+          const amount = Math.min(3, budget);
           processRoot(node, amount);
           budget -= amount;
         }
-        if (pending.length && cycles < 5) queueFlush();
-        if (cycles >= 5 && observer) observer.disconnect();
+        if (pending.length && cycles < 3) queueFlush();
+        if (cycles >= 3 && observer) observer.disconnect();
       };
       const queueFlush = () => {
-        if (timer || cycles >= 5 || !pending.length) return;
+        if (timer || cycles >= 3 || !pending.length) return;
         timer = window.setTimeout(() => {
           timer = -1;
           const run = () => flush();
@@ -4101,10 +4103,10 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
         for (let index = 0; index < recordLimit; index++) {
           const record = records[index];
           for (const node of record.addedNodes) {
-            if (pending.length >= 3) break;
+            if (pending.length >= 2) break;
             if (node && node.nodeType === 1) pending.push(node);
           }
-          if (pending.length >= 3) break;
+          if (pending.length >= 2) break;
         }
         queueFlush();
       });
@@ -6003,12 +6005,22 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_NCHITTEST => {
-            // Keep the window client-side. Resize edges are handled by
-            // WM_LBUTTONDOWN/WM_MOUSEMOVE to avoid DWM caption buttons.
+            // Force resize-border points to HTCLIENT before testing caption drag.
+            // Otherwise Windows sends WM_NCLBUTTONDOWN and the custom resize
+            // handler never receives the mouse-down message.
             let screen_x = (lparam.0 as u16 as i16) as i32;
             let screen_y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let mut client_point = POINT { x: screen_x, y: screen_y };
             let _ = ScreenToClient(hwnd, &mut client_point);
+            if !IsZoomed(hwnd).as_bool()
+                && window_resize_edges(
+                    client_point.x,
+                    client_point.y,
+                    app_client_width(hwnd),
+                    app_client_height(hwnd),
+                ) != 0 {
+                return LRESULT(1);
+            }
             let drag_area = APP.with(|slot| {
                 slot.try_borrow()
                     .ok()
@@ -6438,6 +6450,28 @@ mod privacy_and_adblock_tests {
             sanitize_newtab_settings(&settings)["siteWidgetPosition"],
             serde_json::json!("toolbar")
         );
+    }
+
+    #[test]
+    fn resize_edge_selection_covers_sides_and_corners() {
+        assert_eq!(window_resize_edges(2, 2, 1200, 800), 5);
+        assert_eq!(window_resize_edges(1198, 2, 1200, 800), 6);
+        assert_eq!(window_resize_edges(2, 400, 1200, 800), 1);
+        assert_eq!(window_resize_edges(600, 400, 1200, 800), 0);
+    }
+
+    #[test]
+    fn resize_bounds_enforce_minimum_window_size() {
+        let state = WindowResizeState {
+            start_x: 100,
+            start_y: 100,
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 800,
+            edges: 1 | 4,
+        };
+        assert_eq!(resized_window_bounds(state, 500, 500), (280, 280, 1000, 800));
     }
 
     #[test]
