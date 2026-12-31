@@ -3,9 +3,10 @@
 mod browser;
 mod platform;
 
-use windows::core::HSTRING;
-use windows::Win32::Foundation::HWND;
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{GetLastError, HWND, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -16,6 +17,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn main() {
+    // Keep a process-wide mutex open for the lifetime of the browser. A second
+    // launch activates the existing window instead of creating an overlapping
+    // copy with a second set of tabs, toolbars and caption controls.
+    let instance_mutex = unsafe {
+        CreateMutexW(None, false, w!("Local\\RustVBrowserSingleton"))
+    };
+    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let _keep_instance_mutex_alive = instance_mutex;
+    if already_running {
+        browser::activate_existing_instance();
+        return;
+    }
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
