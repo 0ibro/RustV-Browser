@@ -804,7 +804,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 css.push_str("{display:none!important;}\n");
             }
         }
-        // Apply CSS-compatible procedural rules instead of silently dropping them.
+        // Keep pure CSS rules in a stylesheet; complex uBlock operators
+        // are processed by a bounded page script below.
+        let procedural_filters: Vec<String> = resources.procedural_actions.iter()
+            .filter_map(|encoded| {
+                serde_json::from_str::<ProceduralOrActionFilter>(encoded).ok()
+                    .filter(|rule| rule.as_css().is_none())
+                    .map(|_| encoded.clone())
+            })
+            .take(160)
+            .collect();
+
         for encoded in resources.procedural_actions.iter() {
             if let Ok(rule) = serde_json::from_str::<ProceduralOrActionFilter>(encoded) {
                 if let Some((selector, style)) = rule.as_css() {
@@ -812,7 +822,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         css.push_str(&selector);
                         css.push('{');
                         css.push_str(&style);
-                        css.push_str("}\n");
+                        css.push_str("}\\n");
                     }
                 }
             }
@@ -947,6 +957,19 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         );
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+
+        if !procedural_filters.is_empty() {
+            let procedural_script = procedural_cosmetics_script(&procedural_filters);
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+            unsafe { let _ = webview.ExecuteScript(&HSTRING::from(procedural_script), &handler); }
+        }
+
+        // Resource-backed ##+js(...) filters are injected by adblock-rust here.
+        if !resources.injected_script.trim().is_empty() {
+            let injected = format!("try {{ {} }} catch (_) {{}}", resources.injected_script);
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+            unsafe { let _ = webview.ExecuteScript(&HSTRING::from(injected), &handler); }
+        }
     }
 
     fn handle_adblock_dom_scan(&self, tab_id: usize, message: &str) {
@@ -3371,6 +3394,225 @@ fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         let _ = webview.ExecuteScript(&HSTRING::from(runtime), &handler);
     }
+}
+
+fn procedural_cosmetics_script(filters: &[String]) -> String {
+    let json = serde_json::to_string(filters).unwrap_or_else(|_| "[]".to_string());
+    const SCRIPT: &str = r#"(() => {
+      const encoded = __RUSTV_PROCEDURAL_FILTERS__;
+      if (!Array.isArray(encoded) || !encoded.length || window.__rustvProceduralStarted) return;
+      window.__rustvProceduralStarted = true;
+
+      const rules = [];
+      for (const item of encoded.slice(0, 160)) {
+        try {
+          const rule = JSON.parse(item);
+          if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
+        } catch (_) {}
+      }
+      if (!rules.length) return;
+
+      const parseRegex = raw => {
+        if (typeof raw !== "string" || raw.length > 700 || raw[0] !== "/") return null;
+        const end = raw.lastIndexOf("/");
+        if (end <= 0) return null;
+        const flags = raw.slice(end + 1).replace(/[^imsu]/g, "");
+        try { return new RegExp(raw.slice(1, end), flags); } catch (_) { return null; }
+      };
+      const unquote = raw => {
+        const value = String(raw || "").trim();
+        if (value.length >= 2 &&
+            ((value[0] === '"' && value[value.length - 1] === '"') ||
+             (value[0] === "'" && value[value.length - 1] === "'"))) {
+          return value.slice(1, -1);
+        }
+        return value;
+      };
+      const matchesValue = (actual, expected, substring) => {
+        const value = String(actual ?? "");
+        const pattern = unquote(expected);
+        const regex = parseRegex(pattern);
+        if (regex) return regex.test(value);
+        return substring
+          ? value.toLocaleLowerCase().includes(pattern.toLocaleLowerCase())
+          : value === pattern;
+      };
+      const declaration = (raw, separator) => {
+        const index = String(raw || "").indexOf(separator);
+        if (index <= 0) return null;
+        return {
+          name: unquote(raw.slice(0, index)),
+          value: unquote(raw.slice(index + 1))
+        };
+      };
+      const matchesPath = arg => {
+        const path = location.pathname + location.search;
+        return matchesValue(path, arg, true);
+      };
+      const testOperator = (element, operator) => {
+        if (!element || !operator || typeof operator.type !== "string") return false;
+        const arg = String(operator.arg ?? "");
+        switch (operator.type) {
+          case "css-selector":
+            try { return element.matches(arg); } catch (_) { return false; }
+          case "has-text":
+            return matchesValue(element.textContent || "", arg, true);
+          case "matches-attr": {
+            const pair = declaration(arg, "=");
+            if (!pair) {
+              const name = unquote(arg);
+              return !!name && element.hasAttribute(name);
+            }
+            if (!element.hasAttribute(pair.name)) return false;
+            return matchesValue(element.getAttribute(pair.name), pair.value, false);
+          }
+          case "matches-css":
+          case "matches-css-before":
+          case "matches-css-after": {
+            const pair = declaration(arg, ":");
+            if (!pair || !pair.name) return false;
+            const pseudo = operator.type === "matches-css-before" ? "::before"
+              : operator.type === "matches-css-after" ? "::after" : null;
+            try {
+              const computed = getComputedStyle(element, pseudo);
+              return matchesValue(computed.getPropertyValue(pair.name), pair.value, false);
+            } catch (_) { return false; }
+          }
+          case "matches-path":
+            return matchesPath(arg);
+          case "min-text-length": {
+            const minimum = Number(arg);
+            return Number.isFinite(minimum) && minimum >= 0 &&
+              String(element.textContent || "").length >= minimum;
+          }
+          case "upward": {
+            if (/^\d+$/.test(arg)) {
+              let current = element;
+              const count = Math.min(20, Number(arg));
+              for (let i = 0; i < count && current; i++) current = current.parentElement;
+              return !!current;
+            }
+            try { return !!element.parentElement?.closest(arg); } catch (_) { return false; }
+          }
+          case "xpath": {
+            try {
+              const result = document.evaluate(arg, element, null, XPathResult.BOOLEAN_TYPE, null);
+              return !!result.booleanValue;
+            } catch (_) { return false; }
+          }
+          default:
+            return false;
+        }
+      };
+      const applyAction = (element, action) => {
+        if (!element || !element.isConnected) return;
+        if (!action || typeof action.type !== "string") {
+          element.style.setProperty("display", "none", "important");
+          return;
+        }
+        const arg = String(action.arg ?? "");
+        switch (action.type) {
+          case "remove":
+            element.remove();
+            break;
+          case "style":
+            if (arg.length <= 1200) element.style.cssText += ";" + arg;
+            break;
+          case "remove-attr":
+            if (/^[a-zA-Z_:][a-zA-Z0-9_.:-]{0,100}$/.test(arg)) element.removeAttribute(arg);
+            break;
+          case "remove-class":
+            if (/^[a-zA-Z_-][a-zA-Z0-9_-]{0,100}$/.test(arg)) element.classList.remove(arg);
+            break;
+          default:
+            element.style.setProperty("display", "none", "important");
+            break;
+        }
+      };
+
+      const processRoot = (root, limit) => {
+        if (!root || root.nodeType !== 1 || typeof root.querySelectorAll !== "function") return;
+        let budget = limit;
+        for (const rule of rules) {
+          if (budget <= 0) break;
+          const operators = rule.selector;
+          const base = operators.find(op => op && op.type === "css-selector" && typeof op.arg === "string");
+          if (!base || !base.arg || base.arg.length > 900) continue;
+          const pathOperators = operators.filter(op => op && op.type === "matches-path");
+          if (pathOperators.some(op => !matchesPath(String(op.arg || "")))) continue;
+
+          let candidates;
+          try {
+            candidates = [];
+            if (root.matches(base.arg)) candidates.push(root);
+            const found = root.querySelectorAll(base.arg);
+            const remaining = Math.max(0, budget - candidates.length);
+            for (let i = 0; i < found.length && i < remaining; i++) candidates.push(found[i]);
+          } catch (_) { continue; }
+
+          for (const candidate of candidates) {
+            if (budget-- <= 0) break;
+            let subject = candidate;
+            let matched = true;
+            for (const operator of operators) {
+              if (!operator || operator.type === "css-selector" || operator.type === "matches-path") continue;
+              if (operator.type === "upward") {
+                const arg = String(operator.arg || "");
+                if (/^\d+$/.test(arg)) {
+                  let current = subject;
+                  for (let i = 0; i < Math.min(20, Number(arg)) && current; i++) current = current.parentElement;
+                  subject = current;
+                  if (!subject) matched = false;
+                } else {
+                  try { subject = subject.parentElement?.closest(arg) || null; }
+                  catch (_) { subject = null; }
+                  if (!subject) matched = false;
+                }
+                if (!matched) break;
+              } else if (!testOperator(subject, operator)) {
+                matched = false;
+                break;
+              }
+            }
+            if (matched) applyAction(subject, rule.action);
+          }
+        }
+      };
+
+      const root = document.documentElement;
+      if (!root) return;
+      processRoot(root, 520);
+
+      // Run only on newly inserted subtrees, with a strict cycle and node budget.
+      let observer = null;
+      let timer = 0;
+      let cycles = 0;
+      let pending = [];
+      const flush = () => {
+        timer = 0;
+        cycles++;
+        const batch = pending.splice(0, 24);
+        let budget = 180;
+        for (const node of batch) {
+          if (budget <= 0) break;
+          if (!node || node.nodeType !== 1) continue;
+          processRoot(node, Math.min(60, budget));
+          budget -= Math.min(60, budget);
+        }
+        if (cycles >= 24 && observer) observer.disconnect();
+      };
+      observer = new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node && node.nodeType === 1 && pending.length < 24) pending.push(node);
+          }
+        }
+        if (pending.length && !timer && cycles < 24) timer = window.setTimeout(flush, 180);
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      window.__rustvProceduralObserver = observer;
+    })();"#;
+    SCRIPT.replace("__RUSTV_PROCEDURAL_FILTERS__", &json)
 }
 
 fn build_adblock_engine() -> Engine {
