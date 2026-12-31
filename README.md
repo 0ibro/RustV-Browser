@@ -84,6 +84,12 @@ The adblock rule engine is initialized once in the background and shared safely 
 - Re-assert the popup-only native window style and force a frame recalculation so the OS caption controls do not appear alongside RustV's custom controls.
 
 
+## Ad blocking improvements in 0.5.8
+
+- Add explicit third-party Sentry CDN script and Sentry event-upload blocking, targeting the remaining Error Monitoring check in AdBlock Tester.
+- Hide scrollbar tracks and the unused scrollbar gutter completely while idle; show a narrow thumb only during scrolling.
+- Keep the existing bundled EasyList, EasyPrivacy, AdGuard Russian, uBlock and RU AdList filters.
+
 ## Ad blocking improvements in 0.5.7
 
 - Bundle the official AdGuard Russian filter snapshot (updated December 30, 2026), including site-specific Mail.ru network and cosmetic rules.
