@@ -44,7 +44,7 @@
       #panel::-webkit-scrollbar-thumb{background:rgba(155,169,193,.38);border-radius:4px}
       #panel.closed{transform:translateX(100%)}
       #head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 12px;margin-bottom:10px;border-bottom:1px solid #343946;font-size:15px;font-weight:700}
-      .close{border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;cursor:pointer;font-size:17px}
+      .close{display:grid;place-items:center;box-sizing:border-box;border:0;border-radius:8px;background:#303642;color:#cbd2e0;width:30px;height:30px;min-width:30px;padding:0;margin:0;line-height:1;font-family:"Segoe UI Symbol","Segoe UI",sans-serif;font-size:17px;text-align:center;cursor:pointer;}
       #cards{display:flex;flex-direction:column;gap:10px}
       .card{padding:11px;margin:0;border:1px solid #3a414f;border-radius:13px;background:#272c36;min-width:0;max-width:100%;overflow:auto}
       .saved-links{display:flex;flex-wrap:wrap;gap:6px}
