@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use base64::Engine as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 use adblock::{Engine, FilterSet, cosmetic_filter_cache::ProceduralOrActionFilter, lists::ParseOptions, request::Request};
 use url::Url;
@@ -279,7 +279,10 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             WS_EX_APPWINDOW,
             CLASS_NAME,
             &HSTRING::from("RustV Browser"),
-            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
+            // Caption buttons are painted by RustV. Do not request native
+            // system-menu/minimize/maximize buttons as that creates a second set
+            // of controls when Windows switches the custom frame to maximized.
+            WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
             window_x,
             window_y,
             window_width,
@@ -318,6 +321,15 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(34),
             &border_color as *const _ as *const core::ffi::c_void,
             std::mem::size_of_val(&border_color) as u32,
+        );
+        // Disable DWM non-client rendering as well: RustV owns the whole
+        // caption area and draws exactly one set of window controls itself.
+        let nc_rendering_policy: i32 = 1;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(2),
+            &nc_rendering_policy as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&nc_rendering_policy) as u32,
         );
 
         Ok(hwnd)
@@ -587,7 +599,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn install_events(&self, tab_id: usize, webview: &ICoreWebView2) {
         unsafe {
             inject_browser_ui_script(webview, scrollbar_hide_delay(), load_adblock_setting());
-            install_ad_request_filter(webview, self.environment.clone());
+            let last_valid_source = Arc::new(Mutex::new(String::new()));
+            install_ad_request_filter(webview, self.environment.clone(), last_valid_source.clone());
 
             let title_handler = DocumentTitleChangedEventHandler::create(Box::new(
                 move |sender, _args| {
@@ -653,12 +666,18 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let mut token = 0i64;
             let _ = webview.add_WebMessageReceived(&message_handler, &mut token);
 
+            let source_url_state = last_valid_source.clone();
             let source_handler = SourceChangedEventHandler::create(Box::new(
                 move |sender, _args| {
                     if let Some(sender) = sender {
                         let mut source = PWSTR::null();
                         if sender.Source(&mut source).is_ok() {
                             let source = take_wide_string(source);
+                            if source.starts_with("http://") || source.starts_with("https://") {
+                                if let Ok(mut last) = source_url_state.lock() {
+                                    *last = source.clone();
+                                }
+                            }
                             with_app(|app| app.update_source(tab_id, source));
                         }
                     }
@@ -3419,7 +3438,11 @@ fn is_known_ad_request(uri: &str) -> bool {
     })
 }
 
-fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2Environment) {
+fn install_ad_request_filter(
+    webview: &ICoreWebView2,
+    environment: ICoreWebView2Environment,
+    last_valid_source: Arc<Mutex<String>>,
+) {
     if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
         initialize_adblock_engine_async();
     }
@@ -3474,8 +3497,32 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
 
             let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
             let _ = args.ResourceContext(&mut context);
+
+            let mut raw_source = PWSTR::null();
+            let reported_source = if sender.Source(&mut raw_source).is_ok() {
+                take_wide_string(raw_source)
+            } else {
+                String::new()
+            };
+            // Source() normally reports the top-level page. For inherited
+            // about:blank frames, keep the last real HTTP(S) page URL from
+            // SourceChanged rather than treating every request as first-party.
+            let source_url = if reported_source.starts_with("http://")
+                || reported_source.starts_with("https://") {
+                reported_source
+            } else {
+                last_valid_source.lock().ok()
+                    .map(|source| source.clone())
+                    .filter(|source| source.starts_with("http://") || source.starts_with("https://"))
+                    .unwrap_or_else(|| uri.clone())
+            };
+
+            // WebView2 labels both the main document and iframe navigations as
+            // DOCUMENT. Compare against the top-level source so $subdocument
+            // rules are evaluated for iframe documents instead of being missed.
             let request_type = match context {
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT if uri.eq_ignore_ascii_case(&source_url) => "document",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "subdocument",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
@@ -3488,38 +3535,15 @@ fn install_ad_request_filter(webview: &ICoreWebView2, environment: ICoreWebView2
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
                 _ => "other",
             };
-
-            let mut raw_source = PWSTR::null();
-            let reported_source = if sender.Source(&mut raw_source).is_ok() {
-                take_wide_string(raw_source)
-            } else {
-                String::new()
-            };
-            // The adblock engine only accepts HTTP(S) source URLs. about:blank,
-            // browser-internal and failed source lookups are treated as unknown
-            // third-party origins rather than making the whole rule check fail.
-            let source_url = if reported_source.starts_with("http://")
-                || reported_source.starts_with("https://") {
-                reported_source
-            } else {
-                // Keep request parsing valid when WebView2 reports about:blank
-                // for an early or inherited frame: use the request URL as fallback.
-                uri.clone()
-            };
-            // Skip the full rule engine for well-known advertising hosts.
-            // If the shared engine is still warming up, the static domain rules
-            // remain active and normal requests are never made to wait for parsing.
-            let blocked = if is_known_ad_request(&uri) {
-                true
-            } else {
-                Request::new(&uri, &source_url, request_type, &method)
-                    .ok()
-                    .and_then(|request| {
-                        ADBLOCK_ENGINE.get().map(|engine| {
-                            engine.check_network_request(&request).should_block()
-                        })
-                    })
-                    .unwrap_or(false)
+            // Give the filter engine priority so site-specific @@ exceptions
+            // can override ordinary host matches. Use the small host list only
+            // while the full filter engine is still being initialized.
+            let blocked = match (
+                ADBLOCK_ENGINE.get(),
+                Request::new(&uri, &source_url, request_type, &method).ok(),
+            ) {
+                (Some(engine), Some(request)) => engine.check_network_request(&request).should_block(),
+                _ => is_known_ad_request(&uri),
             };
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
