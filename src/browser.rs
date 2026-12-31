@@ -2168,10 +2168,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                     app.reset_appearance();
                                     let reload = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                                     unsafe {
-                                        let _ = feedback_webview.ExecuteScript(
-                                            &HSTRING::from("window.location.reload();"),
-                                            &reload,
-                                        );
+                                        let document = app.personalization_document();
+                                    let _ = feedback_webview.NavigateToString(&HSTRING::from(document));
+                                    let _ = reload;
                                     }
                                 }
                                 "rustv-personalization-close" => app.hide_personalization_panel(),
@@ -6091,7 +6090,7 @@ unsafe extern "system" fn ai_close_button_proc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
-            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = reference_data;
             with_app(|app| {
                 app.hide_ai_panel();
                 app.layout();
