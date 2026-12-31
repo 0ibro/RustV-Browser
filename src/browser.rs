@@ -135,6 +135,8 @@ thread_local! {
     static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
     static WEATHER_EFFECT_MODE: Cell<u8> = const { Cell::new(3) };
+    static WEATHER_EFFECT_MENUS: Cell<bool> = const { Cell::new(false) };
+    static WEATHER_EFFECT_IS_DAY: Cell<bool> = const { Cell::new(true) };
     static WEATHER_EFFECT_KIND: Cell<u8> = const { Cell::new(0) };
     static WEATHER_EFFECT_FRAME: Cell<u32> = const { Cell::new(0) };
 }
@@ -463,6 +465,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         let initial_settings = load_newtab_settings();
         WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&initial_settings)));
+        WEATHER_EFFECT_MENUS.with(|enabled| enabled.set(weather_effect_menus_enabled(&initial_settings)));
         update_site_widgets_toolbar_button(&initial_settings);
         apply_custom_window_icon(hwnd, &initial_settings);
         let address = unsafe {
@@ -599,10 +602,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn new_tab_document(&self) -> String {
-        self.build_new_tab_document(false)
+        self.build_new_tab_document(false, false)
     }
 
-    fn build_new_tab_document(&self, open_customize: bool) -> String {
+    fn build_new_tab_document(&self, open_customize: bool, personalization_overlay: bool) -> String {
         let ai_json = serde_json::to_string(&load_ai_provider())
             .unwrap_or_else(|_| "\"chatgpt\"".to_string());
         let settings_json = serde_json::to_string(&load_newtab_settings())
@@ -618,7 +621,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             .replace("__DATE_VALUE__", &date_text)
             .replace("__GREETING_VALUE__", &greeting_text)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
-            .replace("__PERSONALIZATION_OVERLAY__", "false")
+            .replace("__PERSONALIZATION_OVERLAY__", if personalization_overlay { "true" } else { "false" })
     }
 
     fn personalization_document(&self) -> String {
@@ -626,13 +629,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
           html, body { width:100%!important; height:100%!important; min-height:100%!important; margin:0!important; overflow:hidden!important; background:#23252e!important; scrollbar-width:none!important; }
           body { min-height:100%!important; background:#23252e!important; }
           body > .page { display:none!important; }
-          #weather-effects-canvas { display:none!important; }
-          #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:8px!important; background:#23252e!important; backdrop-filter:none!important; }
-          #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; scrollbar-width:none!important; border-radius:15px!important; border-color:rgba(255,255,255,.12)!important; background:#252731!important; }
+          #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:8px!important; background:rgba(35,37,46,.88)!important; backdrop-filter:blur(3px)!important; }
+          #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; scrollbar-width:none!important; border-radius:15px!important; border-color:rgba(255,255,255,.12)!important; background:rgba(37,39,49,.93)!important; }
           #customize-overlay .customize-dialog::-webkit-scrollbar { width:0!important; height:0!important; display:none!important; }
         </style>"#;
-        self.build_new_tab_document(true)
-            .replace("__PERSONALIZATION_OVERLAY__", "true")
+        self.build_new_tab_document(true, true)
             .replace("</head>", &format!("{OVERLAY_STYLE}</head>"))
     }
 
@@ -1240,7 +1241,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             object.insert("photoImage".to_string(), serde_json::json!(""));
             object.insert("siteWidgetsEnabled".to_string(), defaults["siteWidgetsEnabled"].clone());
             object.insert("siteWidgetPosition".to_string(), defaults["siteWidgetPosition"].clone());
-            object.insert("weatherEffectMode".to_string(), defaults["weatherEffectMode"].clone());
+            // Keep the user's weather-effect choices when resetting visual layout.
             object.insert("widgetOrder".to_string(), serde_json::json!([]));
         }
         let clean = sanitize_newtab_settings(&settings);
@@ -1264,6 +1265,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         update_site_widgets_toolbar_button(&clean);
         WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&clean)));
+        WEATHER_EFFECT_MENUS.with(|enabled| enabled.set(weather_effect_menus_enabled(&clean)));
         self.refresh_weather_effect_timer();
         self.invalidate_chrome();
 
@@ -1338,6 +1340,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         update_site_widgets_toolbar_button(&clean);
         WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&clean)));
+        WEATHER_EFFECT_MENUS.with(|enabled| enabled.set(weather_effect_menus_enabled(&clean)));
         self.refresh_weather_effect_timer();
         self.invalidate_chrome();
 
