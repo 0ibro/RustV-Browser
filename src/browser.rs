@@ -436,14 +436,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             )
         };
 
+        // A small owned popup sits above WebView2 without resizing the page.
+        // This keeps the document layout stable and prevents WebView2 from
+        // intercepting clicks intended for the sidebar.
         let sidebar = unsafe {
             CreateWindowExW(
-                WS_EX_NOACTIVATE,
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser Sidebar"),
-                WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                 0,
-                WEB_TOP,
+                0,
                 SIDEBAR_WIDTH,
                 1,
                 Some(hwnd),
@@ -455,7 +458,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let address_font = unsafe {
             CreateFontW(
-                -16, 0, 0, 0, 500, 0, 0, 0,
+                -14, 0, 0, 0, 500, 0, 0, 0,
                 DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS,
@@ -1543,22 +1546,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
 
         if (0..TITLEBAR_HEIGHT).contains(&y) {
-            if x >= width - WINDOW_BUTTON_WIDTH {
-                unsafe { let _ = DestroyWindow(self.hwnd); }
-                return;
-            }
-            if x >= width - WINDOW_BUTTON_WIDTH * 2 {
-                unsafe {
-                    let command = if IsZoomed(self.hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
-                    let _ = ShowWindow(self.hwnd, command);
-                }
-                return;
-            }
-            if x >= width - WINDOW_BUTTON_WIDTH * 3 {
-                unsafe { let _ = ShowWindow(self.hwnd, SW_MINIMIZE); }
-                return;
-            }
-
             let tab_width = tab_width_for(width, self.tabs.len());
             let step = tab_width + 4;
             let plus_x = 12 + self.tabs.len() as i32 * step;
@@ -1685,12 +1672,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let panel_height = (self.client_height() - WEB_TOP).max(1);
         let popup = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV AI Panel"),
-                WS_CHILD | WS_CLIPCHILDREN,
+                WS_POPUP | WS_CLIPCHILDREN,
                 0,
-                WEB_TOP,
+                0,
                 AI_PANEL_WIDTH,
                 panel_height,
                 Some(self.hwnd),
@@ -1704,12 +1691,45 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         };
 
+        // Use a real child hit target for the close control; drawing an X into
+        // the parent window alone was unreliable alongside the hosted WebView.
+        let close_button = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                &HSTRING::from(""),
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(0x0101), // SS_CENTER | SS_NOTIFY
+                AI_PANEL_WIDTH - 46,
+                5,
+                40,
+                34,
+                Some(popup),
+                Some(HMENU(6220usize as *mut core::ffi::c_void)),
+                Some(self.instance),
+                None,
+            )
+        };
+        let Ok(close_button) = close_button else {
+            unsafe { let _ = DestroyWindow(popup); }
+            self.show_error("Не удалось создать кнопку закрытия ИИ-помощника.");
+            return;
+        };
+        unsafe {
+            let _ = SetWindowSubclass(
+                close_button,
+                Some(ai_close_button_proc),
+                AI_CLOSE_BUTTON_SUBCLASS_ID,
+                popup.0 as usize,
+            );
+        }
+
         self.ai_panel = Some(AiPanel {
             hwnd: popup,
+            close_button,
             controller: None,
             provider_label: label,
         });
-        // Dock the AI view inside the browser instead of showing an always-on-top popup.
+        // The owned panel floats above the site without changing the page width.
         SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
         SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
         SIDEBAR_VISIBLE.with(|visible| visible.set(false));
@@ -1802,6 +1822,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 right: rect.right,
                 bottom: rect.bottom,
             });
+            let _ = SetWindowPos(
+                panel.close_button,
+                None,
+                rect.right - 46,
+                5,
+                40,
+                34,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -1963,12 +1992,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         SIDEBAR_ANIMATION_STARTED.with(|started| {
             *started.borrow_mut() = Some(Instant::now());
         });
+        let mut screen_origin = POINT { x: 0, y: WEB_TOP };
         unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut screen_origin);
             let _ = SetWindowPos(
                 self.sidebar,
                 Some(HWND_TOP),
-                current_x,
-                WEB_TOP,
+                screen_origin.x + current_x,
+                screen_origin.y,
                 SIDEBAR_WIDTH,
                 height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -1992,7 +2023,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn caption_drag_area(&self, x: i32, y: i32) -> bool {
         if !(0..TITLEBAR_HEIGHT).contains(&y) { return false; }
         let width = self.client_width();
-        if x >= width - WINDOW_BUTTON_WIDTH * 3 { return false; }
 
         let tab_width = tab_width_for(width, self.tabs.len());
         let step = tab_width + 4;
@@ -2665,14 +2695,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         self.update_webview_bounds();
 
         let sidebar_height = (height - WEB_TOP).max(1);
+        let mut screen_origin = POINT { x: 0, y: 0 };
+        unsafe { let _ = ClientToScreen(self.hwnd, &mut screen_origin); }
+
         if let Some(panel) = self.ai_panel.as_ref() {
             if unsafe { IsWindowVisible(panel.hwnd).as_bool() } {
                 unsafe {
                     let _ = SetWindowPos(
                         panel.hwnd,
                         Some(HWND_TOP),
-                        0,
-                        WEB_TOP,
+                        screen_origin.x,
+                        screen_origin.y + WEB_TOP,
                         AI_PANEL_WIDTH,
                         sidebar_height,
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -2687,14 +2720,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 let _ = SetWindowPos(
                     self.sidebar,
                     Some(HWND_TOP),
-                    sidebar_x,
-                    WEB_TOP,
+                    screen_origin.x + sidebar_x,
+                    screen_origin.y + WEB_TOP,
                     SIDEBAR_WIDTH,
                     sidebar_height,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             } else {
-                let _ = MoveWindow(self.sidebar, -SIDEBAR_WIDTH, WEB_TOP, SIDEBAR_WIDTH, sidebar_height, false);
                 let _ = ShowWindow(self.sidebar, SW_HIDE);
             }
         }
@@ -2704,26 +2736,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn update_webview_bounds(&mut self) {
         let width = self.client_width().max(0);
         let height = self.client_height().max(WEB_TOP);
-        // Resize the WebView once to its final state. Resizing it on every
-        // animation tick forces Chromium to reflow the whole page repeatedly.
-        let ai_visible = self.ai_panel.as_ref()
-            .map(|panel| unsafe { IsWindowVisible(panel.hwnd).as_bool() })
-            .unwrap_or(false);
-        // Reserve a real, non-WebView hit-test area for the sidebar. Keeping
-        // the page underneath it caused clicks to be swallowed by WebView2 on
-        // some Windows builds, even when the sidebar was visually on top.
-        let sidebar_visible = SIDEBAR_VISIBLE.with(|value| value.get());
-        let revealed = if ai_visible {
-            AI_PANEL_WIDTH
-        } else if sidebar_visible {
-            SIDEBAR_WIDTH
-        } else {
-            0
-        };
+        // Sidebar and AI are owned popup windows above the browser page. Keep
+        // the WebView at a constant size so opening either panel never reflows
+        // the site or produces a horizontal jump.
         let web_bounds = RECT {
-            left: revealed,
+            left: 0,
             top: WEB_TOP,
-            right: width.max(revealed),
+            right: width,
             bottom: height,
         };
         let bounds_changed = self.webview_bounds.map(|old| {
@@ -2827,13 +2846,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let plus_x = 12 + self.tabs.len() as i32 * step + 18;
         draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
 
-        // Caption controls use separate minimize, maximize/restore and close glyphs.
-        let window_hover = WINDOW_CONTROL_HOVER.with(|hover| hover.get());
-        let maximized = unsafe { IsZoomed(self.hwnd).as_bool() };
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225), window_hover == 0);
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, if maximized { "restore" } else { "maximize" }, rgb(218, 213, 225), window_hover == 1);
-        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229), window_hover == 2);
-
+        // The native Windows caption buttons are the only window controls.
+        // Do not paint a second minimize/maximize/close set into the client area.
         let address_right = width - 300;
         let address_rect = RECT {
             left: 168,
@@ -2899,7 +2913,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             if let Some(controller) = panel.controller {
                 unsafe { let _ = controller.Close(); }
             }
+            unsafe { let _ = DestroyWindow(panel.hwnd); }
         }
+        unsafe { let _ = DestroyWindow(self.sidebar); }
         if !self.address_font.0.is_null() {
             unsafe { let _ = DeleteObject(HGDIOBJ(self.address_font.0)); }
             self.address_font = HFONT::default();
@@ -5680,12 +5696,14 @@ unsafe extern "system" fn window_proc(
                 };
                 SIDEBAR_X.with(|x| x.set(next));
                 let height = app.client_height();
+                let mut screen_origin = POINT { x: 0, y: WEB_TOP };
                 unsafe {
+                    let _ = ClientToScreen(hwnd, &mut screen_origin);
                     let _ = SetWindowPos(
                         app.sidebar,
                         None,
-                        next,
-                        WEB_TOP,
+                        screen_origin.x + next,
+                        screen_origin.y,
                         SIDEBAR_WIDTH,
                         (height - WEB_TOP).max(1),
                         SWP_NOACTIVATE | SWP_NOZORDER,
@@ -5696,8 +5714,7 @@ unsafe extern "system" fn window_proc(
                         if target < 0 {
                             let _ = ShowWindow(app.sidebar, SW_HIDE);
                             SIDEBAR_VISIBLE.with(|visible| visible.set(false));
-                            // Restore the full page width only after the panel
-                            // has completely slid away.
+                            // WebView keeps its full width throughout the slide.
                             app.update_webview_bounds();
                         }
                     }
