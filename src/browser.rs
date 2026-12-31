@@ -846,7 +846,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         css.push_str(&selector);
                         css.push('{');
                         css.push_str(&style);
-                        css.push_str("}\\n");
+                        css.push_str("}\n");
                     }
                 }
             }
