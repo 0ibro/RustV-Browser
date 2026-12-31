@@ -37,7 +37,8 @@ body {
 }
 button, input { font: inherit; }
 button { color: inherit; }
-.page { width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 34px 0 48px; }
+.weather-effects-canvas { position:fixed; inset:0; z-index:0; width:100vw; height:100vh; pointer-events:none; opacity:.58; }
+.page { position:relative; z-index:1; width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 34px 0 48px; }
 .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 25px; }
 .top-actions { display:flex; align-items:center; gap:12px; }
 .customize-open { border-color:rgba(255,255,255,.10); background:rgba(255,255,255,.035); color:#d9dce5; padding:8px 12px; }
@@ -347,6 +348,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
 </style>
 </head>
 <body>
+<canvas class="weather-effects-canvas" id="weather-effects-canvas" aria-hidden="true"></canvas>
 <main class="page">
   <header class="top">
     <div class="brand"><div class="brand-mark">R</div><span>RustV Browser</span><span class="version-tag">v__APP_VERSION__</span></div>
@@ -507,6 +509,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       </div>
       <label class="setting-check"><input id="widget-sites" type="checkbox"> Показывать выбранные виджеты на сайтах</label>
       <div class="setting-line"><span>Расположение панели</span><select class="customize-select" id="site-widget-position"><option value="toolbar">В верхней панели браузера</option><option value="top-right">Справа сайта сверху</option><option value="right-middle">Справа сайта по центру</option></select></div>
+      <div class="setting-line"><span>Погодные эффекты</span><select class="customize-select" id="weather-effect-mode"><option value="home">Только на главной странице</option><option value="toolbar">Только в верхней панели</option><option value="both">На главной и в верхней панели</option><option value="off">Выключены</option></select></div>
       <button class="widget-layout-open" id="open-widget-layout" type="button">Настроить размеры виджетов →</button>
       <label class="tile-icon-size-line" for="tile-icon-size"><span>Размер иконок на главной</span><input id="tile-icon-size" type="range" min="16" max="64" step="2"><output id="tile-icon-size-value">29 px</output></label>
     </section>
@@ -573,9 +576,9 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const PERSONALIZATION_OVERLAY = __PERSONALIZATION_OVERLAY__;
   const INITIAL_SETTINGS = __NEW_TAB_SETTINGS_JSON__;
   const DEFAULT_SETTINGS = {
-    settingsVersion: 7,
+    settingsVersion: 8,
     widgets: { clock: true, weather: true, photo: false, todo: false, timer: false, links: false },
-    iconImage: "", photoImage: "", tasks: [], links: [], siteWidgetsEnabled: true, siteWidgetPosition: "toolbar", scrollbarDelay: 2, adblockEnabled: true,
+    iconImage: "", photoImage: "", tasks: [], links: [], siteWidgetsEnabled: true, siteWidgetPosition: "toolbar", weatherEffectMode: "home", scrollbarDelay: 2, adblockEnabled: true,
     widgetWidth: 280, widgetHeight: 210, iconSize: 29,
     widgetSizes: {
       clock: { width: 1, height: 1 }, weather: { width: 1, height: 1 },
@@ -653,6 +656,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     };
     pageSettings.siteWidgetsEnabled = document.getElementById("widget-sites").checked;
     pageSettings.siteWidgetPosition = document.getElementById("site-widget-position").value;
+    pageSettings.weatherEffectMode = document.getElementById("weather-effect-mode").value;
     pageSettings.scrollbarDelay = Number(document.getElementById("scrollbar-delay").value) || 2;
     pageSettings.adblockEnabled = document.getElementById("adblock-toggle").checked;
     pageSettings.iconSize = Number(document.getElementById("tile-icon-size").value) || 29;
@@ -900,6 +904,12 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   document.getElementById("widget-links").checked = !!pageSettings.widgets.links;
   document.getElementById("widget-sites").checked = !!pageSettings.siteWidgetsEnabled;
   document.getElementById("site-widget-position").value = ["toolbar","right-middle","top-right"].includes(pageSettings.siteWidgetPosition) ? pageSettings.siteWidgetPosition : "toolbar";
+  document.getElementById("weather-effect-mode").value = ["home","toolbar","both","off"].includes(pageSettings.weatherEffectMode) ? pageSettings.weatherEffectMode : "home";
+  document.getElementById("weather-effect-mode").addEventListener("change", () => {
+    pageSettings.weatherEffectMode = document.getElementById("weather-effect-mode").value;
+    applyWeatherEffectMode();
+    sendSettings(false);
+  });
   document.getElementById("site-widget-position").addEventListener("change", () => {
     pageSettings.siteWidgetPosition = document.getElementById("site-widget-position").value;
     sendSettings(false);
@@ -1103,6 +1113,104 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     const savedUnit = localStorage.getItem("rustv-weather-unit");
     if (savedUnit === "fahrenheit") unit = savedUnit;
   } catch (_) {}
+  const weatherFxCanvas = document.getElementById("weather-effects-canvas");
+  const weatherFxContext = weatherFxCanvas ? weatherFxCanvas.getContext("2d", { alpha: true }) : null;
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastWeatherCode = null;
+  let weatherFxFrame = 0;
+  let weatherFxParticles = [];
+  let weatherFxWidth = 0;
+  let weatherFxHeight = 0;
+
+  function weatherEffectKind(code) {
+    const value = Number(code);
+    if ([95,96,99].includes(value)) return "storm";
+    if ([71,73,75,77,85,86].includes(value)) return "snow";
+    if ([45,48].includes(value)) return "fog";
+    if ([51,53,55,56,57,61,63,65,66,67,80,81,82].includes(value)) return "rain";
+    if ([1,2,3].includes(value)) return "clouds";
+    return "clear";
+  }
+  function resizeWeatherEffectCanvas() {
+    if (!weatherFxCanvas || !weatherFxContext) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.35);
+    weatherFxWidth = Math.max(1, window.innerWidth);
+    weatherFxHeight = Math.max(1, window.innerHeight);
+    weatherFxCanvas.width = Math.round(weatherFxWidth * ratio);
+    weatherFxCanvas.height = Math.round(weatherFxHeight * ratio);
+    weatherFxContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    weatherFxParticles = Array.from({ length: 54 }, () => ({
+      x: Math.random() * weatherFxWidth,
+      y: Math.random() * weatherFxHeight,
+      speed: 1.2 + Math.random() * 2.2,
+      drift: -0.4 + Math.random() * 0.8,
+      size: 1 + Math.random() * 1.8
+    }));
+  }
+  function stopWeatherEffect() {
+    if (weatherFxFrame) cancelAnimationFrame(weatherFxFrame);
+    weatherFxFrame = 0;
+    if (weatherFxContext) weatherFxContext.clearRect(0, 0, weatherFxWidth, weatherFxHeight);
+  }
+  function drawWeatherEffect() {
+    weatherFxFrame = 0;
+    const mode = pageSettings.weatherEffectMode || "home";
+    const kind = weatherEffectKind(lastWeatherCode);
+    if (document.hidden || reducedMotion || !["home","both"].includes(mode) || !["rain","snow","storm","fog"].includes(kind) || !weatherFxContext) {
+      stopWeatherEffect();
+      return;
+    }
+    if (!weatherFxParticles.length) resizeWeatherEffectCanvas();
+    const ctx = weatherFxContext;
+    ctx.clearRect(0, 0, weatherFxWidth, weatherFxHeight);
+    for (const p of weatherFxParticles) {
+      p.y += p.speed * (kind === "snow" ? .45 : 1);
+      p.x += p.drift + (kind === "rain" || kind === "storm" ? .45 : 0);
+      if (p.y > weatherFxHeight + 14) { p.y = -14; p.x = Math.random() * weatherFxWidth; }
+      if (p.x > weatherFxWidth + 8) p.x = -8;
+      if (p.x < -8) p.x = weatherFxWidth + 8;
+      if (kind === "snow") {
+        ctx.fillStyle = "rgba(218,232,248,.58)";
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+      } else if (kind === "fog") {
+        if (p.size > 2.2) {
+          ctx.fillStyle = "rgba(190,202,218,.035)";
+          ctx.fillRect(p.x,p.y,40+p.size*18,1+p.size);
+        }
+      } else {
+        ctx.strokeStyle = kind === "storm" ? "rgba(145,180,225,.35)" : "rgba(145,180,225,.25)";
+        ctx.lineWidth = kind === "storm" ? 1.25 : 1;
+        ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x-3,p.y+10+p.speed*3); ctx.stroke();
+      }
+    }
+    weatherFxFrame = requestAnimationFrame(drawWeatherEffect);
+  }
+  function applyWeatherEffectMode() {
+    const mode = pageSettings.weatherEffectMode || "home";
+    const kind = weatherEffectKind(lastWeatherCode);
+    if (!weatherFxCanvas) return;
+    weatherFxCanvas.hidden = !["home","both"].includes(mode) || !["rain","snow","storm","fog"].includes(kind) || reducedMotion;
+    if (weatherFxCanvas.hidden) stopWeatherEffect();
+    else if (!weatherFxFrame) {
+      resizeWeatherEffectCanvas();
+      weatherFxFrame = requestAnimationFrame(drawWeatherEffect);
+    }
+  }
+  function setWeatherEffect(code) {
+    lastWeatherCode = Number.isFinite(Number(code)) ? Number(code) : null;
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({ type:"rustv-weather-effect", code:lastWeatherCode });
+    }
+    applyWeatherEffectMode();
+  }
+  window.addEventListener("resize", () => {
+    if (weatherFxFrame) { resizeWeatherEffectCanvas(); }
+  }, { passive:true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopWeatherEffect();
+    else applyWeatherEffectMode();
+  });
+
   const weatherPlace = document.getElementById("weather-place");
   const temperature = document.getElementById("temperature");
   const weatherIcon = document.getElementById("weather-icon");
@@ -1216,6 +1324,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       const current = data.current;
       if (!current) throw new Error("Нет текущих погодных данных");
       const info = weatherInfo(current.weather_code, current.is_day === 1);
+      setWeatherEffect(current.weather_code);
       temperature.textContent = toDisplayTemperature(current.temperature_2m);
       weatherIcon.innerHTML = iconMarkup(info[0], info[1], info[2]);
       weatherDescription.textContent = info[1];
@@ -1239,6 +1348,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
       status.textContent = "Погода обновлена · Open-Meteo";
     } catch (error) {
       console.warn("RustV weather request failed:", error);
+      setWeatherEffect(null);
       weatherDescription.textContent = error && error.name === "AbortError"
         ? "Сервис погоды не ответил вовремя"
         : "Погода временно недоступна";
