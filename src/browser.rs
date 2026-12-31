@@ -540,6 +540,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             next_tab_id: 1,
             search_provider: provider,
             ai_panel: None,
+            personalization_panel: None,
             window_minimized: false,
         }
     }
@@ -3119,6 +3120,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
             unsafe { let _ = DestroyWindow(panel.hwnd); }
         }
+        if let Some(panel) = self.personalization_panel.take() {
+            if let Some(controller) = panel.controller {
+                unsafe { let _ = controller.Close(); }
+            }
+            unsafe { let _ = DestroyWindow(panel.hwnd); }
+        }
         unsafe { let _ = DestroyWindow(self.sidebar); }
         if !self.address_font.0.is_null() {
             unsafe { let _ = DeleteObject(HGDIOBJ(self.address_font.0)); }
@@ -3197,6 +3204,11 @@ struct AiPanel {
     provider_label: String,
 }
 
+struct PersonalizationPanel {
+    hwnd: HWND,
+    controller: Option<ICoreWebView2Controller>,
+}
+
 pub struct Browser {
     hwnd: HWND,
     instance: HINSTANCE,
@@ -3211,6 +3223,7 @@ pub struct Browser {
     next_tab_id: usize,
     search_provider: SearchProvider,
     ai_panel: Option<AiPanel>,
+    personalization_panel: Option<PersonalizationPanel>,
     window_minimized: bool,
 }
 
