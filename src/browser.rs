@@ -2088,7 +2088,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let Some(panel) = self.personalization_panel.as_ref() else { return; };
         if !unsafe { IsWindowVisible(panel.hwnd).as_bool() } { return; }
         let (x, y, width, height) = self.personalization_panel_bounds();
-        let mut rect = RECT { left: 0, top: 0, right: width, bottom: height };
+        let rect = RECT { left: 0, top: 0, right: width, bottom: height };
         unsafe {
             let _ = SetWindowPos(
                 panel.hwnd,
@@ -2155,8 +2155,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             move |_sender, args| {
                 if let Some(args) = args {
                     let mut raw = PWSTR::null();
-                    if args.WebMessageAsJson(&mut raw).is_ok() {
-                        let message = take_wide_string(raw);
+                    if unsafe { args.WebMessageAsJson(&mut raw) }.is_ok() {
+                        let message = unsafe { take_wide_string(raw) };
                         if message.len() <= 1_250 * 1024 {
                             let message_type = serde_json::from_str::<serde_json::Value>(&message)
                                 .ok()
