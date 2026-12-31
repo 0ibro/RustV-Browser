@@ -5154,7 +5154,7 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 let old = hover.replace(next);
                 if old == next { None } else { Some(old) }
             });
-            if changed && SAVED_PAGE_ACTION.with(|value| value.get()) == 1 {
+            if previous.is_some() && SAVED_PAGE_ACTION.with(|value| value.get()) == 1 {
                 let path = if next >= 0 {
                     SAVED_PAGE_ITEMS.with(|items| items.borrow().get(next as usize).map(|item| item.1.clone()))
                 } else {
