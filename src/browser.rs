@@ -1736,7 +1736,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn open_personalization_page(&mut self) {
-        self.add_tab_with_customize(None, true);
+        self.open_personalization_overlay();
     }
 
     fn open_sidebar_settings(&self) {
@@ -3120,6 +3120,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 self.resize_ai_panel(panel.hwnd);
             }
         }
+        self.position_personalization_panel();
         let sidebar_x = SIDEBAR_X.with(|x| x.get());
         unsafe {
             if SIDEBAR_VISIBLE.with(|value| value.get()) {
@@ -3159,6 +3160,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             }
         }
 
+        self.position_personalization_panel();
         if SIDEBAR_VISIBLE.with(|visible| visible.get()) {
             let x = SIDEBAR_X.with(|value| value.get());
             unsafe {
