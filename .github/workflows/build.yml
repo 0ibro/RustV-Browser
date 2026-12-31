@@ -28,6 +28,9 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Run regression tests
+        run: cargo test --release --bins
+
       - name: Build browser
         run: cargo build --release --bin rustv-browser
 
