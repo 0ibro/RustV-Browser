@@ -4040,6 +4040,10 @@ fn is_known_ad_request(uri: &str) -> bool {
     })
 }
 
+fn should_block_ad_request(filter_blocked: bool, engine_ready: bool, uri: &str) -> bool {
+    filter_blocked || (!engine_ready && is_known_ad_request(uri))
+}
+
 fn install_ad_request_filter(
     webview: &ICoreWebView2,
     environment: ICoreWebView2Environment,
@@ -4156,9 +4160,11 @@ fn install_ad_request_filter(
             // Use the coarse host fallback only while the filter engine is
             // initializing. Once loaded, the engine is authoritative so explicit
             // @@ allow rules can override broad host matches.
-            let fallback_blocked = ADBLOCK_ENGINE.get().is_none()
-                && is_known_ad_request(&uri);
-            let blocked = filter_blocked || fallback_blocked;
+            let blocked = should_block_ad_request(
+                filter_blocked,
+                ADBLOCK_ENGINE.get().is_some(),
+                &uri,
+            );
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
                     None,
@@ -6069,5 +6075,51 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod privacy_and_adblock_tests {
+    use super::*;
+
+    #[test]
+    fn network_filter_allow_exception_is_not_overridden_by_host_fallback() {
+        assert!(!should_block_ad_request(
+            false,
+            true,
+            "https://doubleclick.net/pagead/allowed.js"
+        ));
+    }
+
+    #[test]
+    fn known_ad_host_is_blocked_while_filter_engine_initializes() {
+        assert!(should_block_ad_request(
+            false,
+            false,
+            "https://ads.doubleclick.net/pagead/ads"
+        ));
+    }
+
+    #[test]
+    fn explicit_filter_block_is_preserved_when_engine_is_ready() {
+        assert!(should_block_ad_request(
+            true,
+            true,
+            "https://example.com/track"
+        ));
+    }
+
+    #[test]
+    fn host_fallback_does_not_match_lookalike_domains() {
+        assert!(!should_block_ad_request(
+            false,
+            false,
+            "https://notdoubleclick.net/resource"
+        ));
+        assert!(!should_block_ad_request(
+            false,
+            false,
+            "https://doubleclick.net.example.org/resource"
+        ));
     }
 }
