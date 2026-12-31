@@ -2164,8 +2164,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             let _ = GetClientRect(hwnd, &mut rect);
             let _ = controller.SetBounds(rect);
             let _ = controller.SetIsVisible(true);
-            let document = self.personalization_document();
-            let _ = webview.NavigateToString(&HSTRING::from(document));
         }
 
         let feedback_webview = webview.clone();
@@ -2200,7 +2198,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             },
         ));
         let mut token = 0i64;
-        unsafe { let _ = webview.add_WebMessageReceived(&message_handler, &mut token); }
+        unsafe {
+            // Register before navigation so the first close/save message from
+            // the modal cannot race the WebView event registration.
+            let _ = webview.add_WebMessageReceived(&message_handler, &mut token);
+            let document = self.personalization_document();
+            let _ = webview.NavigateToString(&HSTRING::from(document));
+        }
 
         if let Some(panel) = self.personalization_panel.as_mut() {
             panel.controller = Some(controller);
