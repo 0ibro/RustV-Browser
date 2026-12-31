@@ -3860,6 +3860,14 @@ fn update_site_widgets_toolbar_button(settings: &serde_json::Value) {
     );
 }
 
+fn mouse_navigation_direction(button: u16) -> Option<bool> {
+    match button {
+        1 => Some(false), // XBUTTON1: the nearer thumb button, Back.
+        2 => Some(true),  // XBUTTON2: the farther thumb button, Forward.
+        _ => None,
+    }
+}
+
 fn weather_effect_mode(settings: &serde_json::Value) -> u8 {
     match settings.get("weatherEffectMode").and_then(|value| value.as_str()).unwrap_or("home") {
         "off" => 0,
@@ -6573,19 +6581,19 @@ unsafe extern "system" fn window_proc(
         }
         WM_XBUTTONDOWN => {
             let button = ((wparam.0 >> 16) & 0xffff) as u16;
-            match button {
-                1 => with_app(|app| app.navigate_back()),
-                2 => with_app(|app| app.navigate_forward()),
-                _ => return DefWindowProcW(hwnd, message, wparam, lparam),
+            match mouse_navigation_direction(button) {
+                Some(false) => with_app(|app| app.navigate_back()),
+                Some(true) => with_app(|app| app.navigate_forward()),
+                None => return DefWindowProcW(hwnd, message, wparam, lparam),
             }
             LRESULT(1)
         }
         WM_APPCOMMAND => {
             let command = ((lparam.0 >> 16) & 0x07ff) as u16;
-            match command {
-                1 => with_app(|app| app.navigate_back()),
-                2 => with_app(|app| app.navigate_forward()),
-                _ => return DefWindowProcW(hwnd, message, wparam, lparam),
+            match mouse_navigation_direction(command) {
+                Some(false) => with_app(|app| app.navigate_back()),
+                Some(true) => with_app(|app| app.navigate_forward()),
+                None => return DefWindowProcW(hwnd, message, wparam, lparam),
             }
             LRESULT(1)
         }
@@ -6934,6 +6942,31 @@ mod privacy_and_adblock_tests {
         assert_eq!(tab_drop_index_for_x(1180, 3, 361), Some(1));
         assert_eq!(tab_drop_index_for_x(1180, 3, 595), Some(2));
         assert_eq!(tab_drop_index_for_x(1180, 0, 300), None);
+    }
+
+    #[test]
+    fn weather_effect_mode_accepts_only_supported_values() {
+        assert_eq!(weather_effect_mode(&serde_json::json!({"weatherEffectMode":"home"})), 3);
+        assert_eq!(weather_effect_mode(&serde_json::json!({"weatherEffectMode":"toolbar"})), 1);
+        assert_eq!(weather_effect_mode(&serde_json::json!({"weatherEffectMode":"both"})), 2);
+        assert_eq!(weather_effect_mode(&serde_json::json!({"weatherEffectMode":"off"})), 0);
+        assert_eq!(weather_effect_mode(&serde_json::json!({"weatherEffectMode":"unexpected"})), 3);
+    }
+
+    #[test]
+    fn weather_codes_map_to_lightweight_effect_types() {
+        assert_eq!(weather_effect_kind(61), 1);
+        assert_eq!(weather_effect_kind(95), 3);
+        assert_eq!(weather_effect_kind(73), 2);
+        assert_eq!(weather_effect_kind(45), 4);
+        assert_eq!(weather_effect_kind(0), 0);
+    }
+
+    #[test]
+    fn mouse_side_buttons_map_back_and_forward_in_order() {
+        assert_eq!(mouse_navigation_direction(1), Some(false));
+        assert_eq!(mouse_navigation_direction(2), Some(true));
+        assert_eq!(mouse_navigation_direction(3), None);
     }
 
     #[test]
