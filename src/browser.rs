@@ -687,7 +687,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let open_customize_on_load = self.tabs[index].open_customize_on_load;
         let url = self.tabs[index].url.clone();
         if is_newtab {
-            let html = self.build_new_tab_document(open_customize_on_load);
+            let html = self.build_new_tab_document(open_customize_on_load, false);
             unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); }
         } else if url == "rustv://passwords" {
             match Self::password_manager_document() {
@@ -2374,19 +2374,57 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         let code = value.get("code").and_then(|item| item.as_i64()).unwrap_or(-1);
-        WEATHER_EFFECT_KIND.with(|kind| kind.set(weather_effect_kind(code)));
+        let is_day = value.get("isDay").and_then(|item| item.as_bool()).unwrap_or(true);
+        WEATHER_EFFECT_IS_DAY.with(|value| value.set(is_day));
+        WEATHER_EFFECT_KIND.with(|kind| kind.set(weather_effect_kind(code, is_day)));
         self.refresh_weather_effect_timer();
         self.invalidate_chrome();
     }
 
     fn refresh_weather_effect_timer(&self) {
         let toolbar_mode = matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2);
+        let menu_mode = WEATHER_EFFECT_MENUS.with(|enabled| enabled.get());
         let has_effect = WEATHER_EFFECT_KIND.with(|kind| kind.get()) != 0;
         unsafe {
-            if toolbar_mode && has_effect && !self.window_minimized {
-                let _ = SetTimer(Some(self.hwnd), TIMER_WEATHER_EFFECT, 84, None);
+            if (toolbar_mode || menu_mode) && has_effect && !self.window_minimized {
+                let _ = SetTimer(Some(self.hwnd), TIMER_WEATHER_EFFECT, 33, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_WEATHER_EFFECT);
+            }
+        }
+    }
+
+    fn invalidate_weather_menu_surfaces(&self) {
+        if !WEATHER_EFFECT_MENUS.with(|enabled| enabled.get()) { return; }
+        unsafe {
+            if SIDEBAR_VISIBLE.with(|visible| visible.get()) {
+                let mut rect = RECT::default();
+                let _ = GetClientRect(self.sidebar, &mut rect);
+                let strip = RECT { left: (rect.right - 24).max(0), top: 0, right: rect.right, bottom: rect.bottom };
+                let _ = InvalidateRect(Some(self.sidebar), Some(&strip), false);
+            }
+            for raw in [
+                APP_MENU_WINDOW.with(|slot| slot.get()),
+                SAVED_PAGES_WINDOW.with(|slot| slot.get()),
+            ] {
+                if raw != 0 {
+                    let hwnd = HWND(raw as *mut core::ffi::c_void);
+                    let mut rect = RECT::default();
+                    let _ = GetClientRect(hwnd, &mut rect);
+                    let strip = RECT { left: (rect.right - 24).max(0), top: 0, right: rect.right, bottom: rect.bottom };
+                    let _ = InvalidateRect(Some(hwnd), Some(&strip), false);
+                }
+            }
+            if let Some(panel) = self.ai_panel.as_ref() {
+                if IsWindowVisible(panel.hwnd).as_bool() {
+                    let strip = RECT {
+                        left: (AI_PANEL_WIDTH - 24).max(0),
+                        top: 0,
+                        right: AI_PANEL_WIDTH,
+                        bottom: AI_PANEL_HEADER_HEIGHT,
+                    };
+                    let _ = InvalidateRect(Some(panel.hwnd), Some(&strip), false);
+                }
             }
         }
     }
@@ -3880,14 +3918,31 @@ fn weather_effect_mode(settings: &serde_json::Value) -> u8 {
     }
 }
 
-fn weather_effect_kind(code: i64) -> u8 {
+fn weather_effect_kind(code: i64, is_day: bool) -> u8 {
+    if code < 0 { return 0; }
     match code {
         95..=99 => 3,                 // Thunderstorm
         71..=77 | 85..=86 => 2,       // Snow
         45 | 48 => 4,                 // Fog
         51..=67 | 80..=82 => 1,       // Rain / drizzle / showers
+        1 => 7,                       // Mostly sunny / partly cloudy
+        2..=3 => 5,                    // Cloudy
+        0 if is_day => 6,              // Sunny
+        0 => 8,                        // Clear night
         _ => 0,
     }
+}
+
+fn weather_effect_menus_enabled(settings: &serde_json::Value) -> bool {
+    settings.get("weatherEffectsMenus").and_then(|value| value.as_bool()).unwrap_or(false)
+}
+
+fn weather_effect_frame() -> i32 {
+    SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .wrapping_div(33) as i32
 }
 
 fn default_newtab_settings() -> serde_json::Value {
@@ -3896,7 +3951,7 @@ fn default_newtab_settings() -> serde_json::Value {
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
-        "siteWidgetsEnabled": true, "siteWidgetPosition": "toolbar", "weatherEffectMode": "home", "scrollbarDelay": 2, "adblockEnabled": true,
+        "siteWidgetsEnabled": true, "siteWidgetPosition": "toolbar", "weatherEffectMode": "home", "weatherEffectsMenus": false, "scrollbarDelay": 2, "adblockEnabled": true,
         "widgetWidth": 280, "widgetHeight": 210
     })
 }
@@ -3960,6 +4015,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
     let weather_mode = value.get("weatherEffectMode").and_then(|v| v.as_str())
         .filter(|mode| ["home", "toolbar", "both", "off"].contains(mode))
         .unwrap_or("home");
+    let weather_menus = value.get("weatherEffectsMenus").and_then(|v| v.as_bool()).unwrap_or(false);
     let widget_width = value.get("widgetWidth").and_then(|v| v.as_u64()).unwrap_or(280).clamp(180, 420);
     let widget_height = value.get("widgetHeight").and_then(|v| v.as_u64()).unwrap_or(210).clamp(140, 360);
     let mut widget_sizes = serde_json::Map::new();
@@ -4004,6 +4060,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "siteWidgetPosition": site_widget_position,
         "weatherEffectMode": weather_mode,
+        "weatherEffectsMenus": weather_menus,
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "widgetWidth": widget_width,
