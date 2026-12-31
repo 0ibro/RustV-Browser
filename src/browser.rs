@@ -251,7 +251,9 @@ pub fn start() {
 
 pub fn activate_existing_instance() -> bool {
     unsafe {
-        let existing = FindWindowW(CLASS_NAME, PCWSTR::null());
+        let Ok(existing) = FindWindowW(CLASS_NAME, PCWSTR::null()) else {
+            return false;
+        };
         if existing.0.is_null() {
             return false;
         }
