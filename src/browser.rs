@@ -2150,7 +2150,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
             unsafe {
                 let _ = controller2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 255, R: 27, G: 28, B: 35,
+                    A: 255, R: 35, G: 37, B: 46,
                 });
             }
         }
@@ -2442,11 +2442,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 screen_origin.y,
                 SIDEBAR_WIDTH,
                 height,
-                SWP_NOACTIVATE | SWP_NOREDRAW,
+                SWP_NOACTIVATE,
             );
+            let _ = ShowWindow(self.sidebar, SW_SHOWNA);
             let _ = InvalidateRect(Some(self.sidebar), None, false);
             let _ = UpdateWindow(self.sidebar);
-            let _ = ShowWindow(self.sidebar, SW_SHOWNA);
             let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 16, None);
         }
     }
@@ -5155,7 +5155,7 @@ fn draw_weather_effect_chrome(hdc: HDC, width: i32) {
         let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
         for index in 0..22 {
             let x = (index * 79 + frame * 3).rem_euclid(width.max(1));
-            let y = TOOLBAR_TOP + 2 + (index * 13 + frame * 5).rem_euclid(TOOLBAR_HEIGHT - 5);
+            let y = TOOLBAR_TOP + 2 + (index * 13 + frame * 5).rem_euclid(TOOLBAR_HEIGHT - 14);
             match kind {
                 2 => {
                     let _ = MoveToEx(hdc, x, y, None);
@@ -6533,7 +6533,7 @@ unsafe extern "system" fn window_proc(
                         screen_origin.y,
                         SIDEBAR_WIDTH,
                         (height - WEB_TOP).max(1),
-                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                     if progress >= 1.0 {
                         let _ = KillTimer(Some(hwnd), TIMER_SIDEBAR);
@@ -6943,6 +6943,21 @@ mod privacy_and_adblock_tests {
         assert_eq!(tab_drop_index_for_x(1180, 3, 361), Some(1));
         assert_eq!(tab_drop_index_for_x(1180, 3, 595), Some(2));
         assert_eq!(tab_drop_index_for_x(1180, 0, 300), None);
+    }
+
+    #[test]
+    fn sanitized_settings_keep_the_selected_weather_effect_mode() {
+        let mut settings = default_newtab_settings();
+        settings["weatherEffectMode"] = serde_json::json!("both");
+        assert_eq!(
+            sanitize_newtab_settings(&settings)["weatherEffectMode"],
+            serde_json::json!("both")
+        );
+        settings["weatherEffectMode"] = serde_json::json!("invalid");
+        assert_eq!(
+            sanitize_newtab_settings(&settings)["weatherEffectMode"],
+            serde_json::json!("home")
+        );
     }
 
     #[test]
