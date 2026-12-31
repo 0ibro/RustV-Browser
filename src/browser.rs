@@ -92,7 +92,15 @@ static ADBLOCK_ENGINE: OnceLock<Engine> = OnceLock::new();
 static ADBLOCK_ENGINE_INIT_STARTED: AtomicBool = AtomicBool::new(false);
 static SITE_WIDGETS_TOOLBAR_BUTTON: AtomicBool = AtomicBool::new(true);
 
+#[derive(Clone, Copy)]
+struct WindowResizeState {
+    start_x: i32, start_y: i32,
+    left: i32, top: i32, right: i32, bottom: i32,
+    edges: u8,
+}
+
 thread_local! {
+    static WINDOW_RESIZE_STATE: RefCell<Option<WindowResizeState>> = const { RefCell::new(None) };
     static APP: RefCell<Option<Browser>> = const { RefCell::new(None) };
     static APP_MENU_HOVER: Cell<i32> = const { Cell::new(-1) };
     static APP_MENU_CLOSE_HOVER: Cell<bool> = const { Cell::new(false) };
@@ -3222,6 +3230,35 @@ fn tab_drop_index_for_x(width: i32, count: usize, x: i32) -> Option<usize> {
     })
 }
 
+fn window_resize_edges(x: i32, y: i32, width: i32, height: i32) -> u8 {
+    let mut edges = 0;
+    if x < 8 { edges |= 1; } else if x >= width - 8 { edges |= 2; }
+    if y < 8 { edges |= 4; } else if y >= height - 8 { edges |= 8; }
+    edges
+}
+
+fn resized_window_bounds(state: WindowResizeState, cursor_x: i32, cursor_y: i32) -> (i32, i32, i32, i32) {
+    let dx = cursor_x - state.start_x;
+    let dy = cursor_y - state.start_y;
+    let mut left = state.left;
+    let mut top = state.top;
+    let mut right = state.right;
+    let mut bottom = state.bottom;
+
+    if state.edges & 1 != 0 { left += dx; }
+    if state.edges & 2 != 0 { right += dx; }
+    if state.edges & 4 != 0 { top += dy; }
+    if state.edges & 8 != 0 { bottom += dy; }
+
+    if right - left < 720 {
+        if state.edges & 1 != 0 { left = right - 720; } else { right = left + 720; }
+    }
+    if bottom - top < 520 {
+        if state.edges & 4 != 0 { top = bottom - 520; } else { bottom = top + 520; }
+    }
+    (left, top, right, bottom)
+}
+
 fn downloads_directory() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
@@ -4958,6 +4995,17 @@ fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str, index: i32, enabl
             rgb(83, 97, 121),
         );
     }
+    if kind == "widgets" {
+        let color = if enabled { rgb(216, 213, 226) } else { rgb(103, 106, 117) };
+        for (dx, dy) in [(-5, -5), (3, -5), (-5, 3), (3, 3)] {
+            fill_rect(
+                hdc,
+                RECT { left: cx + dx, top: cy + dy, right: cx + dx + 5, bottom: cy + dy + 5 },
+                color,
+            );
+        }
+        return;
+    }
     let glyph = match kind {
         "back" => 0xE72B,
         "forward" => 0xE72A,
@@ -5955,28 +6003,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_NCHITTEST => {
+            // Keep the window client-side. Resize edges are handled by
+            // WM_LBUTTONDOWN/WM_MOUSEMOVE to avoid DWM caption buttons.
             let screen_x = (lparam.0 as u16 as i16) as i32;
             let screen_y = ((lparam.0 >> 16) as u16 as i16) as i32;
-
-            let mut window_rect = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut window_rect);
-            if !IsZoomed(hwnd).as_bool() {
-                let border = 8;
-                let left = screen_x < window_rect.left + border;
-                let right = screen_x >= window_rect.right - border;
-                let top = screen_y < window_rect.top + border;
-                let bottom = screen_y >= window_rect.bottom - border;
-
-                if top && left { return LRESULT(13); }
-                if top && right { return LRESULT(14); }
-                if bottom && left { return LRESULT(16); }
-                if bottom && right { return LRESULT(17); }
-                if left { return LRESULT(10); }
-                if right { return LRESULT(11); }
-                if top { return LRESULT(12); }
-                if bottom { return LRESULT(15); }
-            }
-
             let mut client_point = POINT { x: screen_x, y: screen_y };
             let _ = ScreenToClient(hwnd, &mut client_point);
             let drag_area = APP.with(|slot| {
@@ -6070,15 +6100,43 @@ unsafe extern "system" fn window_proc(
             with_app(|app| app.move_overlay_panels());
             LRESULT(0)
         }
+        WM_ACTIVATE => {
+            let active = (wparam.0 & 0xFFFF) != 0;
+            with_app(|app| {
+                app.window_active = active;
+                app.update_webview_bounds();
+            });
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
         WM_SIZE if wparam.0 == 1 => {
             close_transient_popups(hwnd);
+            with_app(|app| {
+                app.window_minimized = true;
+                app.update_webview_bounds();
+            });
             LRESULT(0)
         }
         WM_SIZE => {
-            with_app(|app| app.layout());
+            with_app(|app| {
+                app.window_minimized = false;
+                app.layout();
+            });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            if wparam.0 & 0x0001 != 0 {
+                let resize_state = WINDOW_RESIZE_STATE.with(|state| *state.borrow());
+                if let Some(state) = resize_state {
+                    let mut cursor = POINT::default();
+                    let _ = GetCursorPos(&mut cursor);
+                    let (left, top, right, bottom) = resized_window_bounds(state, cursor.x, cursor.y);
+                    let _ = SetWindowPos(
+                        hwnd, None, left, top, right - left, bottom - top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    return LRESULT(0);
+                }
+            }
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width_now = app_client_width(hwnd);
@@ -6159,6 +6217,8 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_KILLFOCUS => {
+            WINDOW_RESIZE_STATE.with(|state| { state.borrow_mut().take(); });
+            let _ = ReleaseCapture();
             let previous_window_hover = WINDOW_CONTROL_HOVER.with(|hover| hover.replace(-1));
             if previous_window_hover >= 0 {
                 let width = app_client_width(hwnd);
@@ -6182,14 +6242,29 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_LBUTTONDOWN => {
-            let mut point = POINT {
-                x: (lparam.0 as u16 as i16) as i32,
-                y: ((lparam.0 >> 16) as u16 as i16) as i32,
-            };
-            let _ = ClientToScreen(hwnd, &mut point);
             let local_x = (lparam.0 as u16 as i16) as i32;
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = app_client_width(hwnd);
+            if !IsZoomed(hwnd).as_bool() {
+                let edges = window_resize_edges(local_x, local_y, width, app_client_height(hwnd));
+                if edges != 0 {
+                    let mut rect = RECT::default();
+                    let mut cursor = POINT::default();
+                    let _ = GetWindowRect(hwnd, &mut rect);
+                    let _ = GetCursorPos(&mut cursor);
+                    WINDOW_RESIZE_STATE.with(|state| {
+                        *state.borrow_mut() = Some(WindowResizeState {
+                            start_x: cursor.x, start_y: cursor.y,
+                            left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+                            edges,
+                        });
+                    });
+                    let _ = SetCapture(hwnd);
+                    return LRESULT(0);
+                }
+            }
+            let mut point = POINT { x: local_x, y: local_y };
+            let _ = ClientToScreen(hwnd, &mut point);
             // Remember the tab under the pointer. The actual reorder starts
             // later in WM_MOUSEMOVE after the drag threshold is crossed.
             TAB_DRAG_ID.with(|slot| slot.set(None));
@@ -6261,7 +6336,9 @@ unsafe extern "system" fn window_proc(
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_LBUTTONUP => {
+            let was_resizing = WINDOW_RESIZE_STATE.with(|state| state.borrow_mut().take().is_some());
             let _ = ReleaseCapture();
+            if was_resizing { return LRESULT(0); }
             let was_tab_drag = TAB_DRAGGING.with(|dragging| dragging.replace(false));
             TAB_DRAG_ID.with(|slot| slot.set(None));
             if POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.replace(false)) {
