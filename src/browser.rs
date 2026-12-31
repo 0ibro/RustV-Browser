@@ -1288,6 +1288,15 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             || self.tabs[index].url.eq_ignore_ascii_case("rustv://newtab")
             || self.tabs[index].url.to_ascii_lowercase().starts_with("about:blank");
         if !is_builtin_newtab { return; }
+        let feedback = self.tabs[index].webview.clone();
+        self.persist_newtab_settings(message, feedback);
+    }
+
+    fn save_personalization_settings(&mut self, message: &str, feedback: &ICoreWebView2) {
+        self.persist_newtab_settings(message, Some(feedback.clone()));
+    }
+
+    fn persist_newtab_settings(&mut self, message: &str, feedback: Option<ICoreWebView2>) {
         let outer: serde_json::Value = match serde_json::from_str(message) {
             Ok(value) => value,
             Err(_) => return,
@@ -1354,7 +1363,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         for id in tab_ids { self.apply_site_widgets_to_tab(id); }
 
-        if let Some(webview) = self.tabs[index].webview.as_ref() {
+        if let Some(webview) = feedback {
             let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
             unsafe {
                 let _ = webview.ExecuteScript(
