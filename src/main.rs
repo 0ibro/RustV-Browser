@@ -17,16 +17,30 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn main() {
-    // Keep a process-wide mutex open for the lifetime of the browser. A second
-    // launch activates the existing window instead of creating an overlapping
-    // copy with a second set of tabs, toolbars and caption controls.
+    // Older releases did not use a mutex, so check for their window first.
+    // This prevents a fresh update from being layered over an older process.
+    if browser::activate_existing_instance() {
+        return;
+    }
+
+    // Keep a process-wide mutex open for the lifetime of this process. It
+    // closes the race where two copies start before either window is created.
     let instance_mutex = unsafe {
         CreateMutexW(None, false, w!("Local\\RustVBrowserSingleton"))
     };
     let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     let _keep_instance_mutex_alive = instance_mutex;
     if already_running {
-        browser::activate_existing_instance();
+        if !browser::activate_existing_instance() {
+            unsafe {
+                let _ = MessageBoxW(
+                    None,
+                    &HSTRING::from("RustV Browser уже запускается. Повторный экземпляр не был открыт."),
+                    &HSTRING::from("RustV Browser"),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+            }
+        }
         return;
     }
 
