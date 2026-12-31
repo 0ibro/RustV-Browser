@@ -2166,11 +2166,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                                 "rustv-settings" => app.save_personalization_settings(&message, &feedback_webview),
                                 "rustv-reset-appearance" => {
                                     app.reset_appearance();
-                                    let reload = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
                                     unsafe {
                                         let document = app.personalization_document();
-                                    let _ = feedback_webview.NavigateToString(&HSTRING::from(document));
-                                    let _ = reload;
+                                        let _ = feedback_webview.NavigateToString(&HSTRING::from(document));
                                     }
                                 }
                                 "rustv-personalization-close" => app.hide_personalization_panel(),
