@@ -43,6 +43,7 @@
       #handle[data-position="right-middle"]{top:50%;transform:translateY(-50%)}
       #handle[data-position="top-right"]{top:12px;transform:none}
       #handle:hover,#handle:focus-visible{background:#39465a;border-color:#8ca7cf;opacity:1;outline:none}
+      #handle[hidden]{display:none!important}
       #handle span{display:block;transform:translateY(-1px)}
       #panel{position:fixed;top:0;right:0;width:var(--rustv-panel-width,310px);max-width:88vw;height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent;user-select:none;-webkit-user-select:none}
       #panel input,#panel textarea{user-select:text;-webkit-user-select:text}
