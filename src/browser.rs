@@ -3444,9 +3444,16 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 fn update_site_widgets_toolbar_button(settings: &serde_json::Value) {
     let enabled = settings.get("siteWidgetsEnabled")
         .and_then(|value| value.as_bool()).unwrap_or(true);
+    let has_widgets = settings.get("widgets")
+        .and_then(|value| value.as_object())
+        .map(|widgets| widgets.values().any(|value| value.as_bool() == Some(true)))
+        .unwrap_or(true);
     let position = settings.get("siteWidgetPosition")
         .and_then(|value| value.as_str()).unwrap_or("toolbar");
-    SITE_WIDGETS_TOOLBAR_BUTTON.store(enabled && position == "toolbar", Ordering::Relaxed);
+    SITE_WIDGETS_TOOLBAR_BUTTON.store(
+        enabled && has_widgets && position == "toolbar",
+        Ordering::Relaxed,
+    );
 }
 
 fn default_newtab_settings() -> serde_json::Value {
