@@ -5299,7 +5299,9 @@ fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str, index: i32, enabl
     }
     if kind == "widgets" {
         let color = if enabled { rgb(216, 213, 226) } else { rgb(103, 106, 117) };
-        for (dx, dy) in [(-5, -5), (3, -5), (-5, 3), (3, 3)] {
+        // Symmetric 2x2 mark: its visual center sits exactly on the
+        // center point used by the surrounding 32px hover outline.
+        for (dy, dx) in [(-6, -6), (-6, 2), (2, -6), (2, 2)] {
             fill_rect(
                 hdc,
                 RECT { left: cx + dx, top: cy + dy, right: cx + dx + 5, bottom: cy + dy + 5 },
