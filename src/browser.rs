@@ -5696,6 +5696,9 @@ unsafe extern "system" fn window_proc(
                         if target < 0 {
                             let _ = ShowWindow(app.sidebar, SW_HIDE);
                             SIDEBAR_VISIBLE.with(|visible| visible.set(false));
+                            // Restore the full page width only after the panel
+                            // has completely slid away.
+                            app.update_webview_bounds();
                         }
                     }
                 }
