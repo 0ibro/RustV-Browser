@@ -6446,12 +6446,12 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             fill_rect(hdc, rect, rgb(30, 31, 38));
-            draw_weather_menu_edge(hdc, rect.right, rect.bottom);
             fill_rect(
                 hdc,
                 RECT { left: 0, top: 0, right: rect.right, bottom: AI_PANEL_HEADER_HEIGHT },
                 rgb(39, 40, 47),
             );
+            draw_weather_menu_edge(hdc, rect.right, AI_PANEL_HEADER_HEIGHT);
             let label = APP.with(|slot| {
                 slot.try_borrow()
                     .ok()
@@ -6702,18 +6702,28 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == TIMER_WEATHER_EFFECT => {
             with_app(|app| {
+                let toolbar_mode = matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2);
+                let menu_mode = WEATHER_EFFECT_MENUS.with(|enabled| enabled.get());
                 let active = !app.window_minimized
-                    && matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2)
+                    && (toolbar_mode || menu_mode)
                     && WEATHER_EFFECT_KIND.with(|kind| kind.get()) != 0;
                 if active {
-                    WEATHER_EFFECT_FRAME.with(|frame| frame.set(frame.get().wrapping_add(1)));
-                    let dirty = RECT {
-                        left: 0,
-                        top: TOOLBAR_TOP,
-                        right: app.client_width(),
-                        bottom: WEB_TOP,
-                    };
-                    let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                    WEATHER_EFFECT_FRAME.with(|frame| frame.set(weather_effect_frame() as u32));
+                    if toolbar_mode {
+                        let width = app.client_width();
+                        // Only this 18px weather chip is animated. The rest of
+                        // the toolbar remains untouched, eliminating full-bar flicker.
+                        let dirty = RECT {
+                            left: (width - 300).max(0),
+                            top: TOOLBAR_TOP,
+                            right: (width - 282).max(0),
+                            bottom: WEB_TOP,
+                        };
+                        let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                    }
+                    if menu_mode {
+                        app.invalidate_weather_menu_surfaces();
+                    }
                 } else {
                     let _ = KillTimer(Some(hwnd), TIMER_WEATHER_EFFECT);
                 }
