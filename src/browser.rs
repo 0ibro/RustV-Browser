@@ -1233,7 +1233,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let defaults = default_newtab_settings();
         let mut settings = load_newtab_settings();
         if let Some(object) = settings.as_object_mut() {
-            object.insert("settingsVersion".to_string(), serde_json::json!(8));
+            object.insert("settingsVersion".to_string(), serde_json::json!(9));
             object.insert("widgets".to_string(), defaults["widgets"].clone());
             object.insert("widgetSizes".to_string(), defaults["widgetSizes"].clone());
             object.insert("iconSize".to_string(), defaults["iconSize"].clone());
@@ -3947,7 +3947,7 @@ fn weather_effect_frame() -> i32 {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 8,
+        "settingsVersion": 9,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
@@ -4048,7 +4048,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 8,
+        "settingsVersion": 9,
         "widgets": widgets,
         "widgetSizes": serde_json::Value::Object(widget_sizes),
         "iconSize": value.get("iconSize").and_then(|v| v.as_u64()).unwrap_or(29).clamp(16, 64),
@@ -5198,6 +5198,19 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
     }
 }
 
+fn draw_centered_close_icon(hdc: HDC, cx: i32, cy: i32, color: COLORREF, half: i32) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 2, color);
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        let _ = MoveToEx(hdc, cx - half, cy - half, None);
+        let _ = LineTo(hdc, cx + half + 1, cy + half + 1);
+        let _ = MoveToEx(hdc, cx + half, cy - half, None);
+        let _ = LineTo(hdc, cx - half - 1, cy + half + 1);
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
 fn draw_weather_effect_chrome(hdc: HDC, width: i32) {
     let kind = WEATHER_EFFECT_KIND.with(|value| value.get());
     if kind == 0 || width < 320 || !matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2) {
@@ -5349,7 +5362,7 @@ fn draw_weather_menu_edge(hdc: HDC, width: i32, height: i32) {
         let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
         for i in 0..14 {
             let x = width - 18 + (i * 7 % 12);
-            let y = (i * 43 + frame * if kind == 2 { 1 } else { 3 }).rem_euclid(height);
+            let y = (i * 43 + frame * (if kind == 2 { 1 } else { 3 })).rem_euclid(height);
             match kind {
                 2 => {
                     let _ = MoveToEx(hdc, x - 2, y, None);
@@ -5915,13 +5928,12 @@ fn paint_saved_pages_menu(hdc: HDC) {
         if close_hovered { rgb(93, 54, 62) } else { rgb(49, 52, 62) },
         if close_hovered { rgb(145, 83, 93) } else { rgb(66, 70, 82) },
     );
-    draw_fluent_glyph(
+    draw_centered_close_icon(
         hdc,
         panel_width - 28,
         24,
-        0xE711,
         if close_hovered { rgb(255, 231, 234) } else { rgb(218, 222, 232) },
-        14,
+        5,
     );
     fill_rect(hdc, RECT { left: 18, top: 43, right: panel_width - 18, bottom: 44 }, rgb(63, 66, 77));
 
@@ -6398,13 +6410,12 @@ unsafe extern "system" fn ai_close_button_proc(
                 rgb(52, 54, 64),
                 rgb(72, 75, 87),
             );
-            draw_fluent_glyph(
+            draw_centered_close_icon(
                 hdc,
                 rect.right / 2,
                 rect.bottom / 2,
-                0xE711,
                 rgb(213, 216, 226),
-                15,
+                5,
             );
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
@@ -7195,12 +7206,27 @@ mod privacy_and_adblock_tests {
     }
 
     #[test]
-    fn weather_codes_map_to_lightweight_effect_types() {
-        assert_eq!(weather_effect_kind(61), 1);
-        assert_eq!(weather_effect_kind(95), 3);
-        assert_eq!(weather_effect_kind(73), 2);
-        assert_eq!(weather_effect_kind(45), 4);
-        assert_eq!(weather_effect_kind(0), 0);
+    fn weather_codes_map_to_visual_effect_types() {
+        assert_eq!(weather_effect_kind(61, true), 1);
+        assert_eq!(weather_effect_kind(95, true), 3);
+        assert_eq!(weather_effect_kind(73, true), 2);
+        assert_eq!(weather_effect_kind(45, true), 4);
+        assert_eq!(weather_effect_kind(3, true), 5);
+        assert_eq!(weather_effect_kind(1, true), 7);
+        assert_eq!(weather_effect_kind(0, true), 6);
+        assert_eq!(weather_effect_kind(0, false), 8);
+        assert_eq!(weather_effect_kind(-1, true), 0);
+    }
+
+    #[test]
+    fn menu_weather_is_opt_in_and_sanitized() {
+        assert!(!weather_effect_menus_enabled(&default_newtab_settings()));
+        let mut settings = default_newtab_settings();
+        settings["weatherEffectsMenus"] = serde_json::json!(true);
+        let clean = sanitize_newtab_settings(&settings);
+        assert!(weather_effect_menus_enabled(&clean));
+        settings["weatherEffectsMenus"] = serde_json::json!("yes");
+        assert!(!weather_effect_menus_enabled(&sanitize_newtab_settings(&settings)));
     }
 
     #[test]
