@@ -869,9 +869,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               // Keep cosmetic scanning bounded on large dynamic pages.
               window.__rustvAdblockScannerStarted = true;
-              const MAX_NAMES = 2200;
-              const MAX_SCANNED_NODES = 3400;
-              const MAX_MESSAGES = 18;
+              const MAX_NAMES = 3000;
+              const MAX_SCANNED_NODES = 4600;
+              const MAX_MESSAGES = 28;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -944,7 +944,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const root = document.documentElement;
               if (!root) return;
-              collectTree(root, 2200);
+              collectTree(root, 2600);
               queueFlush();
 
               observer = new MutationObserver(records => {{
@@ -3666,6 +3666,13 @@ fn build_adblock_engine() -> Engine {
             include_str!("../assets/easyprivacy.txt").to_string(),
             ParseOptions::default(),
         );
+        // AdGuard Russian filter adds current site-specific cosmetic and network
+        // rules for Russian-language sites, including Mail.ru properties.
+        // The engine safely ignores syntax it does not implement.
+        filters.add_filter_list(
+            include_str!("../assets/adguard-russian-filter.txt").to_string(),
+            ParseOptions::default(),
+        );
         // uBlock filters complements EasyList with generic first-party ad
         // containers and cosmetic rules used by modern sites.
         filters.add_filter_list(
@@ -3732,6 +3739,8 @@ fn is_known_ad_request(uri: &str) -> bool {
         "openx.net", "adsrvr.org", "smartadserver.com", "amazon-adsystem.com",
         "adform.net", "adroll.com", "sharethrough.com", "indexexchange.com",
         "casalemedia.com", "scorecardresearch.com",
+        // Dedicated advertising/recommendation endpoints used by Mail.ru.
+        "ad.mail.ru", "media-advcycle.imgsmail.ru", "relap.mail.ru", "smartmedia.mail.ru",
     ];
     AD_HOSTS.iter().any(|domain| {
         if host.eq_ignore_ascii_case(domain) {
@@ -3834,9 +3843,9 @@ fn install_ad_request_filter(
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
-                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
-                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => "xmlhttprequest",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xmlhttprequest",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "fetch",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => "xmlhttprequest",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
                 _ => "other",
