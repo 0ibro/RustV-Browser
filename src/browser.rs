@@ -6,7 +6,7 @@ use base64::Engine as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use adblock::{Engine, FilterSet, cosmetic_filter_cache::ProceduralOrActionFilter, lists::ParseOptions, request::Request};
 use url::Url;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -111,6 +111,8 @@ thread_local! {
     static SIDEBAR_VISIBLE: Cell<bool> = const { Cell::new(false) };
     static SIDEBAR_X: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
     static SIDEBAR_TARGET: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
+    static SIDEBAR_ANIMATION_FROM: Cell<i32> = const { Cell::new(-SIDEBAR_WIDTH) };
+    static SIDEBAR_ANIMATION_STARTED: RefCell<Option<Instant>> = const { RefCell::new(None) };
     static TOOLBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static SIDEBAR_HOVER: Cell<i32> = const { Cell::new(-1) };
     static POPUP_DISMISS_CLICK_GUARD: Cell<bool> = const { Cell::new(false) };
@@ -1928,9 +1930,16 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
         }
         SIDEBAR_HOVER.with(|hover| hover.set(-1));
+
+        // The sidebar now slides above the page instead of shrinking the WebView.
+        // This prevents a sudden page reflow when the panel opens or closes.
         self.update_webview_bounds();
         let height = (self.client_height() - WEB_TOP).max(1);
         let current_x = SIDEBAR_X.with(|x| x.get());
+        SIDEBAR_ANIMATION_FROM.with(|from| from.set(current_x));
+        SIDEBAR_ANIMATION_STARTED.with(|started| {
+            *started.borrow_mut() = Some(Instant::now());
+        });
         unsafe {
             let _ = SetWindowPos(
                 self.sidebar,
@@ -1941,7 +1950,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 15, None);
+            let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 16, None);
         }
     }
 
@@ -2677,13 +2686,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let ai_visible = self.ai_panel.as_ref()
             .map(|panel| unsafe { IsWindowVisible(panel.hwnd).as_bool() })
             .unwrap_or(false);
-        let revealed = if ai_visible {
-            AI_PANEL_WIDTH
-        } else if SIDEBAR_TARGET.with(|target| target.get() >= 0) {
-            SIDEBAR_WIDTH
-        } else {
-            0
-        };
+        let revealed = if ai_visible { AI_PANEL_WIDTH } else { 0 };
         let web_bounds = RECT {
             left: revealed,
             top: WEB_TOP,
@@ -3342,87 +3345,214 @@ fn scrollbar_hide_delay() -> u32 {
 }
 
 fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
-    format!(r#"(function(){{
-      window.__rustvScrollbarDelay={delay};
-      window.__rustvInitialAdblock={adblock_enabled};
-      if(window.__rustvScrollReady){{
-        if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay({delay});
-        if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled({adblock_enabled});
+    let script = r#"(function(){
+      window.__rustvScrollbarDelay=__RUSTV_SCROLL_DELAY__;
+      window.__rustvInitialAdblock=__RUSTV_ADBLOCK_ENABLED__;
+      if(window.__rustvScrollReady){
+        if(window.__rustvSetScrollbarDelay)window.__rustvSetScrollbarDelay(__RUSTV_SCROLL_DELAY__);
+        if(window.__rustvSetAdblockEnabled)window.__rustvSetAdblockEnabled(__RUSTV_ADBLOCK_ENABLED__);
         return;
-      }}
+      }
       window.__rustvScrollReady=true;
 
+      // Send privacy preferences before the page's own scripts run.
+      const setPrivacySignal=(name,value)=>{
+        try{
+          const prototype=Object.getPrototypeOf(navigator);
+          const descriptor=Object.getOwnPropertyDescriptor(prototype,name);
+          if(!descriptor||descriptor.configurable){
+            Object.defineProperty(prototype,name,{
+              configurable:false,
+              enumerable:true,
+              get:()=>value
+            });
+          }else{
+            Object.defineProperty(navigator,name,{
+              configurable:false,
+              enumerable:true,
+              get:()=>value
+            });
+          }
+        }catch(_){}
+      };
+      setPrivacySignal('doNotTrack','1');
+      setPrivacySignal('globalPrivacyControl',true);
+
+      // Hide native scrollbars completely. A separate overlay indicator is
+      // painted above the page, so it never reserves layout width or adds a track.
       var scrollStyle=document.createElement('style');
       scrollStyle.id='rustv-auto-scrollbar-style';
-      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:0!important;height:0!important;background:transparent!important}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar,html.rustv-scroll-on body::-webkit-scrollbar,html.rustv-scroll-on *::-webkit-scrollbar{{width:3px!important;height:3px!important;background:transparent!important}}'
-        +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track,html::-webkit-scrollbar-track-piece,body::-webkit-scrollbar-track-piece,*::-webkit-scrollbar-track-piece,html::-webkit-scrollbar-corner,body::-webkit-scrollbar-corner,*::-webkit-scrollbar-corner{{background:transparent!important;box-shadow:none!important;border:0!important}}'
-        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent!important;border:0!important;border-radius:4px}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on body::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.48)!important;border:0!important}}'
-        +'html,html *{{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}}'
-        +'html.rustv-scroll-on,html.rustv-scroll-on *{{scrollbar-width:thin!important;scrollbar-color:rgba(170,180,199,.68) transparent!important}}';
-      var attachScrollStyle=function(){{
-        var parent=document.head||document.documentElement;
-        if(parent && !document.getElementById('rustv-auto-scrollbar-style')) parent.appendChild(scrollStyle);
-      }};
-      if(document.head||document.documentElement) attachScrollStyle();
-      else document.addEventListener('DOMContentLoaded',attachScrollStyle,{{once:true}});
+      scrollStyle.textContent=
+        'html,html *{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}'
+        +'html::-webkit-scrollbar,html *::-webkit-scrollbar{width:0!important;height:0!important;display:none!important;background:transparent!important}'
+        +'html::-webkit-scrollbar-button,html *::-webkit-scrollbar-button{display:none!important;width:0!important;height:0!important}'
+        +'html::-webkit-scrollbar-track,html *::-webkit-scrollbar-track,html::-webkit-scrollbar-track-piece,html *::-webkit-scrollbar-track-piece{background:transparent!important;box-shadow:none!important;border:0!important}'
+        +'html::-webkit-scrollbar-corner,html *::-webkit-scrollbar-corner,html::-webkit-resizer,html *::-webkit-resizer{display:none!important;background:transparent!important}';
+      var attachScrollStyle=function(){
+        var root=document.documentElement;
+        if(root&&!document.getElementById('rustv-auto-scrollbar-style'))root.appendChild(scrollStyle);
+      };
+      if(document.documentElement)attachScrollStyle();
+      else document.addEventListener('DOMContentLoaded',attachScrollStyle,{once:true});
+
+      var scrollOverlay=document.createElement('div');
+      scrollOverlay.id='rustv-scrollbar-overlay';
+      scrollOverlay.style.cssText='position:fixed!important;top:0!important;right:0!important;width:8px!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;opacity:0!important;transition:opacity .16s ease!important;contain:strict!important;';
+      var scrollShadow=scrollOverlay.attachShadow({mode:'open'});
+      var scrollThumb=document.createElement('div');
+      scrollThumb.style.cssText='position:absolute;top:0;right:0;width:8px;height:18px;border-radius:8px;background:linear-gradient(to right,transparent 3px,rgba(170,180,199,.78) 3px,rgba(170,180,199,.78) 5px,transparent 5px);pointer-events:auto;touch-action:none;cursor:default;';
+      scrollShadow.appendChild(scrollThumb);
+      var attachScrollOverlay=function(){
+        if(document.documentElement&&!document.getElementById('rustv-scrollbar-overlay')){
+          document.documentElement.appendChild(scrollOverlay);
+        }
+      };
+      if(document.documentElement)attachScrollOverlay();
+      else document.addEventListener('DOMContentLoaded',attachScrollOverlay,{once:true});
 
       var scrollTimer=0;
-      var showScrollbar=function(){{
-        var root=document.documentElement;
-        if(!root)return;
-        root.classList.add('rustv-scroll-on');
+      var activeScroller=null;
+      var dragState=null;
+      var findScroller=function(target){
+        var root=document.scrollingElement||document.documentElement;
+        if(!target||target===window||target===document||target===document.documentElement||target===document.body)return root;
+        var node=target instanceof Element?target:null;
+        while(node&&node!==document.documentElement&&node!==document.body){
+          var style=window.getComputedStyle(node);
+          if(/auto|scroll|overlay/.test(style.overflowY)&&node.scrollHeight>node.clientHeight+1)return node;
+          node=node.parentElement;
+        }
+        return root;
+      };
+      var measureScroller=function(scroller){
+        if(!scroller)return null;
+        var root=document.scrollingElement||document.documentElement;
+        var isRoot=scroller===root||scroller===document.documentElement||scroller===document.body;
+        var top=0,right=0,height=0,scrollTop=0,scrollHeight=0,clientHeight=0;
+        if(isRoot){
+          top=0;
+          right=0;
+          height=Math.max(1,window.innerHeight);
+          scrollTop=window.scrollY||root.scrollTop||(document.body&&document.body.scrollTop)||0;
+          scrollHeight=Math.max(root.scrollHeight,document.body?document.body.scrollHeight:0);
+          clientHeight=height;
+        }else{
+          var rect=scroller.getBoundingClientRect();
+          if(rect.width<=0||rect.height<=0)return null;
+          top=rect.top;
+          right=Math.max(0,window.innerWidth-rect.right);
+          height=rect.height;
+          scrollTop=scroller.scrollTop;
+          scrollHeight=scroller.scrollHeight;
+          clientHeight=scroller.clientHeight;
+        }
+        var maxScroll=scrollHeight-clientHeight;
+        if(maxScroll<=1||height<=1)return null;
+        var thumbHeight=Math.min(height,Math.max(20,height*clientHeight/scrollHeight));
+        var travel=Math.max(0,height-thumbHeight);
+        var thumbTop=travel*Math.max(0,Math.min(1,scrollTop/maxScroll));
+        return {element:isRoot?root:scroller,isRoot:isRoot,top:top,right:right,height:height,scrollTop:scrollTop,maxScroll:maxScroll,thumbHeight:thumbHeight,thumbTop:thumbTop,travel:travel};
+      };
+      var renderScrollbar=function(scroller){
+        var info=measureScroller(scroller);
+        if(!info){
+          scrollOverlay.style.setProperty('opacity','0','important');
+          return null;
+        }
+        scrollOverlay.style.setProperty('top',info.top+'px','important');
+        scrollOverlay.style.setProperty('right',info.right+'px','important');
+        scrollOverlay.style.setProperty('height',info.height+'px','important');
+        scrollThumb.style.height=info.thumbHeight+'px';
+        scrollThumb.style.transform='translateY('+info.thumbTop+'px)';
+        return info;
+      };
+      var showScrollbar=function(event){
+        var scroller=findScroller(event&&event.target);
+        var info=renderScrollbar(scroller);
+        if(!info)return;
+        activeScroller=scroller;
+        scrollOverlay.style.setProperty('opacity','1','important');
         clearTimeout(scrollTimer);
-        scrollTimer=setTimeout(function(){{
-          root.classList.remove('rustv-scroll-on');
-        }},Math.max(1,Math.min(5,Number(window.__rustvScrollbarDelay)||2))*1000);
-      }};
-      window.__rustvSetScrollbarDelay=function(value){{
+        scrollTimer=setTimeout(function(){
+          scrollOverlay.style.setProperty('opacity','0','important');
+        },Math.max(1,Math.min(5,Number(window.__rustvScrollbarDelay)||2))*1000);
+      };
+      window.__rustvSetScrollbarDelay=function(value){
         window.__rustvScrollbarDelay=Math.max(1,Math.min(5,Number(value)||2));
         clearTimeout(scrollTimer);
-        if(document.documentElement) document.documentElement.classList.remove('rustv-scroll-on');
-      }};
-      window.addEventListener('scroll',showScrollbar,{{passive:true,capture:true}});
+        scrollOverlay.style.setProperty('opacity','0','important');
+      };
+      window.addEventListener('scroll',showScrollbar,{passive:true,capture:true});
+      window.addEventListener('resize',function(){
+        if(activeScroller)renderScrollbar(activeScroller);
+      },{passive:true});
 
+      // Keep the thin overlay usable as a draggable scrollbar without creating
+      // a visible rail or intercepting clicks elsewhere on the page.
+      scrollThumb.addEventListener('pointerdown',function(event){
+        if(event.button!==0||!activeScroller)return;
+        var info=measureScroller(activeScroller);
+        if(!info||info.travel<=0)return;
+        dragState={pointerId:event.pointerId,startY:event.clientY,startScroll:info.scrollTop,maxScroll:info.maxScroll,travel:info.travel,element:info.element,isRoot:info.isRoot};
+        try{scrollThumb.setPointerCapture(event.pointerId);}catch(_){}
+        event.preventDefault();
+      });
+      scrollThumb.addEventListener('pointermove',function(event){
+        if(!dragState||event.pointerId!==dragState.pointerId)return;
+        var next=dragState.startScroll+(event.clientY-dragState.startY)*dragState.maxScroll/dragState.travel;
+        if(dragState.isRoot)window.scrollTo(0,next);
+        else dragState.element.scrollTop=next;
+        renderScrollbar(activeScroller);
+        clearTimeout(scrollTimer);
+        scrollOverlay.style.setProperty('opacity','1','important');
+        scrollTimer=setTimeout(function(){scrollOverlay.style.setProperty('opacity','0','important');},Math.max(1,Math.min(5,Number(window.__rustvScrollbarDelay)||2))*1000);
+      });
+      var endScrollbarDrag=function(event){
+        if(dragState&&event.pointerId===dragState.pointerId)dragState=null;
+      };
+      scrollThumb.addEventListener('pointerup',endScrollbarDrag);
+      scrollThumb.addEventListener('pointercancel',endScrollbarDrag);
+      scrollThumb.addEventListener('lostpointercapture',function(){dragState=null;});
 
       var adStyle=document.createElement('style');
       adStyle.id='rustv-adblock-style';
       adStyle.disabled=!window.__rustvInitialAdblock;
-      adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],[data-advertisement],[data-ad-unit],[data-ad-container],[data-testid*="ad-slot" i],[data-testid*="sponsored" i],[aria-label*="sponsored" i],[aria-label*="advertisement" i],.advertisement,.advertising,.ad-container,.ad-wrapper,.ad-slot,.ad-banner,.sponsored-content,.sponsored-post,.promoted-content,.paid-content,[class*="ad-container" i],[class*="ad-wrapper" i],[class*="ad-slot" i],[class*="sponsored-content" i],[id^="google_ads_iframe"],[id^="div-gpt-ad"],[id*="ad-container" i],[id*="ad_slot" i],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{{display:none!important;visibility:hidden!important}}';
-      window.__rustvSetAdblockEnabled=function(enabled){{
+      adStyle.textContent='ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-video-renderer,ytd-ad-slot-renderer,ytd-action-companion-ad-renderer,#player-ads,#masthead-ad,.video-ads,.ytp-ad-overlay-container,.ytp-ad-text,.ytp-ad-skip-button-container,ins.adsbygoogle,.adsbygoogle,[data-ad-client],[data-ad-slot],[data-advertisement],[data-ad-unit],[data-ad-container],[data-testid*="ad-slot" i],[data-testid*="sponsored" i],[aria-label*="sponsored" i],[aria-label*="advertisement" i],.advertisement,.advertising,.ad-container,.ad-wrapper,.ad-slot,.ad-banner,.sponsored-content,.sponsored-post,.promoted-content,.paid-content,[class*="ad-container" i],[class*="ad-wrapper" i],[class*="ad-slot" i],[class*="sponsored-content" i],[id^="google_ads_iframe"],[id^="div-gpt-ad"],[id*="ad-container" i],[id*="ad_slot" i],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],iframe[src*="adservice.google.com"]{display:none!important;visibility:hidden!important}';
+      window.__rustvSetAdblockEnabled=function(enabled){
         var active=!!enabled;
         window.__rustvInitialAdblock=active;
         adStyle.disabled=!active;
-        if(active && !adStyle.isConnected && (document.head||document.documentElement)){{
+        if(active&&!adStyle.isConnected&&(document.head||document.documentElement)){
           (document.head||document.documentElement).appendChild(adStyle);
-        }}
+        }
         var easyStyle=document.getElementById('rustv-easylist-cosmetic-style');
-        if(easyStyle) easyStyle.disabled=!active;
+        if(easyStyle)easyStyle.disabled=!active;
         var genericStyle=document.getElementById('rustv-generic-cosmetic-style');
-        if(genericStyle) genericStyle.disabled=!active;
-        if(!active){{
-          if(window.__rustvAdblockObserver){{
-            try{{window.__rustvAdblockObserver.disconnect();}}catch(_){{}}
+        if(genericStyle)genericStyle.disabled=!active;
+        if(!active){
+          if(window.__rustvAdblockObserver){
+            try{window.__rustvAdblockObserver.disconnect();}catch(_){}
             window.__rustvAdblockObserver=null;
-          }}
-          if(window.__rustvProceduralObserver){{
-            try{{window.__rustvProceduralObserver.disconnect();}}catch(_){{}}
+          }
+          if(window.__rustvProceduralObserver){
+            try{window.__rustvProceduralObserver.disconnect();}catch(_){}
             window.__rustvProceduralObserver=null;
-          }}
+          }
           window.__rustvAdblockScannerStarted=false;
           window.__rustvProceduralStarted=false;
-        }}
-      }};
-      var attachAdStyle=function(){{
-        if(!adStyle.isConnected && (document.head||document.documentElement)) (document.head||document.documentElement).appendChild(adStyle);
+        }
+      };
+      var attachAdStyle=function(){
+        if(!adStyle.isConnected&&(document.head||document.documentElement))(document.head||document.documentElement).appendChild(adStyle);
         window.__rustvSetAdblockEnabled(window.__rustvInitialAdblock);
-      }};
-      if(document.head||document.documentElement) attachAdStyle();
-      else document.addEventListener('DOMContentLoaded',attachAdStyle,{{once:true}});
-    }})();"#)
+      };
+      if(document.head||document.documentElement)attachAdStyle();
+      else document.addEventListener('DOMContentLoaded',attachAdStyle,{once:true});
+    })();"#;
+    script
+        .replace("__RUSTV_SCROLL_DELAY__", &delay.to_string())
+        .replace("__RUSTV_ADBLOCK_ENABLED__", if adblock_enabled { "true" } else { "false" })
 }
-
 fn inject_browser_ui_script(webview: &ICoreWebView2, delay: u32, adblock_enabled: bool) {
     let script = HSTRING::from(browser_ui_script(delay, adblock_enabled));
     let completed = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(
@@ -3790,11 +3920,6 @@ fn install_ad_request_filter(
         }
 
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
-            // The filter engine is shared and initialized once on a background thread.
-            // Never parse the bundled lists inside a WebView2 resource callback.
-            if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
-                return Ok(());
-            }
             let (Some(sender), Some(args)) = (sender, args) else {
                 return Ok(());
             };
@@ -3808,6 +3933,17 @@ fn install_ad_request_filter(
             }
             let uri = take_wide_string(raw_uri);
             if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+                return Ok(());
+            }
+
+            // Tell sites that this browser requests no tracking and opts out of
+            // sale/sharing where the site or service honors these signals.
+            if let Ok(headers) = unsafe { request_args.Headers() } {
+                let _ = unsafe { headers.SetHeader(w!("DNT"), w!("1")) };
+                let _ = unsafe { headers.SetHeader(w!("Sec-GPC"), w!("1")) };
+            }
+            // Privacy signals remain active even if the user turns ad blocking off.
+            if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
                 return Ok(());
             }
 
@@ -4393,13 +4529,9 @@ unsafe extern "system" fn sidebar_window_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => {
-            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            fill_rect(dc, rect, rgb(29, 30, 37));
-            LRESULT(1)
-        }
+        // WM_PAINT draws the complete panel. Skipping the separate erase pass
+        // avoids a visible flash on every animation frame.
+        WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let parent_y = local_y + WEB_TOP;
@@ -5452,13 +5584,23 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == TIMER_SIDEBAR => {
             with_app(|app| {
-                let current = SIDEBAR_X.with(|x| x.get());
                 let target = SIDEBAR_TARGET.with(|value| value.get());
-                let distance = target - current;
-                let next = if distance.abs() <= 3 {
+                let from = SIDEBAR_ANIMATION_FROM.with(|value| value.get());
+                let elapsed = SIDEBAR_ANIMATION_STARTED.with(|started| {
+                    started.borrow().as_ref().map(|instant| instant.elapsed()).unwrap_or_default()
+                });
+                let progress = (elapsed.as_secs_f64() / 0.24).clamp(0.0, 1.0);
+                // Symmetric cubic easing avoids the initial jump and the tiny
+                // stop-start steps caused by integer division in the old loop.
+                let eased = if progress < 0.5 {
+                    4.0 * progress * progress * progress
+                } else {
+                    1.0 - ((-2.0 * progress + 2.0).powi(3) / 2.0)
+                };
+                let next = if progress >= 1.0 {
                     target
                 } else {
-                    current + (distance / 3).clamp(-72, 72)
+                    (from as f64 + (target - from) as f64 * eased).round() as i32
                 };
                 SIDEBAR_X.with(|x| x.set(next));
                 let height = app.client_height();
@@ -5472,8 +5614,9 @@ unsafe extern "system" fn window_proc(
                         (height - WEB_TOP).max(1),
                         SWP_NOACTIVATE | SWP_NOZORDER,
                     );
-                    if next == target {
+                    if progress >= 1.0 {
                         let _ = KillTimer(Some(hwnd), TIMER_SIDEBAR);
+                        SIDEBAR_ANIMATION_STARTED.with(|started| *started.borrow_mut() = None);
                         if target < 0 {
                             let _ = ShowWindow(app.sidebar, SW_HIDE);
                             SIDEBAR_VISIBLE.with(|visible| visible.set(false));
