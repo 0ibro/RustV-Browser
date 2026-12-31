@@ -4,6 +4,8 @@
   const cfg = window.__RUSTV_SITE_WIDGET_SETTINGS__ || {};
   const enabled = cfg.widgets || {};
   const widgetSizes = cfg.widgetSizes && typeof cfg.widgetSizes === "object" ? cfg.widgetSizes : {};
+  const siteWidgetPosition = ["toolbar", "right-middle", "top-right"].includes(cfg.siteWidgetPosition)
+    ? cfg.siteWidgetPosition : "toolbar";
   const widgetIds = ["clock", "weather", "photo", "todo", "timer", "links"];
   const activeWidgets = widgetIds.filter(id => !!enabled[id]);
   const hostId = "rustv-site-widgets-host";
@@ -23,6 +25,7 @@
     if (window.__RUSTV_SITE_WIDGETS_CLEANUP__ === cleanup) {
       window.__RUSTV_SITE_WIDGETS_CLEANUP__ = null;
     }
+    window.__rustvToggleSiteWidgets = null;
   };
   window.__RUSTV_SITE_WIDGETS_CLEANUP__ = cleanup;
 
@@ -37,8 +40,11 @@
     style.textContent = `
       *{box-sizing:border-box}
       #handle{position:fixed;right:0;top:12px;width:6px;height:28px;padding:0;border:0;border-left:2px solid rgba(183,196,218,.62);border-radius:0;background:transparent;color:transparent;display:block;font-size:0;line-height:0;cursor:pointer;pointer-events:auto;box-shadow:none;opacity:.55;transition:width .16s,border-color .16s,opacity .16s}
+      #handle[data-position="right-middle"]{top:50%;transform:translateY(-50%)}
+      #handle[data-position="top-right"]{top:12px;transform:none}
       #handle:hover,#handle:focus-visible{width:8px;border-left-color:rgba(205,218,239,.96);opacity:1;outline:none}
-      #panel{position:fixed;top:0;right:0;width:var(--rustv-panel-width,310px);max-width:88vw;height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent}
+      #panel{position:fixed;top:0;right:0;width:var(--rustv-panel-width,310px);max-width:88vw;height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent;user-select:none;-webkit-user-select:none}
+      #panel input,#panel textarea{user-select:text;-webkit-user-select:text}
       #panel::-webkit-scrollbar{width:3px}
       #panel::-webkit-scrollbar-track{background:transparent}
       #panel::-webkit-scrollbar-thumb{background:rgba(155,169,193,.38);border-radius:4px}
@@ -81,6 +87,7 @@
     handle.textContent = "";
     handle.title = "Открыть виджеты RustV";
     handle.setAttribute("aria-label", "Открыть виджеты");
+    handle.dataset.position = siteWidgetPosition;
 
     const requestedWidths = activeWidgets.map(id => {
       const size = widgetSizes[id] || {};
@@ -430,15 +437,23 @@
       if (card) cards.append(card);
     });
 
-    close.addEventListener("click", () => {
-      panel.classList.add("closed");
-      handle.hidden = false;
-    });
-    handle.addEventListener("click", () => {
+    const openPanel = () => {
       panel.classList.remove("closed");
       handle.hidden = true;
-    });
-    handle.hidden = false;
+    };
+    const closePanel = () => {
+      panel.classList.add("closed");
+      handle.hidden = siteWidgetPosition === "toolbar";
+      close.blur();
+    };
+    close.addEventListener("click", closePanel);
+    handle.addEventListener("click", openPanel);
+    handle.hidden = siteWidgetPosition === "toolbar";
+
+    window.__rustvToggleSiteWidgets = () => {
+      if (panel.classList.contains("closed")) openPanel();
+      else closePanel();
+    };
 
     shadow.append(handle, panel);
     document.documentElement.append(host);
