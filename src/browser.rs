@@ -249,6 +249,34 @@ pub fn start() {
     with_app(|app| app.add_tab(None));
 }
 
+pub fn activate_existing_instance() {
+    unsafe {
+        let existing = FindWindowW(CLASS_NAME, PCWSTR::null());
+        if existing.0.is_null() {
+            MessageBoxW(
+                None,
+                &HSTRING::from("RustV Browser уже запущен. Закройте существующее окно и повторите запуск новой версии."),
+                &HSTRING::from("RustV Browser"),
+                MB_OK | MB_ICONINFORMATION,
+            );
+            return;
+        }
+
+        // Bring the existing window to the front and make it cover the whole
+        // work area. This also removes the visual impression of two browser
+        // toolbars when an older window was left behind during an update.
+        let _ = ShowWindow(existing, SW_RESTORE);
+        let _ = ShowWindow(existing, SW_MAXIMIZE);
+        let _ = SetForegroundWindow(existing);
+        let _ = MessageBoxW(
+            Some(existing),
+            &HSTRING::from("RustV Browser уже работает. Второй экземпляр не открыт, чтобы окна не накладывались друг на друга. Закрой существующий браузер перед запуском обновлённой версии."),
+            &HSTRING::from("RustV Browser"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 pub fn register_window_class(instance: HINSTANCE) -> Result<(), String> {
     let class = WNDCLASSW {
         // The custom chrome is invalidated explicitly; full-window redraw styles
