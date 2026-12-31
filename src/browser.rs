@@ -822,7 +822,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else { return; };
         let Some(webview) = tab.webview.as_ref() else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
-        let script = site_widgets_script(&load_newtab_settings());
+
+        // Keep the dashboard widgets on RustV's new-tab page only. Injecting
+        // the widgets panel into every third-party page obscures page content
+        // and interferes with browser/ad-blocker tests. Passing false also
+        // removes an already-mounted panel from tabs kept open during reloads.
+        let mut settings = load_newtab_settings();
+        settings["siteWidgetsEnabled"] = serde_json::Value::Bool(false);
+        let script = site_widgets_script(&settings);
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
     }
@@ -1911,7 +1918,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               document.documentElement.appendChild(panel);
             }
             panel.textContent = message;
-            if (done) setTimeout(() => panel.remove(), 4000);
+            if (done) setTimeout(() => panel.remove(), 5000);
           };
 
           if (window.__rustvOriginalTexts) {
@@ -1925,12 +1932,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             NodeFilter.SHOW_TEXT
           );
           const nodes = [];
-          while (walker.nextNode() && nodes.length < 72) {
+          while (walker.nextNode() && nodes.length < 96) {
             const node = walker.currentNode;
             const parent = node.parentElement;
             const value = node.nodeValue || "";
             if (!parent || value.trim().length < 2) continue;
-            if (parent.closest("script,style,noscript,textarea,input,select,option,button,svg,canvas,code,pre,[contenteditable=true],[aria-hidden=true]")) continue;
+            if (parent.closest("script,style,noscript,textarea,input,select,option,button,svg,canvas,code,pre,[contenteditable=true],[aria-hidden=true],[role=button]")) continue;
             if (!parent.getClientRects().length) continue;
             nodes.push({node, original:value});
           }
@@ -1940,12 +1947,33 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
           }
           window.__rustvOriginalTexts = nodes;
 
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
           const translate = async (value) => {
             const endpoint = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=" + encodeURIComponent(value);
-            const response = await fetch(endpoint, {mode:"cors", credentials:"omit", cache:"no-store"});
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            const data = await response.json();
-            return (data[0] || []).map(part => part[0] || "").join("");
+            let lastError = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const controller = typeof AbortController === "function" ? new AbortController() : null;
+              const timeout = controller ? setTimeout(() => controller.abort(), 10000) : null;
+              try {
+                const response = await fetch(endpoint, {
+                  mode:"cors", credentials:"omit", cache:"no-store",
+                  signal: controller ? controller.signal : undefined
+                });
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                const data = await response.json();
+                const result = Array.isArray(data[0])
+                  ? data[0].map(part => part[0] || "").join("")
+                  : "";
+                if (!result.trim()) throw new Error("Empty translation");
+                return result;
+              } catch (error) {
+                lastError = error;
+                if (attempt === 0) await wait(450);
+              } finally {
+                if (timeout !== null) clearTimeout(timeout);
+              }
+            }
+            throw lastError || new Error("Translation failed");
           };
 
           (async () => {
@@ -1966,11 +1994,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               });
               completed += batch.length;
               showStatus("Перевод на русский… " + completed + " из " + nodes.length);
+              if (i + 3 < nodes.length) await wait(120);
             }
             if (failures === nodes.length) {
-              showStatus("Перевод не удался. Проверь интернет-соединение.", true);
+              showStatus("Перевод не удался. Возможно, Google Translate недоступен или сайт блокирует запросы.", true);
             } else if (failures > 0) {
-              showStatus("Перевод завершён. Не удалось перевести фрагментов: " + failures, true);
+              showStatus("Перевод завершён частично. Не удалось перевести фрагментов: " + failures, true);
             } else {
               showStatus("Страница переведена на русский.", true);
             }
