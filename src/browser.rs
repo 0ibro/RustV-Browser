@@ -1198,6 +1198,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         update_site_widgets_toolbar_button(&clean);
+        self.invalidate_chrome();
 
         let icon_path = settings_path().with_file_name("custom-window-icon.ico");
         if let Err(error) = fs::remove_file(&icon_path) {
@@ -1260,6 +1261,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         update_site_widgets_toolbar_button(&clean);
+        self.invalidate_chrome();
 
         if let Some(ai) = value.get("ai").and_then(|item| item.as_str()).filter(|ai| is_supported_ai_provider(ai)) {
             let ai_path = settings_path().with_file_name("ai-provider.txt");
@@ -6285,6 +6287,28 @@ mod privacy_and_adblock_tests {
             true,
             "https://example.com/track"
         ));
+    }
+
+    #[test]
+    fn site_widget_position_accepts_only_supported_layouts() {
+        let mut settings = default_newtab_settings();
+        settings["siteWidgetPosition"] = serde_json::json!("right-middle");
+        assert_eq!(
+            sanitize_newtab_settings(&settings)["siteWidgetPosition"],
+            serde_json::json!("right-middle")
+        );
+
+        settings["siteWidgetPosition"] = serde_json::json!("top-right");
+        assert_eq!(
+            sanitize_newtab_settings(&settings)["siteWidgetPosition"],
+            serde_json::json!("top-right")
+        );
+
+        settings["siteWidgetPosition"] = serde_json::json!("unsupported");
+        assert_eq!(
+            sanitize_newtab_settings(&settings)["siteWidgetPosition"],
+            serde_json::json!("toolbar")
+        );
     }
 
     #[test]
