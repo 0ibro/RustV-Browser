@@ -81,6 +81,7 @@ const TOOLBAR_HEIGHT: i32 = 44;
 const WEB_TOP: i32 = 84;
 const WINDOW_BUTTON_WIDTH: i32 = 46;
 const TIMER_SIDEBAR: usize = 0x5256;
+const TIMER_ADBLOCK_READY: usize = 0x5257;
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 const SITE_WIDGETS_SCRIPT: &str = include_str!("../assets/site-widgets.js");
@@ -301,6 +302,22 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             }
         })?;
 
+        // Re-assert a popup-only frame after creation. This prevents Windows/DWM
+        // from keeping a native caption-button area beside RustV's own controls.
+        // SWP_FRAMECHANGED forces WM_NCCALCSIZE to run with the new style.
+        let custom_window_style =
+            (WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN).0 as isize;
+        let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, custom_window_style);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+
         // Ask Windows 11 to use a fully dark frame as well as the dark caption.
         let enabled: i32 = 1;
         let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
@@ -391,7 +408,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     ) -> Self {
         let provider = load_search_provider();
         ADBLOCK_ENABLED.store(load_adblock_setting(), Ordering::Relaxed);
-        if ADBLOCK_ENABLED.load(Ordering::Relaxed) { initialize_adblock_engine_async(); }
+        if ADBLOCK_ENABLED.load(Ordering::Relaxed) {
+            initialize_adblock_engine_async();
+            // Navigation can finish before the large filter engine has been
+            // assembled. Re-apply cosmetic rules once initialization completes.
+            unsafe {
+                let _ = SetTimer(Some(hwnd), TIMER_ADBLOCK_READY, 350, None);
+            }
+        }
         apply_custom_window_icon(hwnd, &load_newtab_settings());
         let address = unsafe {
             create_control(
@@ -812,7 +836,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     .filter(|rule| rule.as_css().is_none())
                     .map(|_| encoded.clone())
             })
-            .take(160)
+            .take(200)
             .collect();
 
         for encoded in resources.procedural_actions.iter() {
@@ -845,9 +869,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               // Keep cosmetic scanning bounded on large dynamic pages.
               window.__rustvAdblockScannerStarted = true;
-              const MAX_NAMES = 1800;
-              const MAX_SCANNED_NODES = 2600;
-              const MAX_MESSAGES = 14;
+              const MAX_NAMES = 2200;
+              const MAX_SCANNED_NODES = 3400;
+              const MAX_MESSAGES = 18;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -920,12 +944,12 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const root = document.documentElement;
               if (!root) return;
-              collectTree(root, 1800);
+              collectTree(root, 2200);
               queueFlush();
 
               observer = new MutationObserver(records => {{
-                let nodeBudget = 240;
-                const recordLimit = Math.min(records.length, 100);
+                let nodeBudget = 300;
+                const recordLimit = Math.min(records.length, 120);
                 for (let index = 0; index < recordLimit; index++) {{
                   if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES) break;
                   const record = records[index];
@@ -935,7 +959,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     for (const node of record.addedNodes) {{
                       if (nodeBudget <= 0) break;
                       if (node && node.nodeType === 1) {{
-                        nodeBudget -= collectTree(node, Math.min(80, nodeBudget));
+                        nodeBudget -= collectTree(node, Math.min(100, nodeBudget));
                       }}
                     }}
                   }}
@@ -1197,7 +1221,19 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let adblock = clean.get("adblockEnabled").and_then(|item| item.as_bool()).unwrap_or(true);
         ADBLOCK_ENABLED.store(adblock, Ordering::Relaxed);
-        if adblock { initialize_adblock_engine_async(); }
+        if adblock {
+            let engine_is_ready = ADBLOCK_ENGINE.get().is_some();
+            initialize_adblock_engine_async();
+            if !engine_is_ready {
+                unsafe {
+                    let _ = SetTimer(Some(self.hwnd), TIMER_ADBLOCK_READY, 350, None);
+                }
+            }
+        } else {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_ADBLOCK_READY);
+            }
+        }
         apply_custom_window_icon(self.hwnd, &clean);
         let delay = clean.get("scrollbarDelay").and_then(|item| item.as_u64()).unwrap_or(2).clamp(1, 5) as u32;
         for tab in &self.tabs {
@@ -3409,7 +3445,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       window.__rustvProceduralStarted = true;
 
       const rules = [];
-      for (const item of encoded.slice(0, 160)) {
+      for (const item of encoded.slice(0, 200)) {
         try {
           const rule = JSON.parse(item);
           if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
@@ -3586,7 +3622,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
 
       const root = document.documentElement;
       if (!root) return;
-      processRoot(root, 520);
+      processRoot(root, 640);
 
       // Run only on newly inserted subtrees, with a strict cycle and node budget.
       let observer = null;
@@ -3596,23 +3632,23 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       const flush = () => {
         timer = 0;
         cycles++;
-        const batch = pending.splice(0, 24);
-        let budget = 180;
+        const batch = pending.splice(0, 28);
+        let budget = 210;
         for (const node of batch) {
           if (budget <= 0) break;
           if (!node || node.nodeType !== 1) continue;
-          processRoot(node, Math.min(60, budget));
-          budget -= Math.min(60, budget);
+          processRoot(node, Math.min(70, budget));
+          budget -= Math.min(70, budget);
         }
-        if (cycles >= 24 && observer) observer.disconnect();
+        if (cycles >= 28 && observer) observer.disconnect();
       };
       observer = new MutationObserver(records => {
         for (const record of records) {
           for (const node of record.addedNodes) {
-            if (node && node.nodeType === 1 && pending.length < 24) pending.push(node);
+            if (node && node.nodeType === 1 && pending.length < 28) pending.push(node);
           }
         }
-        if (pending.length && !timer && cycles < 24) timer = window.setTimeout(flush, 180);
+        if (pending.length && !timer && cycles < 28) timer = window.setTimeout(flush, 180);
       });
       observer.observe(root, { childList: true, subtree: true });
       window.__rustvProceduralObserver = observer;
@@ -5377,6 +5413,25 @@ unsafe extern "system" fn window_proc(
             } else {
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
+        }
+        WM_TIMER if wparam.0 == TIMER_ADBLOCK_READY => {
+            if !ADBLOCK_ENABLED.load(Ordering::Relaxed) {
+                let _ = KillTimer(Some(hwnd), TIMER_ADBLOCK_READY);
+            } else if ADBLOCK_ENGINE.get().is_some() {
+                let _ = KillTimer(Some(hwnd), TIMER_ADBLOCK_READY);
+                // Some pages complete navigation while the filter engine is
+                // still initializing. Apply their cosmetic rules now that the
+                // engine is ready instead of leaving those ads on screen.
+                with_app(|app| {
+                    let tab_ids: Vec<usize> = app.tabs.iter().map(|tab| tab.id).collect();
+                    for tab_id in tab_ids {
+                        app.apply_ad_cosmetics_to_tab(tab_id);
+                    }
+                });
+            } else if !ADBLOCK_ENGINE_INIT_STARTED.load(Ordering::Acquire) {
+                initialize_adblock_engine_async();
+            }
+            LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_SIDEBAR => {
             with_app(|app| {
