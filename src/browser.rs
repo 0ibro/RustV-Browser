@@ -249,22 +249,16 @@ pub fn start() {
     with_app(|app| app.add_tab(None));
 }
 
-pub fn activate_existing_instance() {
+pub fn activate_existing_instance() -> bool {
     unsafe {
         let existing = FindWindowW(CLASS_NAME, PCWSTR::null());
         if existing.0.is_null() {
-            MessageBoxW(
-                None,
-                &HSTRING::from("RustV Browser уже запущен. Закройте существующее окно и повторите запуск новой версии."),
-                &HSTRING::from("RustV Browser"),
-                MB_OK | MB_ICONINFORMATION,
-            );
-            return;
+            return false;
         }
 
         // Bring the existing window to the front and make it cover the whole
-        // work area. This also removes the visual impression of two browser
-        // toolbars when an older window was left behind during an update.
+        // work area. This also hides any older, offset window left behind during
+        // an update, instead of leaving two toolbars visible at once.
         let _ = ShowWindow(existing, SW_RESTORE);
         let _ = ShowWindow(existing, SW_MAXIMIZE);
         let _ = SetForegroundWindow(existing);
@@ -274,6 +268,7 @@ pub fn activate_existing_instance() {
             &HSTRING::from("RustV Browser"),
             MB_OK | MB_ICONINFORMATION,
         );
+        true
     }
 }
 
