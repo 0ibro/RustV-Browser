@@ -64,6 +64,7 @@ const MENU_APP_PASSWORDS: usize = 6210;
 const MENU_APP_IMPORT_FIREFOX: usize = 6211;
 const APP_MENU_SUBCLASS_ID: usize = 3;
 const AI_PANEL_SUBCLASS_ID: usize = 5;
+const AI_CLOSE_BUTTON_SUBCLASS_ID: usize = 7;
 const AI_PANEL_HEADER_HEIGHT: i32 = 44;
 const AI_PANEL_WIDTH: i32 = 384;
 const APP_MENU_WIDTH: i32 = 328;
@@ -2986,6 +2987,7 @@ struct Tab {
 
 struct AiPanel {
     hwnd: HWND,
+    close_button: HWND,
     controller: Option<ICoreWebView2Controller>,
     provider_label: String,
 }
@@ -4046,13 +4048,17 @@ fn install_ad_request_filter(
             // Give the filter engine priority so site-specific @@ exceptions
             // can override ordinary host matches. Use the small host list only
             // while the full filter engine is still being initialized.
-            let blocked = match (
+            let filter_blocked = match (
                 ADBLOCK_ENGINE.get(),
                 Request::new(&uri, &source_url, request_type, &method).ok(),
             ) {
                 (Some(engine), Some(request)) => engine.check_network_request(&request).should_block(),
-                _ => is_known_ad_request(&uri),
+                _ => false,
             };
+            // Keep a small hard fallback for well-known ad-serving hosts even
+            // after the full engine loads. Some bundled list syntaxes or stale
+            // snapshots can otherwise leave these endpoints unblocked.
+            let blocked = filter_blocked || is_known_ad_request(&uri);
             if blocked {
                 if let Ok(response) = environment.CreateWebResourceResponse(
                     None,
@@ -5406,6 +5412,58 @@ unsafe extern "system" fn saved_pages_popup_proc(
     }
 }
 
+unsafe extern "system" fn ai_close_button_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    reference_data: usize,
+) -> LRESULT {
+    match message {
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut paint);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            draw_round_rect(
+                hdc,
+                RECT { left: 1, top: 1, right: rect.right - 1, bottom: rect.bottom - 1 },
+                9,
+                rgb(52, 54, 64),
+                rgb(72, 75, 87),
+            );
+            draw_fluent_glyph(
+                hdc,
+                rect.right / 2,
+                rect.bottom / 2,
+                0xE711,
+                rgb(213, 216, 226),
+                15,
+            );
+            let _ = EndPaint(hwnd, &paint);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_LBUTTONDOWN => {
+            let _ = SetCapture(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let _ = ReleaseCapture();
+            let parent = HWND(reference_data as *mut core::ffi::c_void);
+            let _ = ShowWindow(parent, SW_HIDE);
+            with_app(|app| app.layout());
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            let _ = RemoveWindowSubclass(hwnd, Some(ai_close_button_proc), subclass_id);
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
+}
+
 unsafe extern "system" fn ai_panel_popup_proc(
     hwnd: HWND,
     message: u32,
@@ -5441,14 +5499,6 @@ unsafe extern "system" fn ai_panel_popup_proc(
                 rgb(237, 239, 245),
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
-            draw_fluent_glyph(
-                hdc,
-                rect.right - 25,
-                AI_PANEL_HEADER_HEIGHT / 2,
-                0xE711,
-                rgb(190, 195, 207),
-                16,
-            );
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
@@ -5461,10 +5511,11 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let _ = ScreenToClient(hwnd, &mut point);
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
-            if point.y >= 0 && point.y < AI_PANEL_HEADER_HEIGHT && point.x < rect.right - 52 {
-                LRESULT(2)
+            if point.y >= 0 && point.y < AI_PANEL_HEADER_HEIGHT {
+                // Keep the header client-side so its real child close button
+                // receives mouse input. The page's WebView starts below it.
+                LRESULT(1)
             } else {
-                // Let Windows hit-test the hosted WebView child normally.
                 DefSubclassProc(hwnd, message, wparam, lparam)
             }
         }
@@ -5722,6 +5773,12 @@ unsafe extern "system" fn window_proc(
             });
             LRESULT(0)
         }
+        WM_MOVE => {
+            // Owned overlay panels track the browser frame without forcing
+            // the hosted page itself to resize.
+            with_app(|app| app.layout());
+            LRESULT(0)
+        }
         WM_SIZE if wparam.0 == 1 => {
             close_transient_popups(hwnd);
             LRESULT(0)
@@ -5733,26 +5790,6 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let width_now = app_client_width(hwnd);
-            let control_hover = if (0..TITLEBAR_HEIGHT).contains(&y) {
-                if x >= width_now - WINDOW_BUTTON_WIDTH { 2 }
-                else if x >= width_now - WINDOW_BUTTON_WIDTH * 2 { 1 }
-                else if x >= width_now - WINDOW_BUTTON_WIDTH * 3 { 0 }
-                else { -1 }
-            } else { -1 };
-            let control_changed = WINDOW_CONTROL_HOVER.with(|hover| {
-                let old = hover.replace(control_hover);
-                old != control_hover
-            });
-            if control_changed {
-                let dirty = RECT {
-                    left: width_now - WINDOW_BUTTON_WIDTH * 3,
-                    top: 0,
-                    right: width_now,
-                    bottom: TITLEBAR_HEIGHT,
-                };
-                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
-            }
             with_app(|app| {
                 let width = app.client_width();
                 let toolbar_hover = if (TOOLBAR_TOP..TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
