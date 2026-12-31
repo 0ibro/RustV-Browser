@@ -5200,34 +5200,185 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
 
 fn draw_weather_effect_chrome(hdc: HDC, width: i32) {
     let kind = WEATHER_EFFECT_KIND.with(|value| value.get());
-    if kind == 0 || width <= 0 || !matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2) {
+    if kind == 0 || width < 320 || !matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2) {
         return;
     }
-    let frame = WEATHER_EFFECT_FRAME.with(|value| value.get()) as i32;
+
+    // Keep weather inside the 18px gap between the address field and the
+    // downloads control. The timer invalidates only this small rectangle,
+    // instead of repainting the entire toolbar (the old source of flicker).
+    let left = width - 300;
+    let right = width - 282;
+    let center_x = (left + right) / 2;
+    let center_y = TOOLBAR_TOP + TOOLBAR_HEIGHT / 2;
+    let frame = weather_effect_frame();
+    let angle = (frame as f64 * 0.075) % (std::f64::consts::PI * 2.0);
     let color = match kind {
-        2 => rgb(166, 190, 220),
-        3 => rgb(137, 174, 218),
-        4 => rgb(133, 149, 173),
-        _ => rgb(123, 157, 198),
+        1 | 3 => rgb(130, 169, 213),
+        2 => rgb(207, 220, 239),
+        4 | 5 => rgb(160, 174, 194),
+        6 => rgb(232, 190, 104),
+        7 => rgb(196, 184, 132),
+        8 => rgb(186, 198, 219),
+        _ => rgb(145, 167, 197),
     };
     unsafe {
         let pen = CreatePen(PS_SOLID, 1, color);
         let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-        for index in 0..22 {
-            let x = (index * 79 + frame * 3).rem_euclid(width.max(1));
-            let y = TOOLBAR_TOP + 2 + (index * 13 + frame * 5).rem_euclid(TOOLBAR_HEIGHT - 14);
+        let background_brush = CreateSolidBrush(rgb(36, 36, 43));
+        let old_brush = SelectObject(hdc, HGDIOBJ(background_brush.0));
+
+        match kind {
+            1 => {
+                // Rain plus a little drifting leaf.
+                for i in 0..3 {
+                    let x = center_x - 6 + i * 5;
+                    let y = TOOLBAR_TOP + 7 + (frame * 3 + i * 7).rem_euclid(15);
+                    let _ = MoveToEx(hdc, x, y, None);
+                    let _ = LineTo(hdc, x - 2, y + 4);
+                }
+                let leaf_x = center_x + 4 + (frame / 3).rem_euclid(3);
+                let leaf_y = TOOLBAR_TOP + 8 + (frame * 2).rem_euclid(13);
+                let _ = MoveToEx(hdc, leaf_x - 2, leaf_y, None);
+                let _ = LineTo(hdc, leaf_x + 2, leaf_y + 3);
+                let _ = LineTo(hdc, leaf_x - 2, leaf_y + 4);
+                let _ = LineTo(hdc, leaf_x - 2, leaf_y);
+            }
+            2 => {
+                // Six-arm snowflake, with a shared wall-clock phase.
+                for arm in 0..3 {
+                    let a = angle + arm as f64 * std::f64::consts::PI / 3.0;
+                    let dx = (a.cos() * 6.0).round() as i32;
+                    let dy = (a.sin() * 6.0).round() as i32;
+                    let _ = MoveToEx(hdc, center_x - dx, center_y - dy, None);
+                    let _ = LineTo(hdc, center_x + dx, center_y + dy);
+                }
+            }
+            3 => {
+                let x = center_x;
+                let y = center_y - 8 + (frame / 3).rem_euclid(5);
+                let _ = MoveToEx(hdc, x + 1, y, None);
+                let _ = LineTo(hdc, x - 3, y + 7);
+                let _ = LineTo(hdc, x + 1, y + 7);
+                let _ = LineTo(hdc, x - 2, y + 15);
+            }
+            4 => {
+                for i in 0..3 {
+                    let y = TOOLBAR_TOP + 10 + i * 7;
+                    let offset = (frame / 2 + i * 3).rem_euclid(5);
+                    let _ = MoveToEx(hdc, left + 2 + offset, y, None);
+                    let _ = LineTo(hdc, right - 2, y);
+                }
+            }
+            5 => {
+                draw_round_rect(
+                    hdc,
+                    RECT { left: center_x - 7, top: center_y - 2, right: center_x + 7, bottom: center_y + 5 },
+                    5, color, color,
+                );
+                draw_round_rect(
+                    hdc,
+                    RECT { left: center_x - 4, top: center_y - 6, right: center_x + 4, bottom: center_y + 3 },
+                    5, color, color,
+                );
+            }
+            6 | 7 => {
+                let pulse = (frame / 4).rem_euclid(3);
+                let radius = 3 + pulse;
+                draw_round_rect(
+                    hdc,
+                    RECT { left: center_x - radius, top: center_y - radius, right: center_x + radius + 1, bottom: center_y + radius + 1 },
+                    radius + 1, color, color,
+                );
+                for arm in 0..8 {
+                    let a = angle + arm as f64 * std::f64::consts::PI / 4.0;
+                    let x1 = center_x + (a.cos() * (radius + 2) as f64).round() as i32;
+                    let y1 = center_y + (a.sin() * (radius + 2) as f64).round() as i32;
+                    let x2 = center_x + (a.cos() * (radius + 4) as f64).round() as i32;
+                    let y2 = center_y + (a.sin() * (radius + 4) as f64).round() as i32;
+                    let _ = MoveToEx(hdc, x1, y1, None);
+                    let _ = LineTo(hdc, x2, y2);
+                }
+                if kind == 7 {
+                    draw_round_rect(
+                        hdc,
+                        RECT { left: center_x - 7, top: center_y + 2, right: center_x + 8, bottom: center_y + 7 },
+                        4, rgb(105, 125, 151), rgb(105, 125, 151),
+                    );
+                }
+            }
+            8 => {
+                // Crescent moon.
+                draw_round_rect(
+                    hdc,
+                    RECT { left: center_x - 5, top: center_y - 6, right: center_x + 6, bottom: center_y + 6 },
+                    7, color, color,
+                );
+                draw_round_rect(
+                    hdc,
+                    RECT { left: center_x, top: center_y - 8, right: center_x + 8, bottom: center_y + 4 },
+                    7, rgb(36, 36, 43), rgb(36, 36, 43),
+                );
+            }
+            _ => {}
+        }
+        let _ = SelectObject(hdc, old_brush);
+        let _ = SelectObject(hdc, old_pen);
+        let _ = DeleteObject(HGDIOBJ(background_brush.0));
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+fn draw_weather_menu_edge(hdc: HDC, width: i32, height: i32) {
+    if !WEATHER_EFFECT_MENUS.with(|enabled| enabled.get()) || width < 30 || height < 40 {
+        return;
+    }
+    let kind = WEATHER_EFFECT_KIND.with(|value| value.get());
+    if kind == 0 { return; }
+    let frame = weather_effect_frame();
+    let color = match kind {
+        1 | 3 => rgb(83, 111, 145),
+        2 => rgb(117, 137, 166),
+        4 | 5 => rgb(91, 102, 119),
+        6 | 7 => rgb(139, 117, 76),
+        8 => rgb(110, 126, 150),
+        _ => rgb(91, 110, 136),
+    };
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, color);
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        for i in 0..14 {
+            let x = width - 18 + (i * 7 % 12);
+            let y = (i * 43 + frame * if kind == 2 { 1 } else { 3 }).rem_euclid(height);
             match kind {
                 2 => {
-                    let _ = MoveToEx(hdc, x, y, None);
-                    let _ = LineTo(hdc, x + 1, y + 2);
+                    let _ = MoveToEx(hdc, x - 2, y, None);
+                    let _ = LineTo(hdc, x + 2, y);
+                    let _ = MoveToEx(hdc, x, y - 2, None);
+                    let _ = LineTo(hdc, x, y + 2);
+                    let _ = MoveToEx(hdc, x - 1, y - 1, None);
+                    let _ = LineTo(hdc, x + 1, y + 1);
                 }
-                4 => {
-                    let _ = MoveToEx(hdc, x, y, None);
-                    let _ = LineTo(hdc, (x + 17).min(width - 1), y);
+                4 | 5 => {
+                    if i % 3 == 0 {
+                        let _ = MoveToEx(hdc, x - 4, y, None);
+                        let _ = LineTo(hdc, x + 4, y);
+                    }
+                }
+                6 | 7 | 8 => {
+                    if i % 4 == 0 {
+                        let _ = MoveToEx(hdc, x - 1, y - 1, None);
+                        let _ = LineTo(hdc, x + 1, y + 1);
+                    }
                 }
                 _ => {
                     let _ = MoveToEx(hdc, x, y, None);
-                    let _ = LineTo(hdc, x - 2, y + if kind == 3 { 9 } else { 6 });
+                    let _ = LineTo(hdc, x - 2, y + 7);
+                    if kind == 1 && i % 4 == 0 {
+                        let _ = MoveToEx(hdc, x - 4, y + 4, None);
+                        let _ = LineTo(hdc, x + 2, y + 6);
+                        let _ = LineTo(hdc, x - 4, y + 8);
+                    }
                 }
             }
         }
@@ -5242,6 +5393,7 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         RECT { left: 0, top: 0, right: panel_width, bottom: height },
         rgb(29, 30, 37),
     );
+    draw_weather_menu_edge(hdc, panel_width, height);
     fill_rect(
         hdc,
         RECT { left: panel_width - 1, top: 0, right: panel_width, bottom: height },
@@ -5590,6 +5742,7 @@ fn paint_app_menu(hdc: HDC) {
         RECT { left: 0, top: 0, right: APP_MENU_WIDTH, bottom: APP_MENU_HEIGHT },
         rgb(39, 40, 47),
     );
+    draw_weather_menu_edge(hdc, APP_MENU_WIDTH, APP_MENU_HEIGHT);
     draw_round_rect(
         hdc,
         RECT { left: 1, top: 1, right: APP_MENU_WIDTH - 1, bottom: APP_MENU_HEIGHT - 1 },
@@ -5738,6 +5891,7 @@ fn paint_saved_pages_menu(hdc: HDC) {
         RECT { left: 0, top: 0, right: panel_width, bottom: panel_height },
         rgb(34, 35, 42),
     );
+    draw_weather_menu_edge(hdc, panel_width, panel_height);
     draw_round_rect(
         hdc,
         RECT { left: 1, top: 1, right: panel_width - 1, bottom: panel_height - 1 },
@@ -6292,6 +6446,7 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             fill_rect(hdc, rect, rgb(30, 31, 38));
+            draw_weather_menu_edge(hdc, rect.right, rect.bottom);
             fill_rect(
                 hdc,
                 RECT { left: 0, top: 0, right: rect.right, bottom: AI_PANEL_HEADER_HEIGHT },
