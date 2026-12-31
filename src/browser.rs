@@ -1978,6 +1978,209 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
+    fn open_personalization_overlay(&mut self) {
+        self.hide_ai_panel();
+        self.close_sidebar_animated();
+
+        if let Some(panel) = self.personalization_panel.as_ref() {
+            unsafe {
+                let _ = SetWindowPos(
+                    panel.hwnd,
+                    Some(HWND_TOP),
+                    self.personalization_panel_bounds().0,
+                    self.personalization_panel_bounds().1,
+                    self.personalization_panel_bounds().2,
+                    self.personalization_panel_bounds().3,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                if let Some(controller) = panel.controller.as_ref() {
+                    let _ = controller.SetIsVisible(true);
+                }
+                let _ = ShowWindow(panel.hwnd, SW_SHOWNOACTIVATE);
+            }
+            return;
+        }
+
+        let (x, y, width, height) = self.personalization_panel_bounds();
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                &HSTRING::from("RustV Browser — Персонализация"),
+                WS_POPUP | WS_CLIPCHILDREN,
+                x,
+                y,
+                width,
+                height,
+                Some(self.hwnd),
+                None,
+                Some(self.instance),
+                None,
+            )
+        };
+        let Ok(popup) = popup else {
+            self.show_error("Не удалось открыть персонализацию поверх сайта.");
+            return;
+        };
+        self.personalization_panel = Some(PersonalizationPanel {
+            hwnd: popup,
+            controller: None,
+        });
+        unsafe {
+            let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                popup,
+                Some(HWND_TOP),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+
+        let environment = self.environment.clone();
+        let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |status, controller| {
+                let result = match (status, controller) {
+                    (Ok(()), Some(controller)) => match unsafe { controller.CoreWebView2() } {
+                        Ok(webview) => Ok((controller, webview)),
+                        Err(error) => Err(format!("Не удалось получить WebView2 персонализации: {error}")),
+                    },
+                    (Err(error), _) => Err(format!("Не удалось создать окно персонализации: {error}")),
+                    _ => Err("WebView2 не вернул контроллер персонализации.".to_string()),
+                };
+                with_app(|app| app.complete_personalization_panel(popup, result));
+                Ok(())
+            },
+        ));
+        if let Err(error) = unsafe { environment.CreateCoreWebView2Controller(popup, &handler) } {
+            unsafe { let _ = DestroyWindow(popup); }
+            self.personalization_panel = None;
+            self.show_error(&format!("Не удалось запустить персонализацию: {error}"));
+        }
+    }
+
+    fn personalization_panel_bounds(&self) -> (i32, i32, i32, i32) {
+        let client_width = self.client_width().max(600);
+        let client_height = self.client_height().max(WEB_TOP + 500);
+        let width = client_width.min(760).max(600);
+        let available_height = (client_height - WEB_TOP - 32).max(500);
+        let height = available_height.min(760).max(500);
+        let local_x = (client_width - width) / 2;
+        let local_y = WEB_TOP + ((client_height - WEB_TOP - height) / 2).max(12);
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe { let _ = ClientToScreen(self.hwnd, &mut origin); }
+        (origin.x + local_x, origin.y + local_y, width, height)
+    }
+
+    fn position_personalization_panel(&self) {
+        let Some(panel) = self.personalization_panel.as_ref() else { return; };
+        if !unsafe { IsWindowVisible(panel.hwnd).as_bool() } { return; }
+        let (x, y, width, height) = self.personalization_panel_bounds();
+        let mut rect = RECT { left: 0, top: 0, right: width, bottom: height };
+        unsafe {
+            let _ = SetWindowPos(
+                panel.hwnd,
+                Some(HWND_TOP),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            if let Some(controller) = panel.controller.as_ref() {
+                let _ = controller.SetBounds(rect);
+                let _ = controller.SetIsVisible(true);
+            }
+        }
+    }
+
+    fn hide_personalization_panel(&mut self) {
+        if let Some(panel) = self.personalization_panel.as_ref() {
+            unsafe {
+                if let Some(controller) = panel.controller.as_ref() {
+                    let _ = controller.SetIsVisible(false);
+                }
+                let _ = ShowWindow(panel.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn complete_personalization_panel(
+        &mut self,
+        hwnd: HWND,
+        result: Result<(ICoreWebView2Controller, ICoreWebView2), String>,
+    ) {
+        if self.personalization_panel.as_ref().map(|panel| panel.hwnd) != Some(hwnd) {
+            return;
+        }
+        let (controller, webview) = match result {
+            Ok(value) => value,
+            Err(error) => {
+                self.show_error(&error);
+                self.hide_personalization_panel();
+                return;
+            }
+        };
+        if let Ok(controller2) = controller.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = controller2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255, R: 27, G: 28, B: 35,
+                });
+            }
+        }
+        apply_webview_privacy(&webview);
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut rect);
+            let _ = controller.SetBounds(rect);
+            let _ = controller.SetIsVisible(true);
+            let document = self.personalization_document();
+            let _ = webview.NavigateToString(&HSTRING::from(document));
+        }
+
+        let feedback_webview = webview.clone();
+        let message_handler = WebMessageReceivedEventHandler::create(Box::new(
+            move |_sender, args| {
+                if let Some(args) = args {
+                    let mut raw = PWSTR::null();
+                    if args.WebMessageAsJson(&mut raw).is_ok() {
+                        let message = take_wide_string(raw);
+                        if message.len() <= 1_250 * 1024 {
+                            let message_type = serde_json::from_str::<serde_json::Value>(&message)
+                                .ok()
+                                .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
+                                .unwrap_or_default();
+                            with_app(|app| match message_type.as_str() {
+                                "rustv-settings" => app.save_personalization_settings(&message, &feedback_webview),
+                                "rustv-reset-appearance" => {
+                                    app.reset_appearance();
+                                    let reload = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+                                    unsafe {
+                                        let _ = feedback_webview.ExecuteScript(
+                                            &HSTRING::from("window.location.reload();"),
+                                            &reload,
+                                        );
+                                    }
+                                }
+                                "rustv-personalization-close" => app.hide_personalization_panel(),
+                                _ => {}
+                            });
+                        }
+                    }
+                }
+                Ok(())
+            },
+        ));
+        let mut token = 0i64;
+        unsafe { let _ = webview.add_WebMessageReceived(&message_handler, &mut token); }
+
+        if let Some(panel) = self.personalization_panel.as_mut() {
+            panel.controller = Some(controller);
+        }
+    }
+
     fn translate_current_page(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else { return; };
         match Url::parse(&tab.url) {
