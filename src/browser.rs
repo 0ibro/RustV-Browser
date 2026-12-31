@@ -121,6 +121,9 @@ thread_local! {
     static POPUP_INTERNAL_CLOSE: Cell<bool> = const { Cell::new(false) };
     static PENDING_LOGIN: RefCell<Option<LoginEntry>> = const { RefCell::new(None) };
     static LAST_HISTORY_RECORD: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static TAB_DRAG_ID: Cell<Option<usize>> = const { Cell::new(None) };
+    static TAB_DRAG_START: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    static TAB_DRAGGING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct DownloadImagePreview {
@@ -3134,6 +3137,16 @@ fn tab_width_for(width: i32, count: usize) -> i32 {
     ((usable / visible_count) - 4).clamp(24, 230)
 }
 
+fn tab_drop_index_for_x(width: i32, count: usize, x: i32) -> Option<usize> {
+    if count == 0 { return None; }
+    let tab_width = tab_width_for(width, count);
+    let step = tab_width + 4;
+    (0..count).min_by_key(|index| {
+        let center = 12 + *index as i32 * step + tab_width / 2;
+        (center - x).abs()
+    })
+}
+
 fn downloads_directory() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
@@ -5943,6 +5956,29 @@ unsafe extern "system" fn window_proc(
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width_now = app_client_width(hwnd);
+
+            // Dragging begins only after the pointer moves beyond a small
+            // threshold, so ordinary clicks still activate tabs and the close
+            // button keeps its existing click behavior.
+            if wparam.0 & 0x0001 != 0 {
+                let drag_id = TAB_DRAG_ID.with(|slot| slot.get());
+                if let Some(tab_id) = drag_id {
+                    let (start_x, start_y) = TAB_DRAG_START.with(|start| start.get());
+                    let crossed_threshold = (x - start_x).abs() >= 6 || (y - start_y).abs() >= 6;
+                    if crossed_threshold {
+                        TAB_DRAGGING.with(|dragging| dragging.set(true));
+                    }
+                    if TAB_DRAGGING.with(|dragging| dragging.get()) {
+                        with_app(|app| {
+                            if let Some(from) = app.tab_index(tab_id) {
+                                if let Some(to) = tab_drop_index_for_x(app.client_width(), app.tabs.len(), x) {
+                                    if from != to { app.reorder_tab(from, to); }
+                                }
+                            }
+                        });
+                    }
+                }
+            }
             let control_hover = if (0..TITLEBAR_HEIGHT).contains(&y) {
                 if x >= width_now - WINDOW_BUTTON_WIDTH { 2 }
                 else if x >= width_now - WINDOW_BUTTON_WIDTH * 2 { 1 }
@@ -6026,6 +6062,25 @@ unsafe extern "system" fn window_proc(
             let local_x = (lparam.0 as u16 as i16) as i32;
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let width = app_client_width(hwnd);
+            // Remember the tab under the pointer. The actual reorder starts
+            // later in WM_MOUSEMOVE after the drag threshold is crossed.
+            TAB_DRAG_ID.with(|slot| slot.set(None));
+            TAB_DRAGGING.with(|dragging| dragging.set(false));
+            TAB_DRAG_START.with(|start| start.set((local_x, local_y)));
+            if (TAB_TOP..=TAB_TOP + TAB_HEIGHT).contains(&local_y) {
+                with_app(|app| {
+                    let tab_width = tab_width_for(app.client_width(), app.tabs.len());
+                    let step = tab_width + 4;
+                    for index in 0..app.tabs.len() {
+                        let left = 12 + index as i32 * step;
+                        let right = left + tab_width;
+                        if local_x >= left && local_x <= right && local_x < right - 30 {
+                            TAB_DRAG_ID.with(|slot| slot.set(Some(app.tabs[index].id)));
+                            break;
+                        }
+                    }
+                });
+            }
             let address_right = width - 300;
             let saved_action = SAVED_PAGE_ACTION.with(|action| action.get());
             let popup_values = [
@@ -6079,12 +6134,16 @@ unsafe extern "system" fn window_proc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
+            let was_tab_drag = TAB_DRAGGING.with(|dragging| dragging.replace(false));
+            TAB_DRAG_ID.with(|slot| slot.set(None));
             if POPUP_DISMISS_CLICK_GUARD.with(|guard| guard.replace(false)) {
                 return LRESULT(0);
             }
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            with_app(|app| app.on_mouse_up(x, y));
+            if !was_tab_drag {
+                with_app(|app| app.on_mouse_up(x, y));
+            }
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -6152,6 +6211,14 @@ mod privacy_and_adblock_tests {
             true,
             "https://example.com/track"
         ));
+    }
+
+    #[test]
+    fn tab_drag_targets_nearest_tab_without_changing_tab_count() {
+        assert_eq!(tab_drop_index_for_x(1180, 3, 127), Some(0));
+        assert_eq!(tab_drop_index_for_x(1180, 3, 361), Some(1));
+        assert_eq!(tab_drop_index_for_x(1180, 3, 595), Some(2));
+        assert_eq!(tab_drop_index_for_x(1180, 0, 300), None);
     }
 
     #[test]
