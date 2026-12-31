@@ -3499,7 +3499,7 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
         }
         var maxScroll=scrollHeight-clientHeight;
         if(maxScroll<=1||height<=1)return null;
-        var thumbHeight=Math.min(height,Math.max(20,height*clientHeight/scrollHeight));
+        var thumbHeight=Math.min(height,Math.max(18,height*clientHeight/scrollHeight*0.72));
         var travel=Math.max(0,height-thumbHeight);
         var thumbTop=travel*Math.max(0,Math.min(1,scrollTop/maxScroll));
         return {element:isRoot?root:scroller,isRoot:isRoot,top:top,right:right,height:height,scrollTop:scrollTop,maxScroll:maxScroll,thumbHeight:thumbHeight,thumbTop:thumbTop,travel:travel};
