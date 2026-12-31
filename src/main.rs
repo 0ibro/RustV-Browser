@@ -12,7 +12,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::Graphics::Gdi::UpdateWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MessageBoxW, TranslateMessage, DispatchMessageW, MB_ICONERROR, MB_OK, SW_SHOWNORMAL,
+    GetMessageW, MessageBoxW, TranslateMessage, DispatchMessageW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, SW_SHOWNORMAL,
     ShowWindow,
 };
 
