@@ -37,6 +37,7 @@ use windows::Win32::Security::Cryptography::{
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
 };
@@ -881,9 +882,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               window.__rustvAdblockScannerStarted = true;
               // Keep generic DOM matching lightweight on low-power laptops.
               // Network rules and ordinary CSS cosmetics remain unaffected.
-              const MAX_NAMES = 1800;
-              const MAX_SCANNED_NODES = 2400;
-              const MAX_MESSAGES = 16;
+              // Keep the optional generic-selector scan deliberately small.
+              // Network blocking and compiled CSS rules remain fully enabled.
+              const MAX_NAMES = 900;
+              const MAX_SCANNED_NODES = 1100;
+              const MAX_MESSAGES = 6;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -929,7 +932,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const queueFlush = () => {{
                 if (!flushTimer && (pendingClasses.size || pendingIds.size)) {{
-                  flushTimer = window.setTimeout(flush, 320);
+                  // Yield to page rendering before asking the native filter engine
+                  // to resolve generic selectors.
+                  flushTimer = window.setTimeout(flush, 650);
                 }}
               }};
 
@@ -939,8 +944,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   if (observer) observer.disconnect();
                   return;
                 }}
-                const classes = Array.from(pendingClasses).slice(0, 80);
-                const ids = Array.from(pendingIds).slice(0, 80);
+                const classes = Array.from(pendingClasses).slice(0, 32);
+                const ids = Array.from(pendingIds).slice(0, 32);
                 for (const value of classes) pendingClasses.delete(value);
                 for (const value of ids) pendingIds.delete(value);
                 if (classes.length || ids.length) {{
@@ -956,12 +961,21 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
               const root = document.documentElement;
               if (!root) return;
-              collectTree(root, 1000);
-              queueFlush();
+              // Start with a small sample rather than walking a large document
+              // synchronously during navigation.
+              const startInitialScan = () => {{
+                collectTree(root, 240);
+                queueFlush();
+              }};
+              if (typeof window.requestIdleCallback === "function") {{
+                window.requestIdleCallback(startInitialScan, {{ timeout: 1200 }});
+              }} else {{
+                window.setTimeout(startInitialScan, 180);
+              }}
 
               observer = new MutationObserver(records => {{
-                let nodeBudget = 100;
-                const recordLimit = Math.min(records.length, 48);
+                let nodeBudget = 24;
+                const recordLimit = Math.min(records.length, 12);
                 for (let index = 0; index < recordLimit; index++) {{
                   if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES) break;
                   const record = records[index];
@@ -971,7 +985,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     for (const node of record.addedNodes) {{
                       if (nodeBudget <= 0) break;
                       if (node && node.nodeType === 1) {{
-                        nodeBudget -= collectTree(node, Math.min(40, nodeBudget));
+                        nodeBudget -= collectTree(node, Math.min(12, nodeBudget));
                       }}
                     }}
                   }}
@@ -1019,7 +1033,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
         let read_names = |key: &str, max_len: usize| -> Vec<String> {
             value.get(key).and_then(|v| v.as_array()).map(|items| {
-                items.iter().take(120).filter_map(|item| {
+                items.iter().take(40).filter_map(|item| {
                     let name = item.as_str()?.trim();
                     if name.is_empty() || name.len() > max_len { return None; }
                     Some(name.to_string())
@@ -4002,6 +4016,11 @@ fn initialize_adblock_engine_async() {
     if std::thread::Builder::new()
         .name("RustV adblock initialization".to_string())
         .spawn(|| {
+            // Build the large filter engine below normal priority. Parsing filter
+            // lists must not compete with WebView2's UI/render threads on low-end CPUs.
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
             let _ = ADBLOCK_ENGINE.get_or_init(build_adblock_engine);
         })
         .is_err()
