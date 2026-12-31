@@ -612,6 +612,20 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             .replace("__DATE_VALUE__", &date_text)
             .replace("__GREETING_VALUE__", &greeting_text)
             .replace("__OPEN_CUSTOMIZE__", if open_customize { "true" } else { "false" })
+            .replace("__PERSONALIZATION_OVERLAY__", "false")
+    }
+
+    fn personalization_document(&self) -> String {
+        const OVERLAY_STYLE: &str = r#"<style>
+          html, body { width:100%!important; height:100%!important; min-height:100%!important; margin:0!important; overflow:hidden!important; background:#17181d!important; }
+          body { min-height:100%!important; background:#17181d!important; }
+          body > .page { display:none!important; }
+          #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:14px!important; background:rgba(8,9,13,.72)!important; backdrop-filter:blur(5px)!important; }
+          #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; border-radius:16px!important; }
+        </style>"#;
+        self.build_new_tab_document(true)
+            .replace("__PERSONALIZATION_OVERLAY__", "true")
+            .replace("</head>", &format!("{OVERLAY_STYLE}</head>"))
     }
 
     fn tab_index(&self, id: usize) -> Option<usize> {
