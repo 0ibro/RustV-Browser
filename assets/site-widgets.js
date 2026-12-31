@@ -39,12 +39,13 @@
     const style = document.createElement("style");
     style.textContent = `
       *{box-sizing:border-box}
-      #handle{position:fixed;right:12px;top:12px;width:40px;height:40px;padding:0;border:1px solid #4b5567;border-radius:12px;background:#272d38;color:#edf2fb;display:grid;place-items:center;font:600 20px/1 "Segoe UI Symbol","Segoe UI",sans-serif;cursor:pointer;pointer-events:auto;box-shadow:0 5px 18px #0006;opacity:.96;transition:background .16s,border-color .16s,transform .16s,opacity .16s}
+      #handle{position:fixed;right:12px;top:12px;width:40px;height:40px;padding:0;border:1px solid #4b5567;border-radius:12px;background:#272d38;color:#edf2fb;display:grid;place-items:center;cursor:pointer;pointer-events:auto;box-shadow:0 5px 18px #0006;opacity:.96;transition:background .16s,border-color .16s,transform .16s,opacity .16s}
       #handle[data-position="right-middle"]{top:50%;transform:translateY(-50%)}
       #handle[data-position="top-right"]{top:12px;transform:none}
       #handle:hover,#handle:focus-visible{background:#39465a;border-color:#8ca7cf;opacity:1;outline:none}
       #handle[hidden]{display:none!important}
-      #handle span{display:block;transform:translateY(-1px)}
+      #handle .launcher-grid{width:14px;height:14px;display:grid;grid-template-columns:repeat(2,5px);grid-template-rows:repeat(2,5px);gap:4px;place-content:center}
+      #handle .launcher-grid i{display:block;width:5px;height:5px;border-radius:1px;background:currentColor}
       #panel{position:fixed;top:0;right:0;width:var(--rustv-panel-width,310px);max-width:88vw;height:100vh;max-height:100vh;overflow:auto;padding:12px;background:#1d2028;color:#edf0f6;border-left:1px solid #4a5060;box-shadow:-12px 0 34px #0006;pointer-events:auto;transform:translateX(0);transition:transform .22s cubic-bezier(.2,.75,.25,1);font:13px "Segoe UI",Arial,sans-serif;scrollbar-width:thin;scrollbar-color:rgba(155,169,193,.38) transparent;user-select:none;-webkit-user-select:none}
       #panel input,#panel textarea{user-select:text;-webkit-user-select:text}
       #panel::-webkit-scrollbar{width:3px}
@@ -86,7 +87,7 @@
     const handle = document.createElement("button");
     handle.id = "handle";
     handle.type = "button";
-    handle.textContent = "▦";
+    handle.innerHTML = '<span class="launcher-grid" aria-hidden="true"><i></i><i></i><i></i><i></i></span>';
     handle.title = "Открыть виджеты RustV";
     handle.setAttribute("aria-label", "Открыть виджеты");
     handle.dataset.position = siteWidgetPosition;
