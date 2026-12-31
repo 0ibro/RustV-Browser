@@ -626,6 +626,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
           html, body { width:100%!important; height:100%!important; min-height:100%!important; margin:0!important; overflow:hidden!important; background:#23252e!important; scrollbar-width:none!important; }
           body { min-height:100%!important; background:#23252e!important; }
           body > .page { display:none!important; }
+          #weather-effects-canvas { display:none!important; }
           #customize-overlay { display:flex!important; position:fixed!important; inset:0!important; padding:8px!important; background:#23252e!important; backdrop-filter:none!important; }
           #customize-overlay .customize-dialog { width:100%!important; height:100%!important; max-height:100%!important; overflow:auto!important; scrollbar-width:none!important; border-radius:15px!important; border-color:rgba(255,255,255,.12)!important; background:#252731!important; }
           #customize-overlay .customize-dialog::-webkit-scrollbar { width:0!important; height:0!important; display:none!important; }
@@ -5131,7 +5132,9 @@ fn draw_fluent_glyph(hdc: HDC, cx: i32, cy: i32, glyph: u16, color: COLORREF, si
 
 fn draw_weather_effect_chrome(hdc: HDC, width: i32) {
     let kind = WEATHER_EFFECT_KIND.with(|value| value.get());
-    if kind == 0 || width <= 0 { return; }
+    if kind == 0 || width <= 0 || !matches!(WEATHER_EFFECT_MODE.with(|mode| mode.get()), 1 | 2) {
+        return;
+    }
     let frame = WEATHER_EFFECT_FRAME.with(|value| value.get()) as i32;
     let color = match kind {
         2 => rgb(166, 190, 220),
