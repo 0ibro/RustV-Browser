@@ -2037,7 +2037,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             controller: None,
         });
         unsafe {
-            let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(popup, SW_SHOWNA);
             let _ = SetWindowPos(
                 popup,
                 Some(HWND_TOP),
