@@ -1118,6 +1118,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let lastWeatherCode = null;
   let weatherFxFrame = 0;
+  let weatherFxLastFrame = 0;
   let weatherFxParticles = [];
   let weatherFxWidth = 0;
   let weatherFxHeight = 0;
@@ -1139,7 +1140,7 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
     weatherFxCanvas.width = Math.round(weatherFxWidth * ratio);
     weatherFxCanvas.height = Math.round(weatherFxHeight * ratio);
     weatherFxContext.setTransform(ratio, 0, 0, ratio, 0, 0);
-    weatherFxParticles = Array.from({ length: 54 }, () => ({
+    weatherFxParticles = Array.from({ length: 36 }, () => ({
       x: Math.random() * weatherFxWidth,
       y: Math.random() * weatherFxHeight,
       speed: 1.2 + Math.random() * 2.2,
@@ -1150,10 +1151,16 @@ details.forecast-card[open] > .forecast-content { grid-template-rows: 1fr; opaci
   function stopWeatherEffect() {
     if (weatherFxFrame) cancelAnimationFrame(weatherFxFrame);
     weatherFxFrame = 0;
+    weatherFxLastFrame = 0;
     if (weatherFxContext) weatherFxContext.clearRect(0, 0, weatherFxWidth, weatherFxHeight);
   }
-  function drawWeatherEffect() {
+  function drawWeatherEffect(timestamp) {
     weatherFxFrame = 0;
+    if (timestamp - weatherFxLastFrame < 33) {
+      weatherFxFrame = requestAnimationFrame(drawWeatherEffect);
+      return;
+    }
+    weatherFxLastFrame = timestamp;
     const mode = pageSettings.weatherEffectMode || "home";
     const kind = weatherEffectKind(lastWeatherCode);
     if (document.hidden || reducedMotion || !["home","both"].includes(mode) || !["rain","snow","storm","fog"].includes(kind) || !weatherFxContext) {
