@@ -6415,6 +6415,10 @@ unsafe extern "system" fn window_proc(
             close_transient_popups(hwnd);
             with_app(|app| {
                 app.window_minimized = true;
+                // Stop rendering in the main tabs and any floating WebView
+                // panels while the browser is minimized.
+                app.hide_ai_panel();
+                app.hide_personalization_panel();
                 app.update_webview_bounds();
             });
             LRESULT(0)
