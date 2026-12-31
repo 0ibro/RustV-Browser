@@ -291,7 +291,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
             // Caption buttons are painted by RustV. Do not request native
             // system-menu/minimize/maximize buttons as that creates a second set
             // of controls when Windows switches the custom frame to maximized.
-            WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CLIPCHILDREN,
             window_x,
             window_y,
             window_width,
@@ -314,7 +314,7 @@ pub fn create_main_window(instance: HINSTANCE) -> Result<HWND, String> {
         // from keeping a native caption-button area beside RustV's own controls.
         // SWP_FRAMECHANGED forces WM_NCCALCSIZE to run with the new style.
         let custom_window_style =
-            (WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN).0 as isize;
+            (WS_POPUP | WS_CLIPCHILDREN).0 as isize;
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, custom_window_style);
         let _ = SetWindowPos(
             hwnd,
@@ -452,7 +452,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 w!("STATIC"),
                 &HSTRING::from("RustV Browser Sidebar"),
-                WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                WINDOW_STYLE(WS_POPUP.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0 | 0x0100),
                 0,
                 0,
                 SIDEBAR_WIDTH,
@@ -507,10 +507,16 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             next_tab_id: 1,
             search_provider: provider,
             ai_panel: None,
+            window_minimized: false,
+            window_active: true,
         }
     }
 
     fn add_tab(&mut self, initial_url: Option<String>) {
+        self.add_tab_with_customize(initial_url, false);
+    }
+
+    fn add_tab_with_customize(&mut self, initial_url: Option<String>, open_customize_on_load: bool) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
@@ -521,6 +527,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             title: "Новая вкладка".to_string(),
             url: start_url,
             is_newtab,
+            open_customize_on_load,
             controller: None,
             webview: None,
             bounds_initialized: false,
@@ -622,9 +629,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         self.install_events(tab_id, &webview);
 
         let is_newtab = self.tabs[index].is_newtab;
+        let open_customize_on_load = self.tabs[index].open_customize_on_load;
         let url = self.tabs[index].url.clone();
         if is_newtab {
-            let html = self.new_tab_document();
+            let html = self.build_new_tab_document(open_customize_on_load);
             unsafe { let _ = webview.NavigateToString(&HSTRING::from(html)); }
         } else if url == "rustv://passwords" {
             match Self::password_manager_document() {
@@ -1539,6 +1547,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
 
     fn on_sidebar_item_click(&mut self, local_y: i32) {
         let panel_height = (self.client_height() - WEB_TOP).max(1);
+        if (panel_height - 112..=panel_height - 66).contains(&local_y) {
+            self.open_personalization_page();
+            return;
+        }
         if local_y >= panel_height - 58 && local_y <= panel_height - 12 {
             self.open_sidebar_settings();
             return;
@@ -1569,6 +1581,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             && x >= sidebar_left
             && x < sidebar_left + SIDEBAR_WIDTH {
             let panel_height = self.client_height();
+            if (panel_height - 112..=panel_height - 66).contains(&y) {
+                self.open_personalization_page();
+                return;
+            }
             if y >= panel_height - 58 && y <= panel_height - 8 {
                 self.open_sidebar_settings();
                 return;
@@ -1661,6 +1677,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 }
             }
         }
+    }
+
+    fn open_personalization_page(&mut self) {
+        self.add_tab_with_customize(None, true);
     }
 
     fn open_sidebar_settings(&self) {
@@ -2886,7 +2906,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         let _ = controller.SetBounds(web_bounds);
                         tab.bounds_initialized = true;
                     }
-                    let should_be_visible = index == self.active;
+                    let should_be_visible = !self.window_minimized && self.window_active && index == self.active;
                     if tab.controller_visible != should_be_visible {
                         let _ = controller.SetIsVisible(should_be_visible);
                         tab.controller_visible = should_be_visible;
@@ -3115,6 +3135,7 @@ struct Tab {
     title: String,
     url: String,
     is_newtab: bool,
+    open_customize_on_load: bool,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
     bounds_initialized: bool,
@@ -3142,6 +3163,8 @@ pub struct Browser {
     next_tab_id: usize,
     search_provider: SearchProvider,
     ai_panel: Option<AiPanel>,
+    window_minimized: bool,
+    window_active: bool,
 }
 
 
@@ -4779,6 +4802,29 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         );
     }
 
+    let personalize_top = (height - 112).max(8);
+    fill_rect(
+        hdc,
+        RECT { left: 0, top: personalize_top - 8, right: panel_width, bottom: personalize_top - 7 },
+        rgb(59, 61, 71),
+    );
+    let personalize_hovered = SIDEBAR_HOVER.with(|hover| hover.get() == 6);
+    draw_round_rect(
+        hdc,
+        RECT { left: 10, top: personalize_top, right: panel_width - 10, bottom: personalize_top + 46 },
+        11,
+        if personalize_hovered { rgb(53, 59, 72) } else { rgb(38, 40, 48) },
+        if personalize_hovered { rgb(86, 104, 133) } else { rgb(48, 50, 60) },
+    );
+    draw_fluent_glyph(hdc, 34, personalize_top + 23, 0xE713, rgb(190, 198, 213), 18);
+    draw_text(
+        hdc,
+        "Персонализация",
+        RECT { left: 62, top: personalize_top + 4, right: panel_width - 18, bottom: personalize_top + 42 },
+        rgb(232, 233, 239),
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+
     let settings_top = (height - 58).max(8);
     fill_rect(
         hdc,
@@ -4793,7 +4839,7 @@ fn paint_sidebar_panel(hdc: HDC, height: i32, panel_width: i32) {
         if settings_hovered { rgb(53, 59, 72) } else { rgb(38, 40, 48) },
         if settings_hovered { rgb(86, 104, 133) } else { rgb(48, 50, 60) },
     );
-    draw_fluent_glyph(hdc, 34, settings_top + 23, 0xE713, rgb(190, 198, 213), 18);
+    draw_fluent_glyph(hdc, 34, settings_top + 23, 0xE8B7, rgb(190, 198, 213), 18);
     draw_text(
         hdc,
         "Настройки панели",
@@ -4832,6 +4878,8 @@ unsafe extern "system" fn sidebar_window_proc(
             let panel_height = rect.bottom + WEB_TOP;
             let next = if parent_y >= panel_height - 58 && parent_y <= panel_height - 8 {
                 5
+            } else if parent_y >= panel_height - 112 && parent_y <= panel_height - 66 {
+                6
             } else {
                 sidebar_item_rows(&load_sidebar_preferences())
                     .into_iter()
@@ -4850,6 +4898,9 @@ unsafe extern "system" fn sidebar_window_proc(
                 for item in [previous, next] {
                     let dirty = if item == 5 {
                         let top = (client.bottom - 58).max(8);
+                        Some(RECT { left: 8, top, right: client.right - 8, bottom: top + 46 })
+                    } else if item == 6 {
+                        let top = (client.bottom - 112).max(8);
                         Some(RECT { left: 8, top, right: client.right - 8, bottom: top + 46 })
                     } else if item >= 0 {
                         sidebar_item_rows(&preferences)
@@ -4884,6 +4935,7 @@ unsafe extern "system" fn sidebar_window_proc(
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_NCHITTEST => LRESULT(1),
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(sidebar_window_proc), subclass_id);
             DefSubclassProc(hwnd, message, wparam, lparam)
