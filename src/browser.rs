@@ -3354,12 +3354,13 @@ fn browser_ui_script(delay: u32, adblock_enabled: bool) -> String {
 
       var scrollStyle=document.createElement('style');
       scrollStyle.id='rustv-auto-scrollbar-style';
-      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:3px;height:3px}}'
-        +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track{{background:transparent}}'
-        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent;border:0;border-radius:4px}}'
-        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,body.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.42);border:0}}'
-        +'html{{scrollbar-width:thin;scrollbar-color:transparent transparent}}'
-        +'html.rustv-scroll-on{{scrollbar-color:rgba(170,180,199,.68) transparent}}';
+      scrollStyle.textContent='html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{{width:0!important;height:0!important;background:transparent!important}}'
+        +'html.rustv-scroll-on::-webkit-scrollbar,html.rustv-scroll-on body::-webkit-scrollbar,html.rustv-scroll-on *::-webkit-scrollbar{{width:3px!important;height:3px!important;background:transparent!important}}'
+        +'html::-webkit-scrollbar-track,body::-webkit-scrollbar-track,*::-webkit-scrollbar-track,html::-webkit-scrollbar-track-piece,body::-webkit-scrollbar-track-piece,*::-webkit-scrollbar-track-piece,html::-webkit-scrollbar-corner,body::-webkit-scrollbar-corner,*::-webkit-scrollbar-corner{{background:transparent!important;box-shadow:none!important;border:0!important}}'
+        +'html::-webkit-scrollbar-thumb,body::-webkit-scrollbar-thumb,*::-webkit-scrollbar-thumb{{background:transparent!important;border:0!important;border-radius:4px}}'
+        +'html.rustv-scroll-on::-webkit-scrollbar-thumb,html.rustv-scroll-on body::-webkit-scrollbar-thumb,html.rustv-scroll-on *::-webkit-scrollbar-thumb{{background:rgba(170,180,199,.48)!important;border:0!important}}'
+        +'html,html *{{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}}'
+        +'html.rustv-scroll-on,html.rustv-scroll-on *{{scrollbar-width:thin!important;scrollbar-color:rgba(170,180,199,.68) transparent!important}}';
       var attachScrollStyle=function(){{
         var parent=document.head||document.documentElement;
         if(parent && !document.getElementById('rustv-auto-scrollbar-style')) parent.appendChild(scrollStyle);
@@ -3685,6 +3686,13 @@ fn build_adblock_engine() -> Engine {
         // order so Russian-site network and cosmetic rules are actually loaded.
         filters.add_filter_list(
             include_str!("../assets/ruadlist.txt").to_string(),
+            ParseOptions::default(),
+        );
+        // Sentry's browser SDK is delivered from a dedicated CDN and was not
+        // covered consistently by the bundled general-purpose snapshots.
+        // Limit these rules to third-party script and event-upload traffic.
+        filters.add_filter_list(
+            "||sentry-cdn.com^$third-party,script\n||sentry.io^$third-party,xmlhttprequest,fetch\n".to_string(),
             ParseOptions::default(),
         );
         let mut engine = Engine::new_with_filter_set(filters);
