@@ -1547,6 +1547,23 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
 
         if (0..TITLEBAR_HEIGHT).contains(&y) {
+            // Custom caption controls occupy the last three button widths.
+            if x >= width - WINDOW_BUTTON_WIDTH {
+                unsafe { let _ = DestroyWindow(self.hwnd); }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 2 {
+                unsafe {
+                    let command = if IsZoomed(self.hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                    let _ = ShowWindow(self.hwnd, command);
+                }
+                return;
+            }
+            if x >= width - WINDOW_BUTTON_WIDTH * 3 {
+                unsafe { let _ = ShowWindow(self.hwnd, SW_MINIMIZE); }
+                return;
+            }
+
             let tab_width = tab_width_for(width, self.tabs.len());
             let step = tab_width + 4;
             let plus_x = 12 + self.tabs.len() as i32 * step;
@@ -2024,6 +2041,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     fn caption_drag_area(&self, x: i32, y: i32) -> bool {
         if !(0..TITLEBAR_HEIGHT).contains(&y) { return false; }
         let width = self.client_width();
+        if x >= width - WINDOW_BUTTON_WIDTH * 3 { return false; }
 
         let tab_width = tab_width_for(width, self.tabs.len());
         let step = tab_width + 4;
@@ -2734,6 +2752,42 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         self.invalidate();
     }
 
+    fn move_overlay_panels(&self) {
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe { let _ = ClientToScreen(self.hwnd, &mut origin); }
+
+        if let Some(panel) = self.ai_panel.as_ref() {
+            if unsafe { IsWindowVisible(panel.hwnd).as_bool() } {
+                unsafe {
+                    let _ = SetWindowPos(
+                        panel.hwnd,
+                        None,
+                        origin.x,
+                        origin.y + WEB_TOP,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
+            }
+        }
+
+        if SIDEBAR_VISIBLE.with(|visible| visible.get()) {
+            let x = SIDEBAR_X.with(|value| value.get());
+            unsafe {
+                let _ = SetWindowPos(
+                    self.sidebar,
+                    None,
+                    origin.x + x,
+                    origin.y + WEB_TOP,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
+
     fn update_webview_bounds(&mut self) {
         let width = self.client_width().max(0);
         let height = self.client_height().max(WEB_TOP);
@@ -2847,8 +2901,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let plus_x = 12 + self.tabs.len() as i32 * step + 18;
         draw_vector_icon(hdc, plus_x, 20, "plus", rgb(226, 221, 234));
 
-        // The native Windows caption buttons are the only window controls.
-        // Do not paint a second minimize/maximize/close set into the client area.
+        // One custom set of window controls. The window uses a popup-only frame,
+        // so these are the visible minimize, maximize/restore and close buttons.
+        let window_hover = WINDOW_CONTROL_HOVER.with(|hover| hover.get());
+        let maximized = unsafe { IsZoomed(self.hwnd).as_bool() };
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 3, "minimize", rgb(218, 213, 225), window_hover == 0);
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH * 2, if maximized { "restore" } else { "maximize" }, rgb(218, 213, 225), window_hover == 1);
+        draw_window_control(hdc, width - WINDOW_BUTTON_WIDTH, "close", rgb(226, 219, 229), window_hover == 2);
+
         let address_right = width - 300;
         let address_rect = RECT {
             left: 168,
@@ -5780,9 +5840,10 @@ unsafe extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_MOVE => {
-            // Owned overlay panels track the browser frame without forcing
-            // the hosted page itself to resize.
-            with_app(|app| app.layout());
+            // Moving the top-level window can generate many WM_MOVE messages
+            // per second. Move only the floating panels; never run layout(),
+            // invalidate the browser chrome or resize WebView2 during a drag.
+            with_app(|app| app.move_overlay_panels());
             LRESULT(0)
         }
         WM_SIZE if wparam.0 == 1 => {
@@ -5796,6 +5857,26 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
+            let width_now = app_client_width(hwnd);
+            let control_hover = if (0..TITLEBAR_HEIGHT).contains(&y) {
+                if x >= width_now - WINDOW_BUTTON_WIDTH { 2 }
+                else if x >= width_now - WINDOW_BUTTON_WIDTH * 2 { 1 }
+                else if x >= width_now - WINDOW_BUTTON_WIDTH * 3 { 0 }
+                else { -1 }
+            } else { -1 };
+            let control_changed = WINDOW_CONTROL_HOVER.with(|hover| {
+                let old = hover.replace(control_hover);
+                old != control_hover
+            });
+            if control_changed {
+                let dirty = RECT {
+                    left: width_now - WINDOW_BUTTON_WIDTH * 3,
+                    top: 0,
+                    right: width_now,
+                    bottom: TITLEBAR_HEIGHT,
+                };
+                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+            }
             with_app(|app| {
                 let width = app.client_width();
                 let toolbar_hover = if (TOOLBAR_TOP..TOOLBAR_TOP + TOOLBAR_HEIGHT).contains(&y) {
