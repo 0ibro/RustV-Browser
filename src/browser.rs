@@ -1801,9 +1801,24 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
     }
 
     fn open_selected_ai(&mut self) {
+        let existing_is_visible = self.ai_panel.as_ref()
+            .map(|panel| unsafe { IsWindowVisible(panel.hwnd).as_bool() })
+            .unwrap_or(false);
+        if existing_is_visible {
+            self.hide_ai_panel();
+            self.invalidate();
+            return;
+        }
+
+        self.hide_personalization_panel();
+        self.close_sidebar_animated();
         if let Some(panel) = self.ai_panel.as_ref() {
-            let is_visible = unsafe { IsWindowVisible(panel.hwnd).as_bool() };
-            unsafe { let _ = ShowWindow(panel.hwnd, if is_visible { SW_HIDE } else { SW_SHOWNA }); }
+            unsafe {
+                let _ = ShowWindow(panel.hwnd, SW_SHOWNA);
+                if let Some(controller) = panel.controller.as_ref() {
+                    let _ = controller.SetIsVisible(true);
+                }
+            }
             self.layout();
             self.invalidate();
             return;
@@ -1872,12 +1887,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             controller: None,
             provider_label: label,
         });
-        // The owned panel floats above the site without changing the page width.
-        SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
-        SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
-        SIDEBAR_VISIBLE.with(|visible| visible.set(false));
+        // The owned panel floats above the site. The sidebar is already
+        // closing through its normal eased animation.
         unsafe {
-            let _ = ShowWindow(self.sidebar, SW_HIDE);
             let _ = SetWindowSubclass(
                 popup,
                 Some(ai_panel_popup_proc),
@@ -2331,12 +2343,36 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
     }
 
-    fn toggle_sidebar(&mut self) {
+    fn hide_ai_panel(&self) {
         if let Some(panel) = self.ai_panel.as_ref() {
-            if unsafe { IsWindowVisible(panel.hwnd).as_bool() } {
-                unsafe { let _ = ShowWindow(panel.hwnd, SW_HIDE); }
+            unsafe {
+                if let Some(controller) = panel.controller.as_ref() {
+                    let _ = controller.SetIsVisible(false);
+                }
+                let _ = ShowWindow(panel.hwnd, SW_HIDE);
             }
         }
+    }
+
+    fn close_sidebar_animated(&mut self) {
+        let target_now = SIDEBAR_TARGET.with(|target| target.get());
+        if target_now < 0 && !SIDEBAR_VISIBLE.with(|visible| visible.get()) {
+            return;
+        }
+        let current_x = SIDEBAR_X.with(|x| x.get());
+        SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
+        SIDEBAR_ANIMATION_FROM.with(|from| from.set(current_x));
+        SIDEBAR_ANIMATION_STARTED.with(|started| {
+            *started.borrow_mut() = Some(Instant::now());
+        });
+        unsafe {
+            let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 16, None);
+        }
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.hide_ai_panel();
+        self.hide_personalization_panel();
         let target_now = SIDEBAR_TARGET.with(|target| target.get());
         let opening = target_now < 0;
         if opening {
