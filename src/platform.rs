@@ -51,6 +51,9 @@ pub fn create_environment() -> Result<ICoreWebView2Environment, String> {
         let profile_path = user_data_directory()?;
         let folder = HSTRING::from(profile_path.to_string_lossy().to_string());
         let options = CoreWebView2EnvironmentOptions::default();
+        // Enable WebView2's built-in tracking prevention; the profile is
+        // configured to Strict in browser.rs after each controller is created.
+        options.set_enable_tracking_prevention(true);
         let options_interface: ICoreWebView2EnvironmentOptions = options.into();
 
         let (sender, receiver) = mpsc::channel();
