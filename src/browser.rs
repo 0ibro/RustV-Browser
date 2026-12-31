@@ -1262,6 +1262,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             return;
         }
         update_site_widgets_toolbar_button(&clean);
+        WEATHER_EFFECT_MODE.with(|mode| mode.set(weather_effect_mode(&clean)));
+        self.refresh_weather_effect_timer();
         self.invalidate_chrome();
 
         let icon_path = settings_path().with_file_name("custom-window-icon.ico");
@@ -6569,6 +6571,15 @@ unsafe extern "system" fn window_proc(
         WM_XBUTTONDOWN => {
             let button = ((wparam.0 >> 16) & 0xffff) as u16;
             match button {
+                1 => with_app(|app| app.navigate_back()),
+                2 => with_app(|app| app.navigate_forward()),
+                _ => return DefWindowProcW(hwnd, message, wparam, lparam),
+            }
+            LRESULT(1)
+        }
+        WM_APPCOMMAND => {
+            let command = ((lparam.0 >> 16) & 0x07ff) as u16;
+            match command {
                 1 => with_app(|app| app.navigate_back()),
                 2 => with_app(|app| app.navigate_forward()),
                 _ => return DefWindowProcW(hwnd, message, wparam, lparam),
