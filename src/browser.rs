@@ -516,7 +516,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             search_provider: provider,
             ai_panel: None,
             window_minimized: false,
-            window_active: true,
         }
     }
 
@@ -2914,8 +2913,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         let _ = controller.SetBounds(web_bounds);
                         tab.bounds_initialized = true;
                     }
-                    // Keep background tabs hidden, but do not suspend the active
-                    // page just because another desktop application gets focus.
+                    // When minimized, pause rendering for every tab. Restoring
+                    // the window makes the active tab visible again.
                     let should_be_visible = !self.window_minimized && index == self.active;
                     if tab.controller_visible != should_be_visible {
                         let _ = controller.SetIsVisible(should_be_visible);
@@ -3174,7 +3173,6 @@ pub struct Browser {
     search_provider: SearchProvider,
     ai_panel: Option<AiPanel>,
     window_minimized: bool,
-    window_active: bool,
 }
 
 
@@ -6111,14 +6109,6 @@ unsafe extern "system" fn window_proc(
             // invalidate the browser chrome or resize WebView2 during a drag.
             with_app(|app| app.move_overlay_panels());
             LRESULT(0)
-        }
-        WM_ACTIVATE => {
-            let active = (wparam.0 & 0xFFFF) != 0;
-            with_app(|app| {
-                app.window_active = active;
-                app.update_webview_bounds();
-            });
-            DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_SIZE if wparam.0 == 1 => {
             close_transient_popups(hwnd);
