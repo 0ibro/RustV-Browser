@@ -4547,18 +4547,35 @@ unsafe extern "system" fn sidebar_window_proc(
                     .map(|(index, _)| index as i32)
                     .unwrap_or(-1)
             };
-            let changed = SIDEBAR_HOVER.with(|hover| {
-                if hover.get() != next {
-                    hover.set(next);
-                    true
-                } else {
-                    false
-                }
+            let previous = SIDEBAR_HOVER.with(|hover| {
+                let old = hover.replace(next);
+                if old == next { None } else { Some(old) }
             });
-            if changed {
-                let mut dirty = RECT::default();
-                let _ = GetClientRect(hwnd, &mut dirty);
-                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+            if let Some(previous) = previous {
+                let preferences = load_sidebar_preferences();
+                let mut client = RECT::default();
+                let _ = GetClientRect(hwnd, &mut client);
+                for item in [previous, next] {
+                    let dirty = if item == 5 {
+                        let top = (client.bottom - 58).max(8);
+                        Some(RECT { left: 8, top, right: client.right - 8, bottom: top + 46 })
+                    } else if item >= 0 {
+                        sidebar_item_rows(&preferences)
+                            .into_iter()
+                            .find(|(index, _)| *index as i32 == item)
+                            .map(|(_, top)| RECT {
+                                left: 8,
+                                top: top - WEB_TOP + 1,
+                                right: client.right - 8,
+                                bottom: top - WEB_TOP + 47,
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some(dirty) = dirty {
+                        let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                    }
+                }
             }
             LRESULT(0)
         }
@@ -4671,6 +4688,39 @@ fn app_menu_command_for_y(y: i32) -> usize {
     }
 }
 
+fn app_menu_row_rect(command: i32) -> Option<RECT> {
+    let (top, bottom) = match command as usize {
+        MENU_APP_NEW_TAB => (42, 82),
+        MENU_APP_HOME => (82, 122),
+        MENU_APP_DOWNLOADS => (142, 182),
+        MENU_APP_HISTORY => (182, 222),
+        MENU_APP_BOOKMARKS => (222, 262),
+        MENU_APP_BOOKMARK => (262, 302),
+        MENU_APP_PASSWORDS => (322, 362),
+        MENU_APP_IMPORT_FIREFOX => (362, 402),
+        MENU_APP_SEARCH => (422, 462),
+        MENU_APP_UNINSTALL => (482, 522),
+        MENU_APP_ABOUT => (522, 562),
+        _ => return None,
+    };
+    Some(RECT { left: 8, top, right: APP_MENU_WIDTH - 8, bottom })
+}
+
+fn saved_page_row_rect(index: i32, scroll: usize, width: i32, height: i32) -> Option<RECT> {
+    if index < 0 { return None; }
+    let item_index = index as usize;
+    if item_index < scroll { return None; }
+    let row = item_index - scroll;
+    let top = 54 + row as i32 * SAVED_PAGE_ROW_HEIGHT;
+    if top >= height - 12 { return None; }
+    Some(RECT {
+        left: 8,
+        top: top + 1,
+        right: width - 8,
+        bottom: top + SAVED_PAGE_ROW_HEIGHT - 2,
+    })
+}
+
 fn paint_app_menu(hdc: HDC) {
     fill_rect(
         hdc,
@@ -4754,26 +4804,23 @@ unsafe extern "system" fn app_menu_popup_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => {
-            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            fill_rect(dc, rect, rgb(39, 40, 47));
-            LRESULT(1)
-        }
+        // The paint handler fills the complete dirty region itself. Avoid a
+        // separate erase pass which can flash during hover changes.
+        WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let command = app_menu_command_for_y(y) as i32;
-            let changed = APP_MENU_HOVER.with(|hover| {
-                if hover.get() != command {
-                    hover.set(command);
-                    true
-                } else {
-                    false
-                }
+            let previous = APP_MENU_HOVER.with(|hover| {
+                let old = hover.replace(command);
+                if old == command { None } else { Some(old) }
             });
-            if changed {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if let Some(previous) = previous {
+                if let Some(rect) = app_menu_row_rect(previous) {
+                    let _ = InvalidateRect(Some(hwnd), Some(&rect), false);
+                }
+                if let Some(rect) = app_menu_row_rect(command) {
+                    let _ = InvalidateRect(Some(hwnd), Some(&rect), false);
+                }
             }
             LRESULT(0)
         }
@@ -5074,13 +5121,8 @@ unsafe extern "system" fn saved_pages_popup_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => {
-            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            fill_rect(dc, rect, rgb(34, 35, 42));
-            LRESULT(1)
-        }
+        // WM_PAINT paints the whole saved-pages surface. Do not erase it first.
+        WM_ERASEBKGND => LRESULT(1),
         WM_MOUSEMOVE => {
             let x = (lparam.0 as u16 as i16) as i32;
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
@@ -5108,13 +5150,9 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 items.borrow().get(index).map(|entry| !entry.1.is_empty()).unwrap_or(false)
             });
             let next = if valid { index as i32 } else { -1 };
-            let changed = SAVED_PAGE_HOVER.with(|hover| {
-                if hover.get() != next {
-                    hover.set(next);
-                    true
-                } else {
-                    false
-                }
+            let previous = SAVED_PAGE_HOVER.with(|hover| {
+                let old = hover.replace(next);
+                if old == next { None } else { Some(old) }
             });
             if changed && SAVED_PAGE_ACTION.with(|value| value.get()) == 1 {
                 let path = if next >= 0 {
@@ -5125,8 +5163,17 @@ unsafe extern "system" fn saved_pages_popup_proc(
                 let preview = path.as_deref().and_then(load_download_image_preview);
                 SAVED_PAGE_PREVIEW.with(|slot| *slot.borrow_mut() = preview);
             }
-            if changed || close_changed {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if let Some(previous) = previous {
+                if let Some(dirty) = saved_page_row_rect(previous, scroll, width, height) {
+                    let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                }
+                if let Some(dirty) = saved_page_row_rect(next, scroll, width, height) {
+                    let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
+                }
+            }
+            if close_changed {
+                let dirty = RECT { left: width - 50, top: 5, right: width - 6, bottom: 43 };
+                let _ = InvalidateRect(Some(hwnd), Some(&dirty), false);
             }
             LRESULT(0)
         }
@@ -5359,13 +5406,7 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let _ = EndPaint(hwnd, &paint);
             LRESULT(0)
         }
-        WM_ERASEBKGND => {
-            let dc = HDC(wparam.0 as *mut core::ffi::c_void);
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            fill_rect(dc, rect, rgb(30, 31, 38));
-            LRESULT(1)
-        }
+        WM_ERASEBKGND => LRESULT(1),
         WM_NCHITTEST => {
             let mut point = POINT {
                 x: (lparam.0 as u16 as i16) as i32,
