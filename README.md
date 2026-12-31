@@ -61,7 +61,7 @@ MIT. See LICENSE.
 
 ## Ad blocking and bundled filter lists
 
-RustV Browser 0.5.6 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
+RustV Browser 0.5.7 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList, EasyPrivacy, RU AdList, uBlock filters and the AdGuard Russian filter. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
 
 
 ## Performance notes for 0.5.5
@@ -82,3 +82,11 @@ The adblock rule engine is initialized once in the background and shared safely 
 - Re-apply cosmetic ad filters after the asynchronous filter engine becomes ready, including pages that finished loading during initialization.
 - Increase bounded DOM and procedural cosmetic scanning budgets for dynamic ad containers without enabling unbounded page scans.
 - Re-assert the popup-only native window style and force a frame recalculation so the OS caption controls do not appear alongside RustV's custom controls.
+
+
+## Ad blocking improvements in 0.5.7
+
+- Bundle the official AdGuard Russian filter snapshot (updated December 30, 2026), including site-specific Mail.ru network and cosmetic rules.
+- Distinguish WebView2 Fetch requests from XMLHttpRequest requests so `$fetch` and `$xhr` filters are evaluated against the correct request type.
+- Expand the bounded cosmetic DOM scan for dynamic advertising containers while keeping fixed scan and message limits.
+- Add a small Mail.ru advertising-host fallback for the brief period before the complete filter engine finishes initializing.
