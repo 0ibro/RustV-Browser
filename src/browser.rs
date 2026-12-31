@@ -823,15 +823,26 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let Some(webview) = tab.webview.as_ref() else { return; };
         if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) { return; }
 
-        // Keep the dashboard widgets on RustV's new-tab page only. Injecting
-        // the widgets panel into every third-party page obscures page content
-        // and interferes with browser/ad-blocker tests. Passing false also
-        // removes an already-mounted panel from tabs kept open during reloads.
-        let mut settings = load_newtab_settings();
-        settings["siteWidgetsEnabled"] = serde_json::Value::Bool(false);
-        let script = site_widgets_script(&settings);
+        // Site widgets are controlled by Personalization and default to the
+        // native toolbar launcher. Re-running this script also removes the
+        // panel when the feature is switched off.
+        let script = site_widgets_script(&load_newtab_settings());
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
         unsafe { let _ = webview.ExecuteScript(&HSTRING::from(script), &handler); }
+    }
+
+    fn toggle_site_widgets(&self) {
+        let Some(tab) = self.tabs.get(self.active) else { return; };
+        if !(tab.url.starts_with("http://") || tab.url.starts_with("https://")) {
+            self.show_info("Открой сайт, чтобы показать панель виджетов.");
+            return;
+        }
+        let Some(webview) = tab.webview.as_ref() else { return; };
+        let script = "if (typeof window.__rustvToggleSiteWidgets === 'function') window.__rustvToggleSiteWidgets();";
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_error, _result| Ok(())));
+        if let Err(error) = unsafe { webview.ExecuteScript(&HSTRING::from(script), &handler) } {
+            self.show_error(&format!("Не удалось открыть панель виджетов: {error}"));
+        }
     }
 
     fn apply_ad_cosmetics_to_tab(&self, tab_id: usize) {
@@ -851,15 +862,9 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         }
         // Keep pure CSS rules in a stylesheet; complex uBlock operators
         // are processed by a bounded page script below.
-        let procedural_filters: Vec<String> = resources.procedural_actions.iter()
-            .filter_map(|encoded| {
-                serde_json::from_str::<ProceduralOrActionFilter>(encoded).ok()
-                    .filter(|rule| rule.as_css().is_none())
-                    .map(|_| encoded.clone())
-            })
-            .take(100)
-            .collect();
-
+        // Parse each procedural action once. CSS-convertible rules stay in a
+        // single stylesheet; only a capped set needs the heavier JS runner.
+        let mut procedural_filters = Vec::with_capacity(36);
         for encoded in resources.procedural_actions.iter() {
             if let Ok(rule) = serde_json::from_str::<ProceduralOrActionFilter>(encoded) {
                 if let Some((selector, style)) = rule.as_css() {
@@ -869,6 +874,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                         css.push_str(&style);
                         css.push_str("}\n");
                     }
+                } else if procedural_filters.len() < 36 {
+                    procedural_filters.push(encoded.clone());
                 }
             }
         }
@@ -894,9 +901,10 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               // Network rules and ordinary CSS cosmetics remain unaffected.
               // Keep the optional generic-selector scan deliberately small.
               // Network blocking and compiled CSS rules remain fully enabled.
-              const MAX_NAMES = 900;
-              const MAX_SCANNED_NODES = 1100;
-              const MAX_MESSAGES = 6;
+              const MAX_NAMES = 700;
+              const MAX_SCANNED_NODES = 800;
+              const MAX_MESSAGES = 4;
+              const MAX_MUTATION_NODES = 120;
               const seenClasses = new Set();
               const seenIds = new Set();
               const pendingClasses = new Set();
@@ -904,6 +912,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               let flushTimer = 0;
               let sentMessages = 0;
               let scannedNodes = 0;
+              let observedMutationNodes = 0;
               let observer = null;
 
               const collectElement = element => {{
@@ -954,8 +963,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                   if (observer) observer.disconnect();
                   return;
                 }}
-                const classes = Array.from(pendingClasses).slice(0, 32);
-                const ids = Array.from(pendingIds).slice(0, 32);
+                const classes = Array.from(pendingClasses).slice(0, 24);
+                const ids = Array.from(pendingIds).slice(0, 24);
                 for (const value of classes) pendingClasses.delete(value);
                 for (const value of ids) pendingIds.delete(value);
                 if (classes.length || ids.length) {{
@@ -974,7 +983,7 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               // Start with a small sample rather than walking a large document
               // synchronously during navigation.
               const startInitialScan = () => {{
-                collectTree(root, 240);
+                collectTree(root, 160);
                 queueFlush();
               }};
               if (typeof window.requestIdleCallback === "function") {{
@@ -984,19 +993,19 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
               }}
 
               observer = new MutationObserver(records => {{
-                let nodeBudget = 24;
-                const recordLimit = Math.min(records.length, 12);
+                let nodeBudget = 12;
+                const recordLimit = Math.min(records.length, 8);
                 for (let index = 0; index < recordLimit; index++) {{
-                  if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES) break;
+                  if (nodeBudget <= 0 || scannedNodes >= MAX_SCANNED_NODES
+                      || observedMutationNodes >= MAX_MUTATION_NODES) break;
                   const record = records[index];
-                  if (record.type === "attributes") {{
-                    collectElement(record.target);
-                  }} else {{
-                    for (const node of record.addedNodes) {{
-                      if (nodeBudget <= 0) break;
-                      if (node && node.nodeType === 1) {{
-                        nodeBudget -= collectTree(node, Math.min(12, nodeBudget));
-                      }}
+                  for (const node of record.addedNodes) {{
+                    if (nodeBudget <= 0 || observedMutationNodes >= MAX_MUTATION_NODES) break;
+                    if (node && node.nodeType === 1) {{
+                      const visited = collectTree(node, Math.min(8, nodeBudget));
+                      const charged = Math.max(1, visited);
+                      nodeBudget -= charged;
+                      observedMutationNodes += charged;
                     }}
                   }}
                   if (seenClasses.size + seenIds.size >= MAX_NAMES || sentMessages >= MAX_MESSAGES) break;
@@ -1004,14 +1013,13 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 if (pendingClasses.size || pendingIds.size) queueFlush();
                 if (seenClasses.size + seenIds.size >= MAX_NAMES
                     || scannedNodes >= MAX_SCANNED_NODES
-                    || sentMessages >= MAX_MESSAGES) {{
+                    || sentMessages >= MAX_MESSAGES
+                    || observedMutationNodes >= MAX_MUTATION_NODES) {{
                   if (observer) observer.disconnect();
                 }}
               }});
-              observer.observe(root, {{
-                childList: true, subtree: true, attributes: true,
-                attributeFilter: ["class", "id"]
-              }});
+              // Avoid observing class/id attribute churn on modern dynamic sites.
+              observer.observe(root, {{ childList: true, subtree: true }});
               window.__rustvAdblockObserver = observer;
             }})();"#
         );
@@ -1157,13 +1165,14 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let defaults = default_newtab_settings();
         let mut settings = load_newtab_settings();
         if let Some(object) = settings.as_object_mut() {
-            object.insert("settingsVersion".to_string(), serde_json::json!(6));
+            object.insert("settingsVersion".to_string(), serde_json::json!(7));
             object.insert("widgets".to_string(), defaults["widgets"].clone());
             object.insert("widgetSizes".to_string(), defaults["widgetSizes"].clone());
             object.insert("iconSize".to_string(), defaults["iconSize"].clone());
             object.insert("iconImage".to_string(), serde_json::json!(""));
             object.insert("photoImage".to_string(), serde_json::json!(""));
             object.insert("siteWidgetsEnabled".to_string(), defaults["siteWidgetsEnabled"].clone());
+            object.insert("siteWidgetPosition".to_string(), defaults["siteWidgetPosition"].clone());
             object.insert("widgetOrder".to_string(), serde_json::json!([]));
         }
         let clean = sanitize_newtab_settings(&settings);
@@ -1637,6 +1646,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                     self.translate_current_page();
                 } else if x >= width - 192 && x < width - 148 {
                     self.toggle_bookmark();
+                } else if x >= width - 148 && x < width - 104 {
+                    self.toggle_site_widgets();
                 } else if (46..=78).contains(&y) && x >= width - 43 && x < width - 11 {
                     self.show_app_menu(x, y);
                 }
@@ -3010,7 +3021,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             "bookmark"
         };
         draw_toolbar_button(hdc, width - 170, 62, bookmark_kind, 6, true);
-        draw_toolbar_button(hdc, width - 27, 62, "menu", 7, true);
+        draw_toolbar_button(hdc, width - 125, 62, "widgets", 7, true);
+        draw_toolbar_button(hdc, width - 27, 62, "menu", 8, true);
 
     }
 
@@ -3422,11 +3434,11 @@ fn save_login_database(entries: &[LoginEntry]) -> Result<(), String> {
 
 fn default_newtab_settings() -> serde_json::Value {
     serde_json::json!({
-        "settingsVersion": 6,
+        "settingsVersion": 7,
         "widgets": { "clock": true, "weather": true, "photo": false, "todo": false, "timer": false, "links": false },
         "widgetSizes": { "clock": { "width": 1.0, "height": 1.0 }, "weather": { "width": 1.0, "height": 1.0 }, "photo": { "width": 1.0, "height": 1.0 }, "todo": { "width": 1.0, "height": 1.0 }, "timer": { "width": 1.0, "height": 1.0 }, "links": { "width": 1.0, "height": 1.0 } },
         "iconImage": "", "photoImage": "", "tasks": [], "links": [], "widgetOrder": [], "iconSize": 29,
-        "siteWidgetsEnabled": true, "scrollbarDelay": 2, "adblockEnabled": true,
+        "siteWidgetsEnabled": true, "siteWidgetPosition": "toolbar", "scrollbarDelay": 2, "adblockEnabled": true,
         "widgetWidth": 280, "widgetHeight": 210
     })
 }
@@ -3484,6 +3496,9 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         }).collect())
         .unwrap_or_default();
     let delay = value.get("scrollbarDelay").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 5);
+    let site_widget_position = value.get("siteWidgetPosition").and_then(|v| v.as_str())
+        .filter(|position| ["toolbar", "right-middle", "top-right"].contains(position))
+        .unwrap_or("toolbar");
     let widget_width = value.get("widgetWidth").and_then(|v| v.as_u64()).unwrap_or(280).clamp(180, 420);
     let widget_height = value.get("widgetHeight").and_then(|v| v.as_u64()).unwrap_or(210).clamp(140, 360);
     let mut widget_sizes = serde_json::Map::new();
@@ -3516,7 +3531,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         order
     };
     serde_json::json!({
-        "settingsVersion": 6,
+        "settingsVersion": 7,
         "widgets": widgets,
         "widgetSizes": serde_json::Value::Object(widget_sizes),
         "iconSize": value.get("iconSize").and_then(|v| v.as_u64()).unwrap_or(29).clamp(16, 64),
@@ -3526,6 +3541,7 @@ fn sanitize_newtab_settings(value: &serde_json::Value) -> serde_json::Value {
         "links": links,
         "widgetOrder": widget_order,
         "siteWidgetsEnabled": value.get("siteWidgetsEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        "siteWidgetPosition": site_widget_position,
         "scrollbarDelay": delay,
         "adblockEnabled": value.get("adblockEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
         "widgetWidth": widget_width,
@@ -3775,7 +3791,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       window.__rustvProceduralStarted = true;
 
       const rules = [];
-      for (const item of encoded.slice(0, 60)) {
+      for (const item of encoded.slice(0, 36)) {
         try {
           const rule = JSON.parse(item);
           if (rule && Array.isArray(rule.selector) && rule.selector.length) rules.push(rule);
@@ -3954,7 +3970,7 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       if (!root) return;
       // Do the initial procedural pass only when the page is idle. On older
       // runtimes use a delayed task so navigation and first paint get priority.
-      const runInitial = () => processRoot(root, 80);
+      const runInitial = () => processRoot(root, 48);
       if (typeof window.requestIdleCallback === "function") {
         window.requestIdleCallback(runInitial, { timeout: 1400 });
       } else {
@@ -3970,20 +3986,20 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
       const flush = () => {
         timer = 0;
         cycles++;
-        const batch = pending.splice(0, 4);
-        let budget = 24;
+        const batch = pending.splice(0, 3);
+        let budget = 12;
         for (const node of batch) {
           if (budget <= 0) break;
           if (!node || node.nodeType !== 1) continue;
-          const amount = Math.min(8, budget);
+          const amount = Math.min(4, budget);
           processRoot(node, amount);
           budget -= amount;
         }
-        if (pending.length && cycles < 8) queueFlush();
-        if (cycles >= 8 && observer) observer.disconnect();
+        if (pending.length && cycles < 5) queueFlush();
+        if (cycles >= 5 && observer) observer.disconnect();
       };
       const queueFlush = () => {
-        if (timer || cycles >= 8 || !pending.length) return;
+        if (timer || cycles >= 5 || !pending.length) return;
         timer = window.setTimeout(() => {
           timer = -1;
           const run = () => flush();
@@ -3995,14 +4011,14 @@ fn procedural_cosmetics_script(filters: &[String]) -> String {
         }, 720);
       };
       observer = new MutationObserver(records => {
-        const recordLimit = Math.min(records.length, 12);
+        const recordLimit = Math.min(records.length, 6);
         for (let index = 0; index < recordLimit; index++) {
           const record = records[index];
           for (const node of record.addedNodes) {
-            if (pending.length >= 4) break;
+            if (pending.length >= 3) break;
             if (node && node.nodeType === 1) pending.push(node);
           }
-          if (pending.length >= 4) break;
+          if (pending.length >= 3) break;
         }
         queueFlush();
       });
@@ -4237,12 +4253,14 @@ fn install_ad_request_filter(
             // Give the filter engine priority so site-specific @@ exceptions
             // can override ordinary host matches. Use the small host list only
             // while the full filter engine is still being initialized.
-            let filter_blocked = match (
-                ADBLOCK_ENGINE.get(),
-                Request::new(&uri, &source_url, request_type, &method).ok(),
-            ) {
-                (Some(engine), Some(request)) => engine.check_network_request(&request).should_block(),
-                _ => false,
+            let filter_blocked = if let Some(engine) = ADBLOCK_ENGINE.get() {
+                Request::new(&uri, &source_url, request_type, &method)
+                    .map(|request| engine.check_network_request(&request).should_block())
+                    .unwrap_or(false)
+            } else {
+                // Avoid parsing every subresource while the large filter engine
+                // is still loading; the cheap known-host fallback handles that phase.
+                false
             };
             // Use the coarse host fallback only while the filter engine is
             // initializing. Once loaded, the engine is authoritative so explicit
@@ -4872,6 +4890,7 @@ fn draw_toolbar_button(hdc: HDC, cx: i32, cy: i32, kind: &str, index: i32, enabl
         "translate" => 0xE8E2,
         "bookmark" => 0xE734,
         "bookmark-filled" => 0xE735,
+        "widgets" => 0xE80F,
         _ => 0xE774,
     };
     let color = if enabled { rgb(216, 213, 226) } else { rgb(103, 106, 117) };
@@ -6037,7 +6056,8 @@ unsafe extern "system" fn window_proc(
                     else if x >= width - 282 && x < width - 238 { 4 }
                     else if x >= width - 236 && x < width - 192 { 5 }
                     else if x >= width - 192 && x < width - 148 { 6 }
-                    else if (46..78).contains(&y) && x >= width - 43 && x < width - 11 { 7 }
+                    else if x >= width - 148 && x < width - 104 { 7 }
+                    else if (46..78).contains(&y) && x >= width - 43 && x < width - 11 { 8 }
                     else { -1 }
                 } else { -1 };
                 let previous_hover = TOOLBAR_HOVER.with(|hover| {
