@@ -2415,11 +2415,6 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
             if current <= -SIDEBAR_WIDTH {
                 SIDEBAR_X.with(|x| x.set(-SIDEBAR_WIDTH));
             }
-            unsafe {
-                let _ = InvalidateRect(Some(self.sidebar), None, false);
-                let _ = ShowWindow(self.sidebar, SW_SHOWNA);
-                let _ = UpdateWindow(self.sidebar);
-            }
             SIDEBAR_TARGET.with(|target| target.set(0));
         } else {
             SIDEBAR_TARGET.with(|target| target.set(-SIDEBAR_WIDTH));
@@ -2438,6 +2433,8 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let mut screen_origin = POINT { x: 0, y: WEB_TOP };
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut screen_origin);
+            // Position and paint the hidden panel before exposing it. This
+            // avoids a single black frame at the window's old (0,0) position.
             let _ = SetWindowPos(
                 self.sidebar,
                 Some(HWND_TOP),
@@ -2445,8 +2442,11 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
                 screen_origin.y,
                 SIDEBAR_WIDTH,
                 height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOREDRAW,
+                SWP_NOACTIVATE | SWP_NOREDRAW,
             );
+            let _ = InvalidateRect(Some(self.sidebar), None, false);
+            let _ = UpdateWindow(self.sidebar);
+            let _ = ShowWindow(self.sidebar, SW_SHOWNA);
             let _ = SetTimer(Some(self.hwnd), TIMER_SIDEBAR, 16, None);
         }
     }
@@ -6567,6 +6567,7 @@ unsafe extern "system" fn window_proc(
                 // panels while the browser is minimized.
                 app.hide_ai_panel();
                 app.hide_personalization_panel();
+                app.refresh_weather_effect_timer();
                 app.update_webview_bounds();
             });
             LRESULT(0)
