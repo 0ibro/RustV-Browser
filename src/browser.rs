@@ -1487,6 +1487,29 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         self.invalidate();
     }
 
+    fn on_sidebar_item_click(&mut self, local_y: i32) {
+        let panel_height = (self.client_height() - WEB_TOP).max(1);
+        if local_y >= panel_height - 58 && local_y <= panel_height - 12 {
+            self.open_sidebar_settings();
+            return;
+        }
+
+        let parent_y = local_y + WEB_TOP;
+        let preferences = load_sidebar_preferences();
+        for (item, top) in sidebar_item_rows(&preferences) {
+            if (top..top + 48).contains(&parent_y) {
+                match item {
+                    0 => self.open_bookmarks(),
+                    1 => self.open_history(),
+                    2 => self.open_selected_ai(),
+                    3 => self.open_password_manager(),
+                    _ => {}
+                }
+                return;
+            }
+        }
+    }
+
     fn on_mouse_up(&mut self, x: i32, y: i32) {
         let width = self.client_width();
 
@@ -2686,7 +2709,17 @@ impl Browser {fn password_manager_document() -> Result<String, String> {
         let ai_visible = self.ai_panel.as_ref()
             .map(|panel| unsafe { IsWindowVisible(panel.hwnd).as_bool() })
             .unwrap_or(false);
-        let revealed = if ai_visible { AI_PANEL_WIDTH } else { 0 };
+        // Reserve a real, non-WebView hit-test area for the sidebar. Keeping
+        // the page underneath it caused clicks to be swallowed by WebView2 on
+        // some Windows builds, even when the sidebar was visually on top.
+        let sidebar_visible = SIDEBAR_VISIBLE.with(|value| value.get());
+        let revealed = if ai_visible {
+            AI_PANEL_WIDTH
+        } else if sidebar_visible {
+            SIDEBAR_WIDTH
+        } else {
+            0
+        };
         let web_bounds = RECT {
             left: revealed,
             top: WEB_TOP,
@@ -4585,13 +4618,10 @@ unsafe extern "system" fn sidebar_window_proc(
         }
         WM_LBUTTONUP => {
             let _ = ReleaseCapture();
-            let x = (lparam.0 as u16 as i16) as i32;
             let local_y = ((lparam.0 >> 16) as u16 as i16) as i32;
-            let parent = HWND(reference_data as *mut core::ffi::c_void);
-            let mut point = POINT { x, y: local_y };
-            let _ = ClientToScreen(hwnd, &mut point);
-            let _ = ScreenToClient(parent, &mut point);
-            with_app(|app| app.on_mouse_up(point.x, point.y));
+            // Handle the sidebar click in its own client coordinates. Converting
+            // through screen coordinates here can mis-hit after animated moves.
+            with_app(|app| app.on_sidebar_item_click(local_y));
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -5418,7 +5448,8 @@ unsafe extern "system" fn ai_panel_popup_proc(
             if point.y >= 0 && point.y < AI_PANEL_HEADER_HEIGHT && point.x < rect.right - 52 {
                 LRESULT(2)
             } else {
-                LRESULT(1)
+                // Let Windows hit-test the hosted WebView child normally.
+                DefSubclassProc(hwnd, message, wparam, lparam)
             }
         }
         WM_LBUTTONUP => {
@@ -5426,11 +5457,15 @@ unsafe extern "system" fn ai_panel_popup_proc(
             let y = ((lparam.0 >> 16) as u16 as i16) as i32;
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
-            if y < AI_PANEL_HEADER_HEIGHT && x >= rect.right - 52 {
+            if y >= 0 && y < AI_PANEL_HEADER_HEIGHT && x >= rect.right - 52 {
                 let _ = ShowWindow(hwnd, SW_HIDE);
                 with_app(|app| app.layout());
+                LRESULT(0)
+            } else {
+                // Do not consume clicks intended for links, buttons, inputs or
+                // other controls inside the AI provider's WebView.
+                DefSubclassProc(hwnd, message, wparam, lparam)
             }
-            LRESULT(0)
         }
         WM_SIZE => {
             with_app(|app| app.resize_ai_panel(hwnd));
