@@ -1,6 +1,6 @@
 [package]
 name = "rustv-browser"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2021"
 license = "MIT"
 description = "A lightweight Windows browser shell written in Rust"
@@ -15,7 +15,7 @@ name = "rustv-setup"
 path = "src/installer.rs"
 
 [dependencies]
-adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "resource-assembler"] }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 sha2 = "0.10"
