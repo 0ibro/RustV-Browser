@@ -61,7 +61,7 @@ MIT. See LICENSE.
 
 ## Ad blocking and bundled filter lists
 
-RustV Browser 0.5.5 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
+RustV Browser 0.5.6 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled snapshots of EasyList and EasyPrivacy. The lists are maintained by the EasyList project; their source URLs are kept in `assets/easylist.txt` and `assets/easyprivacy.txt`. This release uses embedded snapshots, not an automatic list updater. Some first-party or stitched-in video ads may still be inseparable from the media stream.
 
 
 ## Performance notes for 0.5.5
@@ -69,9 +69,16 @@ RustV Browser 0.5.5 uses the Brave `adblock-rust` engine (MPL-2.0) with bundled 
 The adblock rule engine is initialized once in the background and shared safely across WebView2 tabs. Cosmetic page scanning is bounded, site-widget timers are cleaned up when widgets are re-created, and history writes append only new visits rather than rewriting the complete history file.
 
 
-## Ad blocking and window controls in 0.5.5
+## Ad blocking and window controls in 0.5.6
 
 - Refresh bundled EasyList and EasyPrivacy snapshots.
 - Load compatible uBlock Origin scriptlet resources into adblock-rust so supported `##+js(...)` filters can run.
 - Apply a bounded subset of procedural cosmetic filters, including text, attribute, computed-style, path, text-length and ancestor operators.
 - Keep the browser's custom caption buttons as the only minimize, restore/maximize and close controls.
+
+
+## Fixes in 0.5.6
+
+- Re-apply cosmetic ad filters after the asynchronous filter engine becomes ready, including pages that finished loading during initialization.
+- Increase bounded DOM and procedural cosmetic scanning budgets for dynamic ad containers without enabling unbounded page scans.
+- Re-assert the popup-only native window style and force a frame recalculation so the OS caption controls do not appear alongside RustV's custom controls.
