@@ -1195,8 +1195,8 @@ fn desktop_directory() -> PathBuf {
     // folder registry, rather than assuming %USERPROFILE%\\Desktop.
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for key_path in [
-        r"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
-        r"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
     ] {
         if let Ok(key) = hkcu.open_subkey(key_path) {
             if let Ok(value) = key.get_value::<String, _>("Desktop") {
@@ -1322,16 +1322,16 @@ mod uninstall_path_tests {
     #[test]
     fn expands_redirected_desktop_environment_variables() {
         let expanded = expand_windows_environment_variables(
-            r"%USERPROFILE%\\OneDrive\\Desktop",
-            |name| (name == "USERPROFILE").then(|| r"C:\\Users\\Tester".to_string()),
+            r"%USERPROFILE%\OneDrive\Desktop",
+            |name| (name == "USERPROFILE").then(|| r"C:\Users\Tester".to_string()),
         );
-        assert_eq!(expanded, r"C:\\Users\\Tester\\OneDrive\\Desktop");
+        assert_eq!(expanded, r"C:\Users\Tester\OneDrive\Desktop");
     }
 
     #[test]
     fn leaves_unknown_environment_variables_unchanged() {
         let expanded = expand_windows_environment_variables(
-            r"%RUSTV_MISSING%\\Desktop",
+            r"%RUSTV_MISSING%\Desktop",
             |_| None,
         );
         assert_eq!(expanded, r"%RUSTV_MISSING%\\Desktop");
