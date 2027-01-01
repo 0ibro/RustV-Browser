@@ -931,6 +931,9 @@ fn create_shortcut(target: &Path, shortcut: &Path) -> Result<(), String> {
             .map_err(|error| format!("Save: {error}"))?;
         CoUninitialize();
     }
+    if !shortcut.is_file() {
+        return Err(format!("Windows не создала файл ярлыка: {}", shortcut.display()));
+    }
     Ok(())
 }
 
@@ -1187,10 +1190,57 @@ fn remove_shortcuts() {
 }
 
 fn desktop_directory() -> PathBuf {
+    // Desktop may be redirected to OneDrive or another folder. Resolve the
+    // actual Windows Known Folder location from Explorer's per-user shell
+    // folder registry, rather than assuming %USERPROFILE%\\Desktop.
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    for key_path in [
+        r"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+        r"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
+    ] {
+        if let Ok(key) = hkcu.open_subkey(key_path) {
+            if let Ok(value) = key.get_value::<String, _>("Desktop") {
+                let expanded = expand_windows_environment_variables(&value);
+                let path = PathBuf::from(expanded);
+                if path.is_absolute() {
+                    return path;
+                }
+            }
+        }
+    }
     env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir)
         .join("Desktop")
+}
+
+fn expand_windows_environment_variables(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        result.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('%') else {
+            result.push_str(&rest[start..]);
+            return result;
+        };
+        let name = &after_start[..end];
+        if name.is_empty() {
+            result.push('%');
+            rest = &after_start[1..];
+            continue;
+        }
+        if let Some(expanded) = env::var_os(name) {
+            result.push_str(&expanded.to_string_lossy());
+        } else {
+            result.push('%');
+            result.push_str(name);
+            result.push('%');
+        }
+        rest = &after_start[end + 1..];
+    }
+    result.push_str(rest);
+    result
 }
 
 fn start_menu_directory() -> PathBuf {
@@ -1267,6 +1317,24 @@ mod uninstall_path_tests {
         let path = make_test_install();
         assert!(validate_install_directory(&path).is_err());
         let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn expands_redirected_desktop_environment_variables() {
+        let expanded = expand_windows_environment_variables(
+            r"%USERPROFILE%\\OneDrive\\Desktop",
+            |name| (name == "USERPROFILE").then(|| r"C:\\Users\\Tester".to_string()),
+        );
+        assert_eq!(expanded, r"C:\\Users\\Tester\\OneDrive\\Desktop");
+    }
+
+    #[test]
+    fn leaves_unknown_environment_variables_unchanged() {
+        let expanded = expand_windows_environment_variables(
+            r"%RUSTV_MISSING%\\Desktop",
+            |_| None,
+        );
+        assert_eq!(expanded, r"%RUSTV_MISSING%\\Desktop");
     }
 
     #[test]
