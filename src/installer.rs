@@ -1343,7 +1343,7 @@ mod uninstall_path_tests {
             r"%RUSTV_MISSING%\Desktop",
             |_| None,
         );
-        assert_eq!(expanded, r"%RUSTV_MISSING%\\Desktop");
+        assert_eq!(expanded, r"%RUSTV_MISSING%\Desktop");
     }
 
     #[test]
