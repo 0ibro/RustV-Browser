@@ -1215,6 +1215,15 @@ fn desktop_directory() -> PathBuf {
 }
 
 fn expand_windows_environment_variables(value: &str) -> String {
+    expand_windows_environment_variables_with(value, |name| {
+        env::var_os(name).map(|expanded| expanded.to_string_lossy().into_owned())
+    })
+}
+
+fn expand_windows_environment_variables_with(
+    value: &str,
+    mut lookup: impl FnMut(&str) -> Option<String>,
+) -> String {
     let mut result = String::with_capacity(value.len());
     let mut rest = value;
     while let Some(start) = rest.find('%') {
@@ -1230,8 +1239,8 @@ fn expand_windows_environment_variables(value: &str) -> String {
             rest = &after_start[1..];
             continue;
         }
-        if let Some(expanded) = env::var_os(name) {
-            result.push_str(&expanded.to_string_lossy());
+        if let Some(expanded) = lookup(name) {
+            result.push_str(&expanded);
         } else {
             result.push('%');
             result.push_str(name);
@@ -1321,7 +1330,7 @@ mod uninstall_path_tests {
 
     #[test]
     fn expands_redirected_desktop_environment_variables() {
-        let expanded = expand_windows_environment_variables(
+        let expanded = expand_windows_environment_variables_with(
             r"%USERPROFILE%\OneDrive\Desktop",
             |name| (name == "USERPROFILE").then(|| r"C:\Users\Tester".to_string()),
         );
@@ -1330,7 +1339,7 @@ mod uninstall_path_tests {
 
     #[test]
     fn leaves_unknown_environment_variables_unchanged() {
-        let expanded = expand_windows_environment_variables(
+        let expanded = expand_windows_environment_variables_with(
             r"%RUSTV_MISSING%\Desktop",
             |_| None,
         );
